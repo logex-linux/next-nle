@@ -1,0 +1,36 @@
+{
+  "commandId": "99999999-9999-4999-8999-999999999999",
+  "expectedRevision": 7,
+  "body": {
+    "type": "transaction.apply",
+    "mode": "all_or_nothing",
+    "commands": [
+      {
+        "type": "timeline.insert_clip",
+        "trackId": "44444444-4444-4444-8444-444444444444",
+        "clip": {
+          "type": "mg",
+          "id": "55555555-5555-4555-8555-555555555559",
+          "name": "Result card",
+          "startMicros": "8000000",
+          "durationMicros": "1500000",
+          "shotId": "kinetic-hook-card",
+          "seed": 43,
+          "props": { "headline": "Done" },
+          "handoff": { "focusX": 0.5, "focusY": 0.5, "momentum": 0.2 }
+        }
+      },
+      {
+        "type": "anchors.upsert",
+        "anchor": {
+          "id": "66666666-6666-4666-8666-666666666667",
+          "kind": "beat",
+          "label": "result-reveal",
+          "startMicros": "8000000",
+          "endMicros": "9500000",
+          "confidence": 1
+        }
+      }
+    ]
+  }
+}

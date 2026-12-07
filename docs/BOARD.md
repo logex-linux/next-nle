@@ -1,0 +1,171 @@
+# next-nle Milestone Board
+
+Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. A milestone is `done` only when every exit gate has fresh evidence.
+
+## Milestone overview
+
+| Milestone | Outcome | Agent A | Agent B | Agent C acceptance |
+|---|---|---|---|---|
+| M0 | Repository, contracts, CI, isolation | Crate boundaries and Rust contract consumers | Package boundaries and deterministic input model | Governance, five schemas, generated types, fixtures, dual CI, tagged baseline, worktrees |
+| M1 | Minimal live-action + MG closed loop | Project load/save, command bus, probe/proxy, RPC, Tauri commands | Desktop shell, timeline preview, deterministic frame render, starter shots | Contract fidelity, atomicity, parity, determinism, dual-platform green, quality audit |
+| M2 | Vibe Motion engine and shot library | Render cache and export integration | Full motion runtime, responsive templates, library coverage, director skill | No randomness/clock reads, continuous handoff, library-first, evidence completeness |
+| M3 | Perception, anchors, variants | Perception pipeline, anchor storage, variant evaluation/rebase | Anchor-aware UI, variant controls, adaptive motion | Confidence/bounds validity, conflict handling, deterministic variant output |
+| M4 | Performance and dual-platform release | Codec/render optimization, benchmark harness, packaging | UI performance, startup, large-project behavior | p95 budgets, golden parity, dual release candidates, security and rollback review |
+
+## M0 — Foundation
+
+**Status:** `done`
+
+### Agent A deliverables
+
+- [ ] UI-free `nle-core`, `nle-media`, and `nle-bridge` crate boundaries.
+- [ ] Rust contract types and fixture smoke tests.
+- [ ] Tauri 2 native shell skeleton under `apps/desktop/src-tauri/`.
+
+### Agent B deliverables
+
+- [ ] `motion-engine` deterministic input/key model.
+- [ ] Schema-valid starter shot library.
+- [ ] Desktop frontend shell under `apps/desktop/src/`.
+
+### Agent C deliverables
+
+- [x] Monorepo skeleton and `.gitignore`.
+- [x] `CONSTITUTION.md` and ownership matrix.
+- [x] Five v1 JSON Schemas with positive/negative fixtures.
+- [x] Generated TypeScript and manually aligned Rust types.
+- [x] Dual-platform CI template.
+- [x] `docs/BOARD.md` and `docs/SYNC.md`.
+- [x] Baseline validation, commit, tag, and worktrees.
+
+### Exit gate
+
+- `npm run check` passes.
+- `cargo fmt --all -- --check` and `cargo test --workspace` pass on macOS and Windows.
+- Baseline commit is tagged `v0.1.0-contracts`.
+- Both M1 worktrees exist, are clean, and point at the tagged baseline.
+
+## M1 — Minimal closed loop
+
+**Status:** `planned`
+
+### Agent A — precise acceptance gates
+
+1. **Project round-trip:** load and save `project.schema.json` fixtures without losing fields, integer-microsecond precision, orientation, safe areas, tracks, anchors, cue-to-SFX, or variants.
+2. **Command bus:** every mutation uses `EditorCommand`; `expectedRevision` is mandatory; stale commands return `REVISION_CONFLICT` with expected/actual revisions.
+3. **Transactions:** `transaction.apply` commits all bodies or none; failure leaves project state, revision, and external side effects unchanged.
+4. **Undo/Redo:** successful commands are invertible; Undo/Redo pass revision checks and produce deterministic state.
+5. **Core purity:** `nle-core` has no Tauri, DOM, renderer, or OS media dependency.
+6. **Media:** probe at least one H.264/AAC MP4 and one image; generate a proxy/transcode through a cross-platform capability-selected path; persist only relative paths.
+7. **Bridge:** expose `core.health`, `core.project.open/get`, `core.command.apply/undo/redo`, `core.timeline.inspect`, and `motion.preview.frame`; enforce `core/motion/full` tool filtering.
+8. **Tauri:** native shell boots on macOS Apple Silicon and Windows x64; native health command returns contract version.
+9. **Tests:** focused Rust tests cover round-trip, conflict, transaction rollback, Undo/Redo, path rejection, and tier filtering.
+
+### Agent B — precise acceptance gates
+
+1. **Shell:** Tauri frontend builds and boots on macOS and Windows; it can display project metadata and a timeline preview without owning native media logic.
+2. **Shared render entry:** preview, single-frame inspection, and export call one deterministic render function.
+3. **Determinism:** identical `frame/fps/props/viewport/seed/handoff` produces identical serialized output and hash; tests cover changed inputs.
+4. **Banned APIs:** motion render paths contain no `Math.random`, `Date.now`, `new Date`, system-clock reads, or unseeded randomness.
+5. **Starter library:** at least three schema-valid shots covering `hook`, `action`, and `handoff`; all support `16:9`, `9:16`, and `1:1`.
+6. **Continuity:** handoff state carries focus and momentum across shots; no full-stage reset at shot boundaries.
+7. **Quality evidence:** produce representative frames, at least one motion window/contact sheet, final freeze frame, and a `quality-audit.schema.json` report.
+8. **QC:** zero error-severity failures for safe area, subject occlusion, layout jump, determinism, and export parity.
+
+### Agent C — merge red lines
+
+- No unapproved `packages/contracts/` change.
+- No generated-type drift or invalid/ignored schema fixture.
+- No floating-point seconds at contract boundaries.
+- No mutation path bypassing `EditorCommand`.
+- No non-atomic transaction or silent conflict overwrite.
+- No platform-specific path assumption.
+- No render path using randomness or wall-clock time.
+- No separate preview/export renderer.
+- No quality audit with failed or missing error-severity evidence.
+- Both macOS and Windows CI jobs must pass.
+
+### Exit evidence
+
+- Dual-platform CI run linked in `docs/SYNC.md`.
+- Contract validation and generated freshness receipts.
+- Rust and Node test receipts.
+- M1 quality audit with artifact hashes.
+- Agent C merge approval.
+
+## M2 — Vibe Motion engine and shot library
+
+**Status:** `planned`
+
+### Agent A
+
+- Transparent MG cache keyed by render determinants.
+- Shared render snapshot for preview and export.
+- Motion-window rendering and contact-sheet capture hooks.
+- Export parity instrumentation.
+
+### Agent B
+
+- Full React/SVG/Canvas runtime with deterministic easing, particles, typography, and camera motion.
+- Responsive shot templates for all launch orientations.
+- Shot library coverage across all narrative roles and major categories.
+- Complete `skills/vibe-motion-director/` workflow and QC outputs.
+
+### Agent C red lines
+
+- Library-first composition policy is enforced.
+- Every shot has props/handoff schemas, continuity contract, orientation support, and QC requirements.
+- No frame depends on ambient state.
+- Golden evidence covers motion windows, not only stills.
+- Any new renderer feature has determinism and parity tests.
+
+## M3 — Perception, anchors, and variant matrix
+
+**Status:** `planned`
+
+### Agent A
+
+- Cross-platform perception pipeline with confidence and normalized bounds.
+- Semantic anchor persistence and query.
+- Cue-to-SFX suggestion/ linking.
+- Variant overlay evaluation, conflict detection, and rebase.
+
+### Agent B
+
+- Anchor visualization and editing.
+- Variant comparison and selection UI.
+- Anchor-aware safe-area and subject-occlusion handling.
+- Adaptive motion props derived from approved perception output.
+
+### Agent C red lines
+
+- Perception output is deterministic for a fixed model/version/input or clearly marked non-deterministic with evidence.
+- Confidence and bounds validate against contracts.
+- Variant application is atomic and revision-safe.
+- UI cannot silently alter perception truth.
+- Cross-platform perception differences are documented and tested.
+
+## M4 — Performance and dual-platform release
+
+**Status:** `planned`
+
+### Agent A
+
+- Benchmark harness for probe, proxy, playback, command apply, render, and export.
+- p50/p95/p99 and peak-memory baselines on macOS Apple Silicon and Windows x64.
+- Hardware capability matrix and fallback verification.
+- Signed/notarized release candidates as applicable.
+
+### Agent B
+
+- Startup, timeline interaction, and large-project UI performance.
+- Accessibility and input-latency verification.
+- Release UI states, error states, and recovery flows.
+
+### Agent C red lines
+
+- No regression beyond approved budgets without explicit waiver.
+- Golden comparisons include tolerance and platform notes.
+- Security, privacy, and rollback review pass.
+- Both release candidates install, launch, and complete the M1 smoke flow.
+- Final tag points at a clean, validated commit.

@@ -1,0 +1,131 @@
+{
+  "schemaVersion": "1.0.0",
+  "auditId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "projectId": "11111111-1111-4111-8111-111111111111",
+  "revision": 0,
+  "createdAt": "2026-12-07T00:00:00Z",
+  "renderer": {
+    "version": "0.1.0",
+    "platform": "macos-arm64",
+    "fpsNumerator": 30000,
+    "fpsDenominator": 1001,
+    "seed": 42,
+    "handoffDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "pipeline": "preview-frame-export-shared"
+  },
+  "status": "pass",
+  "summary": { "passed": 6, "failed": 0, "warnings": 0, "score": 100 },
+  "representativeFrames": [
+    {
+      "frameId": "opening",
+      "purpose": "opening",
+      "frame": 0,
+      "timeMicros": "0",
+      "path": "golden/opening.png",
+      "sha256": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "orientation": "9:16"
+    },
+    {
+      "frameId": "action",
+      "purpose": "action",
+      "frame": 30,
+      "timeMicros": "1001000",
+      "path": "golden/action.png",
+      "sha256": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "orientation": "9:16"
+    },
+    {
+      "frameId": "handoff",
+      "purpose": "handoff",
+      "frame": 59,
+      "timeMicros": "1967196",
+      "path": "golden/handoff.png",
+      "sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "orientation": "9:16"
+    }
+  ],
+  "motionWindows": [
+    {
+      "windowId": "hook-motion",
+      "startFrame": 0,
+      "endFrame": 59,
+      "startTimeMicros": "0",
+      "endTimeMicros": "1967196",
+      "contactSheetPath": "golden/hook-contact-sheet.png",
+      "metrics": {
+        "layoutJumpScore": 0.02,
+        "subjectOverlapScore": 0.01,
+        "temporalStabilityScore": 0.98,
+        "safeAreaViolations": 0,
+        "subjectOcclusions": 0
+      }
+    }
+  ],
+  "contactSheets": [
+    {
+      "sheetId": "hook-sheet",
+      "windowId": "hook-motion",
+      "path": "golden/hook-contact-sheet.png",
+      "sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "frameCount": 12
+    }
+  ],
+  "finalFreezeFrame": {
+    "frame": 59,
+    "timeMicros": "1967196",
+    "path": "golden/final-freeze.png",
+    "sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "orientation": "9:16"
+  },
+  "checks": [
+    {
+      "checkId": "safe-area",
+      "category": "safe_area",
+      "severity": "error",
+      "status": "pass",
+      "message": "All checked elements remain inside the declared safe area.",
+      "evidencePaths": ["golden/opening.png", "golden/handoff.png"]
+    },
+    {
+      "checkId": "subject-occlusion",
+      "category": "subject_occlusion",
+      "severity": "error",
+      "status": "pass",
+      "message": "No semantic subject is occluded by an MG layer.",
+      "evidencePaths": ["golden/hook-contact-sheet.png"]
+    },
+    {
+      "checkId": "layout-jump",
+      "category": "layout_jump",
+      "severity": "error",
+      "status": "pass",
+      "message": "No discontinuous layout reset was detected.",
+      "evidencePaths": ["golden/hook-contact-sheet.png"],
+      "windowId": "hook-motion"
+    },
+    {
+      "checkId": "determinism",
+      "category": "determinism",
+      "severity": "error",
+      "status": "pass",
+      "message": "Repeated renders produced identical hashes on the same platform.",
+      "evidencePaths": ["golden/render-receipt.json"]
+    },
+    {
+      "checkId": "export-parity",
+      "category": "export_parity",
+      "severity": "error",
+      "status": "pass",
+      "message": "Preview, single-frame inspection, and export used the shared render entry.",
+      "evidencePaths": ["golden/parity-receipt.json"]
+    },
+    {
+      "checkId": "continuity",
+      "category": "continuity",
+      "severity": "warning",
+      "status": "pass",
+      "message": "Handoff focus and momentum were carried into the next shot.",
+      "evidencePaths": ["golden/handoff.png"]
+    }
+  ]
+}

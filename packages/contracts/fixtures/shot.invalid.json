@@ -1,0 +1,17 @@
+{
+  "shotId": "Invalid Shot",
+  "version": "0.1.0",
+  "title": "Invalid",
+  "category": "typography",
+  "narrativeRole": "hook",
+  "semanticTags": [],
+  "description": "Invalid shot fixture.",
+  "propsSchema": { "type": "object" },
+  "handoffSchema": { "type": "object" },
+  "supportedOrientations": [],
+  "defaultProps": {},
+  "defaultHandoff": {},
+  "continuity": { "resetPolicy": "continuous", "acceptsHandoff": false, "producesHandoff": false },
+  "renderHints": { "defaultDurationMicros": "1000000", "renderer": "react-svg" },
+  "qualityRequirements": { "representativeFrames": 1, "motionWindows": 1, "contactSheet": true, "finalFreezeFrame": true }
+}

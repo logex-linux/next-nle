@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "1.0.0",
+  "name": "next-nle starter shots",
+  "version": "0.1.0",
+  "shots": [
+    {
+      "shotId": "kinetic-hook-card",
+      "version": "0.1.0",
+      "title": "Kinetic Hook Card",
+      "category": "typography",
+      "narrativeRole": "hook",
+      "semanticTags": ["kinetic-type", "product-launch", "high-contrast", "vertical-safe"],
+      "description": "A deterministic typographic hook that establishes focus and momentum for the next shot.",
+      "propsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["headline"],
+        "properties": {
+          "headline": { "type": "string", "minLength": 1 },
+          "accent": { "type": "string", "pattern": "^#[a-fA-F0-9]{6}$" }
+        }
+      },
+      "handoffSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["focusX", "focusY", "momentum"],
+        "properties": {
+          "focusX": { "type": "number", "minimum": 0, "maximum": 1 },
+          "focusY": { "type": "number", "minimum": 0, "maximum": 1 },
+          "momentum": { "type": "number", "minimum": 0, "maximum": 1 }
+        }
+      },
+      "supportedOrientations": ["16:9", "9:16", "1:1"],
+      "defaultProps": { "headline": "Ship faster", "accent": "#5B8CFF" },
+      "defaultHandoff": { "focusX": 0.5, "focusY": 0.4, "momentum": 0.65 },
+      "continuity": {
+        "resetPolicy": "continuous",
+        "acceptsHandoff": true,
+        "producesHandoff": true,
+        "notes": "Carry focus and momentum forward; never reset the stage between clips."
+      },
+      "renderHints": {
+        "defaultDurationMicros": "2000000",
+        "renderer": "react-svg",
+        "motionStyle": "kinetic",
+        "camera": "push-in",
+        "palette": ["#0B1020", "#F4F7FF", "#5B8CFF"]
+      },
+      "qualityRequirements": {
+        "representativeFrames": 3,
+        "motionWindows": 2,
+        "contactSheet": true,
+        "finalFreezeFrame": true
+      }
+    }
+  ]
+}

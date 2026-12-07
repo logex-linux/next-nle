@@ -1,0 +1,137 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://next-nle.local/schemas/shot-library.schema.json",
+  "title": "next-nle Shot Library",
+  "oneOf": [
+    { "$ref": "#/definitions/ShotDefinition" },
+    { "$ref": "#/definitions/ShotLibrary" }
+  ],
+  "definitions": {
+    "ShotId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "minLength": 3,
+      "maxLength": 80
+    },
+    "AspectRatio": {
+      "enum": ["16:9", "9:16", "1:1"]
+    },
+    "NarrativeRole": {
+      "enum": ["hook", "input", "action", "response", "result", "handoff", "callout"]
+    },
+    "ShotCategory": {
+      "enum": ["product", "people", "typography", "data", "environment", "abstract", "transition"]
+    },
+    "I64Micros": {
+      "type": "string",
+      "pattern": "^-?(0|[1-9][0-9]*)$",
+      "maxLength": 20
+    },
+    "JsonSchema": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["object", "array", "string", "number", "integer", "boolean", "null"] }
+      }
+    },
+    "ContinuityContract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resetPolicy", "acceptsHandoff", "producesHandoff"],
+      "properties": {
+        "resetPolicy": { "const": "continuous" },
+        "acceptsHandoff": { "type": "boolean" },
+        "producesHandoff": { "type": "boolean" },
+        "notes": { "type": "string" }
+      }
+    },
+    "QualityRequirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["representativeFrames", "motionWindows", "contactSheet", "finalFreezeFrame"],
+      "properties": {
+        "representativeFrames": { "type": "integer", "minimum": 1 },
+        "motionWindows": { "type": "integer", "minimum": 1 },
+        "contactSheet": { "const": true },
+        "finalFreezeFrame": { "const": true }
+      }
+    },
+    "ShotDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shotId",
+        "version",
+        "title",
+        "category",
+        "narrativeRole",
+        "semanticTags",
+        "description",
+        "propsSchema",
+        "handoffSchema",
+        "supportedOrientations",
+        "defaultProps",
+        "defaultHandoff",
+        "continuity",
+        "renderHints",
+        "qualityRequirements"
+      ],
+      "properties": {
+        "shotId": { "$ref": "#/definitions/ShotId" },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "title": { "type": "string", "minLength": 1 },
+        "category": { "$ref": "#/definitions/ShotCategory" },
+        "narrativeRole": { "$ref": "#/definitions/NarrativeRole" },
+        "semanticTags": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" }
+        },
+        "description": { "type": "string", "minLength": 1 },
+        "propsSchema": { "$ref": "#/definitions/JsonSchema" },
+        "handoffSchema": { "$ref": "#/definitions/JsonSchema" },
+        "supportedOrientations": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/AspectRatio" }
+        },
+        "defaultProps": { "type": "object" },
+        "defaultHandoff": { "type": "object" },
+        "continuity": { "$ref": "#/definitions/ContinuityContract" },
+        "renderHints": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["defaultDurationMicros", "renderer"],
+          "properties": {
+            "defaultDurationMicros": { "$ref": "#/definitions/I64Micros" },
+            "renderer": { "enum": ["react-svg", "react-canvas", "hybrid"] },
+            "motionStyle": { "enum": ["kinetic", "elastic", "linear", "spring", "cinematic"] },
+            "camera": { "enum": ["static", "push-in", "pull-out", "pan", "orbit", "handheld"] },
+            "palette": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "^#[a-fA-F0-9]{6}$" }
+            }
+          }
+        },
+        "qualityRequirements": { "$ref": "#/definitions/QualityRequirements" }
+      }
+    },
+    "ShotLibrary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "name", "version", "shots"],
+      "properties": {
+        "schemaVersion": { "const": "1.0.0" },
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "shots": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/ShotDefinition" }
+        }
+      }
+    }
+  }
+}

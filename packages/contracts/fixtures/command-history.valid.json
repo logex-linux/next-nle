@@ -1,0 +1,7 @@
+{
+  "commandId": "99999999-9999-4999-8999-999999999997",
+  "expectedRevision": 8,
+  "body": {
+    "type": "history.undo"
+  }
+}

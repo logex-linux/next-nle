@@ -1,0 +1,35 @@
+{
+  "name": "next-nle",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cross-platform AI-native nonlinear editing and code-motion engine",
+  "packageManager": "npm@11.17.0",
+  "workspaces": [
+    "packages/contracts",
+    "packages/motion-engine",
+    "packages/shot-library",
+    "apps/desktop"
+  ],
+  "scripts": {
+    "contracts:generate": "node scripts/generate-contracts.mjs",
+    "contracts:check": "node scripts/generate-contracts.mjs --check",
+    "contracts:validate": "node scripts/validate-contracts.mjs",
+    "check:utf8": "node scripts/check-utf8.mjs",
+    "check:large-files": "node scripts/check-large-files.mjs",
+    "check:determinism": "node scripts/check-determinism.mjs",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "check": "npm run contracts:check && npm run contracts:validate && npm run check:utf8 && npm run check:large-files && npm run check:determinism && npm run typecheck && npm run test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "json-schema-to-typescript": "^15.0.4",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+  PYTHONUTF8: "1"
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  validate:
+    name: ${{ matrix.os }} / rust + node + contracts
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Check generated contracts
+        run: npm run contracts:check
+
+      - name: Validate JSON Schemas and fixtures
+        run: npm run contracts:validate
+
+      - name: Enforce UTF-8
+        run: npm run check:utf8
+
+      - name: Enforce 10 MiB file limit
+        run: npm run check:large-files
+
+      - name: Enforce deterministic render APIs
+        run: npm run check:determinism
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Node tests
+        run: npm test
+
+      - name: Rust format
+        run: cargo fmt --all -- --check
+
+      - name: Rust tests
+        run: cargo test --workspace
+
+      - name: Rust clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings

@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "1.0.0",
+  "serverName": "next-nle",
+  "serverVersion": "0.1.0",
+  "tiers": {
+    "core": [
+      "core.health",
+      "core.project.open",
+      "core.project.get",
+      "core.command.apply",
+      "core.command.undo",
+      "core.command.redo",
+      "core.timeline.inspect"
+    ],
+    "motion": [
+      "core.health",
+      "core.project.get",
+      "motion.preview.frame",
+      "motion.preview.window",
+      "motion.shots.list",
+      "motion.shots.get",
+      "motion.audit.run"
+    ],
+    "full": [
+      "core.health",
+      "core.project.open",
+      "core.project.get",
+      "core.command.apply",
+      "core.command.undo",
+      "core.command.redo",
+      "core.timeline.inspect",
+      "motion.preview.frame",
+      "motion.preview.window",
+      "motion.shots.list",
+      "motion.shots.get",
+      "motion.audit.run",
+      "perception.analyze.frame",
+      "perception.anchors.list",
+      "perception.variants.evaluate",
+      "full.session.capabilities"
+    ]
+  },
+  "tools": [
+    {
+      "name": "preview_frame",
+      "tier": "motion",
+      "method": "motion.preview.frame",
+      "description": "Render one deterministic motion frame through the shared preview/export pipeline.",
+      "inputSchema": { "type": "object" },
+      "outputSchema": { "type": "object" }
+    },
+    {
+      "name": "apply_command",
+      "tier": "core",
+      "method": "core.command.apply",
+      "description": "Apply one serializable EditorCommand with optimistic revision checking.",
+      "inputSchema": { "type": "object" },
+      "outputSchema": { "type": "object" }
+    },
+    {
+      "name": "analyze_frame",
+      "tier": "full",
+      "method": "perception.analyze.frame",
+      "description": "Run perception and return semantic anchors with confidence and normalized bounds.",
+      "inputSchema": { "type": "object" },
+      "outputSchema": { "type": "object" }
+    }
+  ]
+}

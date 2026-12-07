@@ -1,0 +1,154 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://next-nle.local/schemas/quality-audit.schema.json",
+  "title": "next-nle Quality Audit",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "auditId", "projectId", "revision", "createdAt", "renderer", "status", "summary", "representativeFrames", "motionWindows", "contactSheets", "finalFreezeFrame", "checks"],
+  "properties": {
+    "schemaVersion": { "const": "1.0.0" },
+    "auditId": { "type": "string", "format": "uuid" },
+    "projectId": { "type": "string", "format": "uuid" },
+    "revision": { "type": "integer", "minimum": 0 },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "renderer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "platform", "fpsNumerator", "fpsDenominator", "seed", "handoffDigest", "pipeline"],
+      "properties": {
+        "version": { "type": "string", "minLength": 1 },
+        "platform": { "enum": ["macos-arm64", "windows-x64", "linux-x64", "web"] },
+        "fpsNumerator": { "type": "integer", "minimum": 1 },
+        "fpsDenominator": { "type": "integer", "minimum": 1 },
+        "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "handoffDigest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+        "pipeline": { "const": "preview-frame-export-shared" }
+      }
+    },
+    "status": { "enum": ["pass", "fail", "blocked"] },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "failed", "warnings", "score"],
+      "properties": {
+        "passed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "warnings": { "type": "integer", "minimum": 0 },
+        "score": { "type": "number", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "representativeFrames": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/RepresentativeFrame" }
+    },
+    "motionWindows": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/MotionWindow" }
+    },
+    "contactSheets": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/ContactSheet" }
+    },
+    "finalFreezeFrame": { "$ref": "#/definitions/ArtifactFrame" },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/QualityCheck" }
+    }
+  },
+  "definitions": {
+    "I64Micros": {
+      "type": "string",
+      "pattern": "^-?(0|[1-9][0-9]*)$",
+      "maxLength": 20
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "ArtifactFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["frame", "timeMicros", "path", "sha256", "orientation"],
+      "properties": {
+        "frame": { "type": "integer", "minimum": 0 },
+        "timeMicros": { "$ref": "#/definitions/I64Micros" },
+        "path": { "type": "string", "minLength": 1 },
+        "sha256": { "$ref": "#/definitions/Sha256" },
+        "orientation": { "enum": ["16:9", "9:16", "1:1"] }
+      }
+    },
+    "RepresentativeFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["frameId", "purpose", "frame", "timeMicros", "path", "sha256", "orientation"],
+      "properties": {
+        "frameId": { "type": "string", "minLength": 1 },
+        "purpose": { "enum": ["opening", "action", "response", "result", "handoff", "callout"] },
+        "frame": { "type": "integer", "minimum": 0 },
+        "timeMicros": { "$ref": "#/definitions/I64Micros" },
+        "path": { "type": "string", "minLength": 1 },
+        "sha256": { "$ref": "#/definitions/Sha256" },
+        "orientation": { "enum": ["16:9", "9:16", "1:1"] }
+      }
+    },
+    "MotionMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["layoutJumpScore", "subjectOverlapScore", "temporalStabilityScore", "safeAreaViolations", "subjectOcclusions"],
+      "properties": {
+        "layoutJumpScore": { "type": "number", "minimum": 0, "maximum": 1 },
+        "subjectOverlapScore": { "type": "number", "minimum": 0, "maximum": 1 },
+        "temporalStabilityScore": { "type": "number", "minimum": 0, "maximum": 1 },
+        "safeAreaViolations": { "type": "integer", "minimum": 0 },
+        "subjectOcclusions": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "MotionWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["windowId", "startFrame", "endFrame", "startTimeMicros", "endTimeMicros", "contactSheetPath", "metrics"],
+      "properties": {
+        "windowId": { "type": "string", "minLength": 1 },
+        "startFrame": { "type": "integer", "minimum": 0 },
+        "endFrame": { "type": "integer", "minimum": 0 },
+        "startTimeMicros": { "$ref": "#/definitions/I64Micros" },
+        "endTimeMicros": { "$ref": "#/definitions/I64Micros" },
+        "contactSheetPath": { "type": "string", "minLength": 1 },
+        "metrics": { "$ref": "#/definitions/MotionMetrics" }
+      }
+    },
+    "ContactSheet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sheetId", "windowId", "path", "sha256", "frameCount"],
+      "properties": {
+        "sheetId": { "type": "string", "minLength": 1 },
+        "windowId": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "sha256": { "$ref": "#/definitions/Sha256" },
+        "frameCount": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "QualityCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checkId", "category", "severity", "status", "message", "evidencePaths"],
+      "properties": {
+        "checkId": { "type": "string", "minLength": 1 },
+        "category": { "enum": ["safe_area", "subject_occlusion", "layout_jump", "continuity", "determinism", "export_parity"] },
+        "severity": { "enum": ["error", "warning", "info"] },
+        "status": { "enum": ["pass", "fail", "blocked"] },
+        "message": { "type": "string", "minLength": 1 },
+        "evidencePaths": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "windowId": { "type": "string" }
+      }
+    }
+  }
+}

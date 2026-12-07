@@ -1,0 +1,140 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://next-nle.local/schemas/rpc-mcp.schema.json",
+  "title": "next-nle RPC and MCP Contract",
+  "oneOf": [
+    { "$ref": "#/definitions/RpcRequest" },
+    { "$ref": "#/definitions/RpcResponse" },
+    { "$ref": "#/definitions/RpcError" },
+    { "$ref": "#/definitions/McpToolsetCatalog" }
+  ],
+  "definitions": {
+    "RequestId": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        { "type": "integer" }
+      ]
+    },
+    "RpcMethod": {
+      "enum": [
+        "core.health",
+        "core.project.open",
+        "core.project.get",
+        "core.command.apply",
+        "core.command.undo",
+        "core.command.redo",
+        "core.timeline.inspect",
+        "motion.preview.frame",
+        "motion.preview.window",
+        "motion.shots.list",
+        "motion.shots.get",
+        "motion.audit.run",
+        "perception.analyze.frame",
+        "perception.anchors.list",
+        "perception.variants.evaluate",
+        "full.session.capabilities"
+      ]
+    },
+    "RpcRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/definitions/RequestId" },
+        "method": { "$ref": "#/definitions/RpcMethod" },
+        "params": { "type": "object" }
+      }
+    },
+    "RpcResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jsonrpc", "id", "result"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/definitions/RequestId" },
+        "result": { "type": "object" }
+      }
+    },
+    "RpcError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jsonrpc", "id", "error"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/definitions/RequestId" },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "type": "integer" },
+            "message": { "type": "string", "minLength": 1 },
+            "data": { "type": "object" }
+          }
+        }
+      }
+    },
+    "ToolTier": {
+      "enum": ["core", "motion", "full"]
+    },
+    "TierPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["core", "motion", "full"],
+      "properties": {
+        "core": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/RpcMethod" }
+        },
+        "motion": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/RpcMethod" }
+        },
+        "full": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/RpcMethod" }
+        }
+      }
+    },
+    "McpTool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "tier", "method", "description", "inputSchema", "outputSchema"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "tier": { "$ref": "#/definitions/ToolTier" },
+        "method": { "$ref": "#/definitions/RpcMethod" },
+        "description": { "type": "string", "minLength": 1 },
+        "inputSchema": { "$ref": "#/definitions/JsonSchema" },
+        "outputSchema": { "$ref": "#/definitions/JsonSchema" }
+      }
+    },
+    "JsonSchema": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["object", "array", "string", "number", "integer", "boolean", "null"] }
+      }
+    },
+    "McpToolsetCatalog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "serverName", "serverVersion", "tiers", "tools"],
+      "properties": {
+        "schemaVersion": { "const": "1.0.0" },
+        "serverName": { "const": "next-nle" },
+        "serverVersion": { "type": "string", "minLength": 1 },
+        "tiers": { "$ref": "#/definitions/TierPolicy" },
+        "tools": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/McpTool" }
+        }
+      }
+    }
+  }
+}

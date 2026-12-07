@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": "req-1",
+  "result": {
+    "frame": 42,
+    "timeMicros": "1401400",
+    "artifactId": "frame-000042",
+    "sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "id": "req-1",
+  "method": "motion.preview.frame",
+  "params": {
+    "projectId": "11111111-1111-4111-8111-111111111111",
+    "revision": 0,
+    "frame": 42,
+    "orientation": "9:16",
+    "viewport": { "width": 1080, "height": 1920 },
+    "seed": 42,
+    "handoff": { "focusX": 0.5, "focusY": 0.4, "momentum": 0.65 }
+  }
+}

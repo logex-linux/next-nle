@@ -1,0 +1,322 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://next-nle.local/schemas/project.schema.json",
+  "title": "next-nle Project",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "name", "revision", "createdAt", "updatedAt", "timebase", "canvases", "assets", "tracks", "semanticAnchors", "cueToSfx", "variants"],
+  "properties": {
+    "schemaVersion": { "const": "1.0.0" },
+    "id": { "$ref": "#/definitions/Uuid" },
+    "name": { "$ref": "#/definitions/NonEmptyString" },
+    "revision": { "type": "integer", "minimum": 0 },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "timebase": { "$ref": "#/definitions/Timebase" },
+    "canvases": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/CanvasSpec" }
+    },
+    "assets": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/Asset" }
+    },
+    "tracks": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/Track" }
+    },
+    "semanticAnchors": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/SemanticAnchor" }
+    },
+    "cueToSfx": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/CueToSfx" }
+    },
+    "variants": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/VariantOverlay" }
+    }
+  },
+  "definitions": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "I64Micros": {
+      "type": "string",
+      "pattern": "^-?(0|[1-9][0-9]*)$",
+      "minLength": 1,
+      "maxLength": 20,
+      "description": "Signed 64-bit integer microseconds encoded as a base-10 decimal string to preserve precision in JavaScript. Parsers must reject values outside i64 range."
+    },
+    "Rational": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["numerator", "denominator"],
+      "properties": {
+        "numerator": { "type": "integer" },
+        "denominator": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "Timebase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "fps"],
+      "properties": {
+        "unit": { "const": "microsecond" },
+        "fps": { "$ref": "#/definitions/Rational" }
+      }
+    },
+    "AspectRatio": {
+      "enum": ["16:9", "9:16", "1:1"]
+    },
+    "NormalizedRect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "width": { "type": "number", "minimum": 0, "maximum": 1 },
+        "height": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "SafeArea": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["top", "right", "bottom", "left"],
+      "properties": {
+        "top": { "type": "number", "minimum": 0, "maximum": 1 },
+        "right": { "type": "number", "minimum": 0, "maximum": 1 },
+        "bottom": { "type": "number", "minimum": 0, "maximum": 1 },
+        "left": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "CanvasSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "aspectRatio", "width", "height", "safeArea"],
+      "properties": {
+        "id": { "$ref": "#/definitions/Uuid" },
+        "aspectRatio": { "$ref": "#/definitions/AspectRatio" },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "safeArea": { "$ref": "#/definitions/SafeArea" }
+      }
+    },
+    "Asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "relativePath", "contentHash"],
+      "properties": {
+        "id": { "$ref": "#/definitions/Uuid" },
+        "kind": { "enum": ["footage", "audio", "image", "font", "mg"] },
+        "relativePath": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*[A-Za-z]:)(?!.*\\\\)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*//).+$",
+          "description": "Project-relative POSIX path. Absolute paths, drive letters, and parent traversal are forbidden."
+        },
+        "contentHash": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+        "probe": { "$ref": "#/definitions/MediaProbe" }
+      }
+    },
+    "MediaProbe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["container", "durationMicros", "streams"],
+      "properties": {
+        "container": { "$ref": "#/definitions/NonEmptyString" },
+        "durationMicros": { "$ref": "#/definitions/I64Micros" },
+        "streams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["index", "kind", "codec"],
+            "properties": {
+              "index": { "type": "integer", "minimum": 0 },
+              "kind": { "enum": ["video", "audio", "subtitle", "data"] },
+              "codec": { "$ref": "#/definitions/NonEmptyString" },
+              "width": { "type": "integer", "minimum": 1 },
+              "height": { "type": "integer", "minimum": 1 },
+              "sampleRate": { "type": "integer", "minimum": 1 },
+              "channels": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "Track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "name", "muted", "locked", "clips"],
+      "properties": {
+        "id": { "$ref": "#/definitions/Uuid" },
+        "kind": { "enum": ["video", "audio", "subtitle", "mg", "overlay"] },
+        "name": { "$ref": "#/definitions/NonEmptyString" },
+        "muted": { "type": "boolean" },
+        "locked": { "type": "boolean" },
+        "clips": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "$ref": "#/definitions/FootageClip" },
+              { "$ref": "#/definitions/AudioClip" },
+              { "$ref": "#/definitions/SubtitleClip" },
+              { "$ref": "#/definitions/MgClip" },
+              { "$ref": "#/definitions/OverlayClip" }
+            ]
+          }
+        }
+      }
+    },
+    "ClipBaseProperties": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/definitions/Uuid" },
+        "name": { "$ref": "#/definitions/NonEmptyString" },
+        "startMicros": { "$ref": "#/definitions/I64Micros" },
+        "durationMicros": { "$ref": "#/definitions/I64Micros" },
+        "sourceInMicros": { "$ref": "#/definitions/I64Micros" }
+      }
+    },
+    "FootageClip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "name", "startMicros", "durationMicros", "sourceInMicros", "assetId", "playbackRate"],
+      "properties": {
+        "type": { "const": "footage" },
+        "id": { "$ref": "#/definitions/Uuid" },
+        "name": { "$ref": "#/definitions/NonEmptyString" },
+        "startMicros": { "$ref": "#/definitions/I64Micros" },
+        "durationMicros": { "$ref": "#/definitions/I64Micros" },
+        "sourceInMicros": { "$ref": "#/definitions/I64Micros" },
+        "assetId": { "$ref": "#/definitions/Uuid" },
+        "playbackRate": { "$ref": "#/definitions/Rational" },
+        "transform": { "$ref": "#/definitions/NormalizedRect" }
+      }
+    },
+    "AudioClip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "name", "startMicros", "durationMicros", "sourceInMicros", "assetId", "gainDb"],
+      "properties": {
+        "type": { "const": "audio" },
+        "id": { "$ref": "#/definitions/Uuid" },
+        "name": { "$ref": "#/definitions/NonEmptyString" },
+        "startMicros": { "$ref": "#/definitions/I64Micros" },
+        "durationMicros": { "$ref": "#/definitions/I64Micros" },
+        "sourceInMicros": { "$ref": "#/definitions/I64Micros" },
+        "assetId": { "$ref": "#/definitions/Uuid" },
+        "gainDb": { "type": "number" },
+        "pan": { "type": "number", "minimum": -1, "maximum": 1 }
+      }
+    },
+    "SubtitleClip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "name", "startMicros", "durationMicros", "text", "language"],
+      "properties": {
+        "type": { "const": "subtitle" },
+        "id": { "$ref": "#/definitions/Uuid" },
+        "name": { "$ref": "#/definitions/NonEmptyString" },
+        "startMicros": { "$ref": "#/definitions/I64Micros" },
+        "durationMicros": { "$ref": "#/definitions/I64Micros" },
+        "text": { "type": "string" },
+        "language": { "type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$" },
+        "styleRef": { "type": "string" }
+      }
+    },
+    "MgClip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "name", "startMicros", "durationMicros", "shotId", "seed", "props", "handoff"],
+      "properties": {
+        "type": { "const": "mg" },
+        "id": { "$ref": "#/definitions/Uuid" },
+        "name": { "$ref": "#/definitions/NonEmptyString" },
+        "startMicros": { "$ref": "#/definitions/I64Micros" },
+        "durationMicros": { "$ref": "#/definitions/I64Micros" },
+        "shotId": { "$ref": "#/definitions/NonEmptyString" },
+        "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "props": { "type": "object" },
+        "handoff": { "type": "object" }
+      }
+    },
+    "OverlayClip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "name", "startMicros", "durationMicros", "variantId", "enabled"],
+      "properties": {
+        "type": { "const": "overlay" },
+        "id": { "$ref": "#/definitions/Uuid" },
+        "name": { "$ref": "#/definitions/NonEmptyString" },
+        "startMicros": { "$ref": "#/definitions/I64Micros" },
+        "durationMicros": { "$ref": "#/definitions/I64Micros" },
+        "variantId": { "$ref": "#/definitions/Uuid" },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "SemanticAnchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "label", "startMicros", "endMicros", "confidence"],
+      "properties": {
+        "id": { "$ref": "#/definitions/Uuid" },
+        "kind": { "enum": ["subject", "object", "action", "beat", "transcript", "scene"] },
+        "label": { "$ref": "#/definitions/NonEmptyString" },
+        "startMicros": { "$ref": "#/definitions/I64Micros" },
+        "endMicros": { "$ref": "#/definitions/I64Micros" },
+        "bbox": { "$ref": "#/definitions/NormalizedRect" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "metadata": { "type": "object" }
+      }
+    },
+    "CueToSfx": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "cueId", "atMicros", "sfxAssetId", "gainDb"],
+      "properties": {
+        "id": { "$ref": "#/definitions/Uuid" },
+        "cueId": { "$ref": "#/definitions/NonEmptyString" },
+        "atMicros": { "$ref": "#/definitions/I64Micros" },
+        "sfxAssetId": { "$ref": "#/definitions/Uuid" },
+        "gainDb": { "type": "number" },
+        "reason": { "type": "string" }
+      }
+    },
+    "VariantOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "path"],
+      "properties": {
+        "op": { "enum": ["add", "remove", "replace", "move", "copy", "test"] },
+        "path": { "type": "string", "pattern": "^(/.*)?$" },
+        "from": { "type": "string", "pattern": "^/.*$" },
+        "value": {}
+      }
+    },
+    "VariantOverlay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "baseRevision", "enabled", "overrides"],
+      "properties": {
+        "id": { "$ref": "#/definitions/Uuid" },
+        "name": { "$ref": "#/definitions/NonEmptyString" },
+        "baseRevision": { "type": "integer", "minimum": 0 },
+        "enabled": { "type": "boolean" },
+        "overrides": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/VariantOverride" }
+        }
+      }
+    }
+  }
+}

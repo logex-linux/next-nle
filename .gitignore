@@ -1,0 +1,81 @@
+# Rust / Cargo
+/target/
+**/target/
+*.rs.bk
+
+# Node / frontend
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+dist-ssr/
+**/dist-ssr/
+.vite/
+**/.vite/
+coverage/
+**/coverage/
+*.tsbuildinfo
+
+# next-nle runtime caches and generated media
+.transcoded/
+**/.transcoded/
+.proxies/
+**/.proxies/
+.analysis/
+**/.analysis/
+.mg-cache/
+**/.mg-cache/
+.tmp/
+**/.tmp/
+
+# OS / editor
+.DS_Store
+**/.DS_Store
+Thumbs.db
+**/Thumbs.db
+.idea/
+**/.idea/
+.vscode/
+**/.vscode/
+*.swp
+*.swo
+*~
+*.sock
+
+# Tauri generated schemas
+apps/desktop/src-tauri/gen/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Media source/work products (size >10 MiB is also enforced in CI)
+*.mp4
+*.mov
+*.m4v
+*.mkv
+*.avi
+*.webm
+*.mp3
+*.wav
+*.aif
+*.aiff
+*.m4a
+*.flac
+*.prores
+*.mxf
+*.r3d
+*.braw
+*.arw
+*.cr2
+*.cr3
+*.nef
+*.raf
+*.exr
+*.psd
+*.ai

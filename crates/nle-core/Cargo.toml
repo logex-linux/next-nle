@@ -1,0 +1,12 @@
+[package]
+name = "nle-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+next-nle-contracts = { path = "../../packages/contracts/rust" }
+serde.workspace = true
+serde_json.workspace = true
