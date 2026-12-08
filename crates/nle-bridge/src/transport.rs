@@ -27,20 +27,13 @@ impl Auth {
 }
 pub fn default_endpoint(root: &nle_media::ProjectRoot) -> String {
     let hash = nle_media::digest(root.path().to_str().unwrap().as_bytes());
-    #[cfg(unix)]
-    {
-        let uid = unsafe { libc::geteuid() };
-        std::env::temp_dir()
-            .join(format!("next-nle-{uid}-{}", &hash[..16]))
-            .join("bridge.sock")
-            .to_str()
-            .unwrap()
-            .into()
-    }
-    #[cfg(windows)]
-    {
-        format!(r"\\.\pipe\next-nle-{}", &hash[..16])
-    }
+    let uid = unsafe { libc::geteuid() };
+    std::env::temp_dir()
+        .join(format!("next-nle-{uid}-{}", &hash[..16]))
+        .join("bridge.sock")
+        .to_str()
+        .unwrap()
+        .into()
 }
 pub async fn read_frame(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<Option<Value>> {
     let size = match tokio::time::timeout(Duration::from_secs(300), stream.read_u32())
@@ -121,7 +114,6 @@ pub async fn serve_peer(
     }
     Ok(())
 }
-#[cfg(unix)]
 pub async fn connect_local(endpoint: &str) -> io::Result<tokio::net::UnixStream> {
     let stream = tokio::net::UnixStream::connect(endpoint).await?;
     if stream.peer_cred()?.uid() != unsafe { libc::geteuid() } {
@@ -132,32 +124,6 @@ pub async fn connect_local(endpoint: &str) -> io::Result<tokio::net::UnixStream>
     }
     Ok(stream)
 }
-#[cfg(windows)]
-pub async fn connect_local(
-    endpoint: &str,
-) -> io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
-    use tokio::net::windows::named_pipe::ClientOptions;
-    if !endpoint.starts_with(r"\\.\pipe\next-nle-") {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "only local next-nle named pipes are accepted",
-        ));
-    }
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        match ClientOptions::new().open(endpoint) {
-            Ok(pipe) => {
-                crate::windows_identity::verify_server(&pipe)?;
-                return Ok(pipe);
-            }
-            Err(e) if e.raw_os_error() == Some(231) && tokio::time::Instant::now() < deadline => {
-                tokio::time::sleep(Duration::from_millis(10)).await
-            }
-            Err(e) => return Err(e),
-        }
-    }
-}
-#[cfg(unix)]
 pub async fn serve_local(service: Arc<Service>, endpoint: &str) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     let path = std::path::Path::new(endpoint);
@@ -203,44 +169,6 @@ pub async fn serve_local(service: Arc<Service>, endpoint: &str) -> io::Result<()
         tokio::spawn(async move {
             let _permit = permit;
             if let Err(e) = serve_peer(stream, service, None).await {
-                eprintln!("IPC connection closed: {e}");
-            }
-        });
-    }
-}
-#[cfg(windows)]
-pub async fn serve_local(service: Arc<Service>, endpoint: &str) -> io::Result<()> {
-    use tokio::net::windows::named_pipe::ServerOptions;
-    if !endpoint.starts_with(r"\\.\pipe\next-nle-") {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid local named pipe",
-        ));
-    }
-    let mut server = ServerOptions::new()
-        .first_pipe_instance(true)
-        .reject_remote_clients(true)
-        .create(endpoint)?;
-    let permits = Arc::new(tokio::sync::Semaphore::new(8));
-    loop {
-        server.connect().await?;
-        let connected = server;
-        server = ServerOptions::new()
-            .reject_remote_clients(true)
-            .create(endpoint)?;
-        if let Err(e) = crate::windows_identity::verify_client(&connected) {
-            eprintln!("IPC peer rejected: {e}");
-            continue;
-        }
-        let permit = permits
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(io::Error::other)?;
-        let service = service.clone();
-        tokio::spawn(async move {
-            let _permit = permit;
-            if let Err(e) = serve_peer(connected, service, None).await {
                 eprintln!("IPC connection closed: {e}");
             }
         });

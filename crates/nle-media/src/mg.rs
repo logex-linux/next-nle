@@ -201,7 +201,7 @@ pub fn bake_frames(
     }
     let encoders = ffmpeg.encoders()?;
     let mut choices = Vec::new();
-    if cfg!(target_os = "macos") && key.codec == "preferred" {
+    if key.codec == "preferred" {
         if encoders.iter().any(|e| e == "hevc_videotoolbox") {
             let help = ffmpeg.run(
                 &["-h".into(), "encoder=hevc_videotoolbox".into()],

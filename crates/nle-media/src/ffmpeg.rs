@@ -87,8 +87,7 @@ fn locate(name: &str, custom: Option<&Path>, sibling: Option<&Path>) -> Result<O
             "configured media executable missing",
         ));
     }
-    let suffix = if cfg!(windows) { ".exe" } else { "" };
-    let filename = format!("{name}{suffix}");
+    let filename = name;
     if let Some(dir) = sibling {
         let p = dir.join(&filename);
         if p.is_file() {
@@ -103,12 +102,9 @@ fn locate(name: &str, custom: Option<&Path>, sibling: Option<&Path>) -> Result<O
             }
         }
     }
-    #[cfg(target_os = "macos")]
-    {
-        let p = Path::new("/Applications").join(filename);
-        if p.is_file() {
-            return Ok(Some(p));
-        }
+    let p = Path::new("/Applications").join(filename);
+    if p.is_file() {
+        return Ok(Some(p));
     }
     Ok(None)
 }
@@ -195,11 +191,6 @@ impl Ffmpeg {
             } else {
                 Stdio::null()
             });
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
         let mut child = ChildGuard(command.spawn()?);
         let overflow = Arc::new(AtomicBool::new(false));
         fn reader(
@@ -649,13 +640,7 @@ impl Ffmpeg {
         if max_width.is_none() {
             candidates.push("copy".to_owned());
         }
-        let platform = if cfg!(target_os = "macos") {
-            vec!["h264_videotoolbox"]
-        } else if cfg!(windows) {
-            vec!["h264_nvenc", "h264_qsv", "h264_amf"]
-        } else {
-            Vec::new()
-        };
+        let platform = ["h264_videotoolbox"];
         candidates.extend(
             platform
                 .into_iter()

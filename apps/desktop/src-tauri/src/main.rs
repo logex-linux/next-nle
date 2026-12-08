@@ -1,4 +1,5 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[cfg(not(target_os = "macos"))]
+compile_error!("next-nle desktop supports macOS only");
 
 mod backend;
 mod commands;

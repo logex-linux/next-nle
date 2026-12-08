@@ -17,12 +17,8 @@ nle-core = { path = "../nle-core" }
 nle-media = { path = "../nle-media" }
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "signal", "macros"] }
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Pipes", "Win32_System_Threading"] }
-
 
 [[bin]]
 name = "nle-ctl"

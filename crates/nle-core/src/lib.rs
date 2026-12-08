@@ -53,32 +53,13 @@ pub fn normalize_locator(path: &str) -> Result<String> {
         || path.chars().any(|c| c.is_control())
         || path
             .split('/')
-            .any(|p| p.is_empty() || p == "." || p == ".." || p.ends_with(['.', ' ']))
+            .any(|p| p.is_empty() || p == "." || p == "..")
     {
         return Err(EditError::new(
             "VALIDATION_FAILED",
             "unsafe or non-canonical project locator",
             "/relativePath",
         ));
-    }
-    for component in path.split('/') {
-        let stem = component
-            .split('.')
-            .next()
-            .unwrap_or("")
-            .to_ascii_uppercase();
-        if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-            || (stem.len() == 4
-                && (stem.starts_with("COM") || stem.starts_with("LPT"))
-                && matches!(stem.as_bytes()[3], b'1'..=b'9'))
-            || component.contains(['<', '>', '"', '|', '?', '*'])
-        {
-            return Err(EditError::new(
-                "VALIDATION_FAILED",
-                "locator is not portable to Windows",
-                "/relativePath",
-            ));
-        }
     }
     Ok(path.to_owned())
 }

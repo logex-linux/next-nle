@@ -166,8 +166,6 @@ fn canonical_microseconds_paths_and_schema_rejections() {
         "a/../x",
         "a//x",
         "a/./x",
-        "CON.txt",
-        "a/NUL",
         "a\u{0000}b",
     ] {
         assert!(nle_core::normalize_locator(bad).is_err(), "{bad}");

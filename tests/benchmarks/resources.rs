@@ -57,14 +57,8 @@ fn command(name: &str, args: &[&str]) -> Option<String> {
     }
     Some(String::from_utf8(output.stdout).ok()?.trim().into())
 }
-#[cfg(unix)]
 fn fd_count() -> Option<usize> {
-    let path = if cfg!(target_os = "linux") {
-        "/proc/self/fd"
-    } else {
-        "/dev/fd"
-    };
-    let entries = std::fs::read_dir(path).ok()?;
+    let entries = std::fs::read_dir("/dev/fd").ok()?;
     let mut count: usize = 0;
     for entry in entries {
         entry.ok()?;
@@ -72,21 +66,11 @@ fn fd_count() -> Option<usize> {
     }
     Some(count.saturating_sub(1))
 }
-#[cfg(not(unix))]
-fn fd_count() -> Option<usize> {
-    None
-}
-#[cfg(unix)]
 fn rss_peak() -> Option<u64> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
     if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
         return None;
     }
     let raw = unsafe { usage.assume_init() }.ru_maxrss;
-    let factor = if cfg!(target_os = "macos") { 1 } else { 1024 };
-    u64::try_from(raw).ok()?.checked_mul(factor)
-}
-#[cfg(not(unix))]
-fn rss_peak() -> Option<u64> {
-    None
+    u64::try_from(raw).ok()
 }

@@ -1,0 +1,26 @@
+{
+  "date": "2026-12-08",
+  "branch": "feat/a-m1-core-media",
+  "sourceBase": "68a460b5141a94edb9b263e1fba3c47badfaad11",
+  "platform": "aarch64-apple-darwin",
+  "supportedOS": ["macOS"],
+  "contractVersion": "1.1.0",
+  "orderedGates": [
+    {"command": "cargo fmt --all -- --check", "exitCode": 0},
+    {"command": "git diff --check", "exitCode": 0},
+    {"command": "cargo test --workspace --locked", "exitCode": 0, "testsPassed": 49},
+    {"command": "cargo check -p next-nle-desktop --all-targets --locked", "exitCode": 0}
+  ],
+  "additionalGates": [
+    {"profile": "debug", "features": "nle-media/external-tools,nle-bridge/external-tools,next-nle-desktop/external-tools", "exitCode": 0, "testsPassed": 54},
+    {"profile": "release", "features": "nle-media/external-tools,nle-bridge/external-tools,next-nle-desktop/external-tools", "exitCode": 0, "testsPassed": 54},
+    {"command": "npm run contracts:validate", "exitCode": 0, "positives": 12, "negativesRejected": 3, "schemas": 5}
+  ],
+  "testCounts": {"default": {"contracts": 6, "native": 6, "bridge": 11, "core": 20, "media": 6}, "externalTools": {"contracts": 6, "native": 7, "bridge": 13, "core": 20, "media": 8}},
+  "sourceAudit": {"ownedPlatformImplementationRemnants": 0, "directPlatformDependenciesRemoved": 1, "trackedDedicatedFilesDeleted": 2, "obsoleteGeneratedMirrorDeleted": true, "staleGeneratedPlatformSchemaDeleted": true, "uiWindowKeysRetained": true, "coreOSDependencies": 0},
+  "lockRefresh": {"command": "cargo update --workspace --offline", "exitCode": 0, "packagesUpgraded": 0, "selectedMacOSMicrosoftBindingCrates": 0, "upstreamAllTargetEntriesRetained": true, "mandatoryFrameworkResourceHelper": "tauri-winres 0.3.7 via tauri-build"},
+  "runtime": {"transport": "same-user Unix Domain Socket", "bundleTargets": ["app", "dmg"], "nativeCommandCount": 13, "eventsUnchanged": true, "referencePipelineUnchanged": true},
+  "benchmark": {"rerun": false, "historicalReceipt": "m1-macos-aarch64.json", "measuredTimingsAndHashesUnchanged": true},
+  "governance": "DECISION-MACOS-ONLY approved in main a0e54093bdc0052b79dab6c38fb6657dc4fd229f, published during cleanup and read before submission; no governance edit or merge fabricated",
+  "limitations": ["No fresh throughput or long-duration soak claim", "Real media tests retain explicitly labelled diagnostic probe fallback"]
+}

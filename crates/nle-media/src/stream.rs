@@ -83,11 +83,6 @@ impl Session {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
         let mut child = command.spawn()?;
         let mut stdout = child.stdout.take().unwrap();
         let mut diagnostic = child.stderr.take().unwrap();

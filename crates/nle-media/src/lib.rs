@@ -1,4 +1,6 @@
-//! Bounded, project-confined cross-platform media services.
+//! Bounded, project-confined macOS media services.
+#[cfg(not(target_os = "macos"))]
+compile_error!("nle-media supports macOS only");
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};

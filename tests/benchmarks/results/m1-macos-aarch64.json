@@ -83,12 +83,12 @@
     "rawToEncodedRatio": 7.669401195271023
   },
   "notRun": [
-    "native-Windows-runtime",
     "Whisper-model",
     "semantic-subject-model",
     "long-hour-soak"
   ],
   "platform": "macos",
+  "scopeNote": "Historical M1 macOS measurements unchanged; unsupported-platform notRun entry retired by macOS-only switch",
   "preferredAlphaCodec": "hevc_videotoolbox",
   "preferredAlphaFallbacks": [],
   "probe": {

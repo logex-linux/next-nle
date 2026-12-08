@@ -1,4 +1,6 @@
 //! Resident, project-scoped NLE service shared by CLI, MCP and Tauri.
+#[cfg(not(target_os = "macos"))]
+compile_error!("nle-bridge supports macOS only");
 pub use next_nle_contracts::{McpToolsetCatalog, RpcMethod, RpcRequest, RpcResponse, ToolTier};
 use serde_json::{json, Value};
 pub mod catalog;
@@ -13,8 +15,6 @@ pub mod service;
 #[cfg(test)]
 mod tests;
 pub mod transport;
-#[cfg(windows)]
-pub mod windows_identity;
 pub use service::Service;
 pub const BRIDGE_CONTRACT_VERSION: &str = "1.1.0";
 pub const MAX_RPC_BYTES: usize = 16 * 1024 * 1024;

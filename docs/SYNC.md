@@ -189,3 +189,33 @@ All public calls use `{jsonrpc:"2.0", id, method, params}` with strict per-metho
 - `cargo build --workspace --target x86_64-pc-windows-gnu --locked` with `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc`: exit 0; linked the Windows x64 workspace executables, including desktop Tauri and CLI/MCP. No Windows execution is claimed.
 - Final required gates, in order, all exited 0: `cargo fmt --all -- --check`; `git diff --check`; `cargo test --workspace --locked` (**48 default tests**); `npm run contracts:validate` (**9 v1 + 3 v1.1 positives, 3 negatives, 5 schemas**); `cargo check -p next-nle-desktop --all-targets --locked`. `npm run contracts:check` also exited 0 with generated TypeScript unchanged.
 - Canonical root `Cargo.lock` is the only acceptance lockfile; the obsolete isolated lock/helper was removed. Generated caches/media/export spools remain outside the repository; only the small receipt and golden PNG are included.
+
+## SYNC-20261208-A03 — macOS-only backend cleanup
+
+- Date: 2026-12-08
+- Agent: A
+- Type: implementation
+- Status: verified
+- Worktree / branch: `../next-nle-backend` / `feat/a-m1-core-media`
+- Base: `68a460b5141a94edb9b263e1fba3c47badfaad11`
+- Contract version: `1.1.0` unchanged; no shared contract, frontend or motion/shot implementation changes.
+- Authority: the user's explicit macOS-only instruction and `DECISION-MACOS-ONLY` in `main` commit `a0e54093bdc0052b79dab6c38fb6657dc4fd229f`. That governance commit was published during cleanup and was read before submission. No governance edit or merge was fabricated.
+- Supersession: this entry retires the earlier dual-platform transport/build requirements in A01/A02; those entries remain historical evidence, not current supported-platform instructions.
+
+### Removed / retained
+
+- Deleted `crates/nle-bridge/src/windows_identity.rs` and `apps/desktop/src-tauri/icons/icon.ico`; removed Windows SID, Named Pipe endpoint/client/server, hidden-process flags, `.exe` lookup, NVENC/QSV/AMF selection and all owned Windows cfg branches.
+- Removed the direct `windows-sys` target dependency and its four Win32 feature groups. `cargo update --workspace --offline` upgraded zero packages and removed only the `nle-bridge -> windows-sys` lock edge.
+- Deleted the ignored stale `gen/schemas/windows-schema.json` and obsolete generated `tests/benchmarks/.tmp/workspace` mirror. Benchmark scripts/receipts no longer advertise unsupported-platform checks; historical macOS timings and hashes are unchanged, not remeasured.
+- `nle-core` remains pure Rust / OS-free. Removed device-name and trailing-dot/space portability restrictions; POSIX confinement, control-character, traversal and canonical wire validation remain. A new behavioral regression failed before the fix and now accepts valid host filenames.
+- Media and bridge have explicit macOS-only compile guards. Default IPC is same-user Unix Domain Socket with the existing permissions, framed UTF-8, limits and token-protected opt-in TCP policy unchanged. AsyncRead/AsyncWrite and immutable Frame/RenderSnapshot boundaries remain.
+- Preserved `/Applications/ffmpeg`, configured/PATH discovery, VideoToolbox with `-allow_sw 1`, native HEVC-alpha preference, ProRes 4444 / lossless alpha fallback, and the shared preview/frame/export reference pipeline. No new throughput claim is made.
+- Desktop build rejects unsupported target OS; bundle targets are only `app` / `dmg`, capabilities apply only to `macOS`. Tauri `app.windows` / capability `windows` are **application-window keys**, not Windows OS configuration, and remain untouched. Existing PNG/visual defaults and all 13 native commands/events are unchanged.
+- Upstream Tauri/Tokio cross-target lock entries are retained because Cargo resolves them for the canonical lock; they are not an owned implementation. The selected macOS graph has no Microsoft binding crates. Tauri's mandatory `tauri-winres 0.3.7` build-resource helper remains upstream; no fork/manual lock pruning was introduced.
+
+### Fresh macOS evidence
+
+- Required gates in order: `cargo fmt --all -- --check`; `git diff --check`; `cargo test --workspace --locked` (**49 tests**); `cargo check -p next-nle-desktop --all-targets --locked` — all exit 0.
+- Debug and Release full `external-tools` workspace suites — each exit 0, **54 tests**, including real hashed import, probe/proxy/cache/frame/status, asynchronous export cleanup/progress and exact RGBA/FFV1 parity.
+- `npm run contracts:validate` — exit 0; **9 v1 + 3 v1.1 positives / 3 negatives / 5 schemas**.
+- Owned source/dependency/test/config residual scan and selected macOS dependency graph checks passed. Fresh machine-readable receipt: `tests/benchmarks/results/macos-only-verification.json`.

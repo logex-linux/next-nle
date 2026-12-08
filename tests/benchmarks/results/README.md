@@ -16,9 +16,13 @@ Cold measurements include process spawn, response and successful exit; OS file c
 
 - 60-frame 1080p FFV1 MG bake: **2777.736833 ms**; raw **497,664,000 B**, encoded **64,889,551 B**, ratio **7.669401×**.
 - 60-frame reference export: **3.59938775 s**, **16.669502 fps**; all **60/60 decoded FFV1 frame hashes equal** the exported reference hashes. This does not meet a 60 fps export-throughput claim.
-- Separate small 64×36 preferred-alpha bake selected `hevc_videotoolbox`; the proxy selected `h264_videotoolbox`. No general HEVC-alpha throughput, encoded pixel parity, Windows hardware-codec or delivery-codec performance claim follows from these selections.
+- Separate small 64×36 preferred-alpha bake selected `hevc_videotoolbox`; the proxy selected `h264_videotoolbox`. No general HEVC-alpha throughput, encoded pixel parity or delivery-codec performance claim follows from these selections.
 - Parent-process peak RSS: **151,781,376 B (144.75 MiB)**. Parent FD sampled peak: **12**, sampled every 20 ms over **16.604831 s**. Not a hard FD maximum, aggregate child-process peak or long-duration soak result.
-- Real ffprobe was unavailable: probe used the explicitly labelled **FFmpeg diagnostic degraded** backend. Native Windows execution, Whisper accuracy, semantic subject detection and long-hour soak were not run.
+- Real ffprobe was unavailable: probe used the explicitly labelled **FFmpeg diagnostic degraded** backend. Whisper accuracy, semantic subject detection and long-hour soak were not run.
+
+## macOS-only scope
+
+This remains the historical M1 macOS measurement, not a new performance run. Unsupported-platform checks have been retired; current platform cleanup gates are recorded separately in `macos-only-verification.json`. The measured timings and hashes are unchanged.
 
 ## Reproduce
 

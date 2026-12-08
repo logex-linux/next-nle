@@ -15,7 +15,7 @@ fn cold(root: &ProjectRoot, name: &str, mcp: bool) -> Result<Value, Box<dyn std:
     let binaries = std::env::var_os("NLE_BENCH_BIN_DIR")
         .map(std::path::PathBuf::from)
         .unwrap_or(std::env::current_exe()?.parent().unwrap().to_owned());
-    let binary = binaries.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let binary = binaries.join(name);
     if !binary.is_file() {
         return Err(format!("build release binaries first: {}", binary.display()).into());
     }
@@ -153,6 +153,6 @@ pub fn measure(root: &ProjectRoot) -> Result<Value, Box<dyn std::error::Error>> 
         let _ = server.await;
     });
     Ok(
-        json!({"cliCold":cli,"mcpCold":mcp,"singleResidentRpc":super::summary(rpc),"batch100Rpc":super::summary(batches),"transport":if cfg!(windows){"same-user named pipe"}else{"same-user Unix Socket"},"warmup":10,"rpcDefinition":"resident core.health; framing, UTF-8 JSON, schema validation and IPC round trip included; media remains lazy"}),
+        json!({"cliCold":cli,"mcpCold":mcp,"singleResidentRpc":super::summary(rpc),"batch100Rpc":super::summary(batches),"transport":"same-user Unix Socket","warmup":10,"rpcDefinition":"resident core.health; framing, UTF-8 JSON, schema validation and IPC round trip included; media remains lazy"}),
     )
 }
