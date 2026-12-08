@@ -201,15 +201,19 @@ impl RenderEngine {
         if let Some(frame) = self.cache.lock().unwrap().get(&key) {
             return Ok(frame);
         }
-        let frame = self.decoder.lock().unwrap().get(
-            &format!("{source_hash}:{width}:{height}"),
-            &self.ffmpeg.executable,
-            &path,
-            index,
-            &pts,
-            width,
-            height,
-        )?;
+        let frame = self
+            .decoder
+            .lock()
+            .unwrap()
+            .get(crate::stream::DecodeRequest {
+                key: &format!("{source_hash}:{width}:{height}"),
+                executable: &self.ffmpeg.executable,
+                input: &path,
+                index,
+                pts: &pts,
+                width,
+                height,
+            })?;
         self.cache.lock().unwrap().insert(key, frame.clone());
         Ok(frame)
     }

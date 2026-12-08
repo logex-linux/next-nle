@@ -89,14 +89,14 @@ fn locate(name: &str, custom: Option<&Path>, sibling: Option<&Path>) -> Result<O
     }
     let filename = name;
     if let Some(dir) = sibling {
-        let p = dir.join(&filename);
+        let p = dir.join(filename);
         if p.is_file() {
             return Ok(Some(p));
         }
     }
     if let Some(paths) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&paths) {
-            let p = dir.join(&filename);
+            let p = dir.join(filename);
             if p.is_file() {
                 return Ok(Some(p));
             }
@@ -583,7 +583,6 @@ impl Ffmpeg {
             }
             if let Some((_, rest)) = line.split_once(" pts:") {
                 let value = rest
-                    .trim_start()
                     .split_whitespace()
                     .next()
                     .unwrap_or("")
@@ -614,7 +613,7 @@ impl Ffmpeg {
         locator: &str,
         max_width: Option<u32>,
     ) -> Result<Value> {
-        if max_width.is_some_and(|w| w < 2 || w > 8192) {
+        if max_width.is_some_and(|w| !(2..=8192).contains(&w)) {
             return Err(MediaError::new(
                 "INVALID_SIZE",
                 "proxy width must be 2..8192",

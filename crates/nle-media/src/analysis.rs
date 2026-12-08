@@ -323,7 +323,7 @@ impl RenderEngine {
         let integrated = text
             .lines()
             .filter_map(|line| line.strip_prefix("lavfi.r128.I="))
-            .last()
+            .next_back()
             .and_then(|n| n.parse::<f64>().ok())
             .ok_or_else(|| MediaError::new("ANALYSIS_FAILED", "no integrated LUFS measurement"))?;
         Ok(json!({"integratedLufs":integrated,"algorithm":"ffmpeg-ebur128"}))
@@ -376,9 +376,9 @@ impl RenderEngine {
                 if !c.is_ascii_digit() {
                     continue;
                 }
-                for row in 0..5 {
+                for (row, &bits) in DIGITS[(c - b'0') as usize].iter().enumerate() {
                     for col in 0..3 {
-                        if DIGITS[(c - b'0') as usize][row] & (1 << (2 - col)) != 0 {
+                        if bits & (1 << (2 - col)) != 0 {
                             let di = (((y + th + 4 + row as u32) * width
                                 + x
                                 + 4

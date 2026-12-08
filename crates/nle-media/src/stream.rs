@@ -129,6 +129,16 @@ impl Session {
         Ok(frame)
     }
 }
+pub struct DecodeRequest<'a> {
+    pub key: &'a str,
+    pub executable: &'a Path,
+    pub input: &'a Path,
+    pub index: usize,
+    pub pts: &'a [i64],
+    pub width: u32,
+    pub height: u32,
+}
+
 pub struct DecoderPool {
     sessions: BTreeMap<String, Session>,
     limit: usize,
@@ -148,16 +158,16 @@ impl DecoderPool {
             frames: 0,
         }
     }
-    pub fn get(
-        &mut self,
-        key: &str,
-        executable: &Path,
-        input: &Path,
-        index: usize,
-        pts: &[i64],
-        width: u32,
-        height: u32,
-    ) -> Result<Frame> {
+    pub fn get(&mut self, request: DecodeRequest<'_>) -> Result<Frame> {
+        let DecodeRequest {
+            key,
+            executable,
+            input,
+            index,
+            pts,
+            width,
+            height,
+        } = request;
         self.sessions
             .retain(|_, s| s.last.elapsed() < Duration::from_secs(60));
         let restart = self

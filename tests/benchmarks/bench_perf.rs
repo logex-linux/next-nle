@@ -76,15 +76,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pts = ffmpeg.timestamps(&root, "golden.mkv")?;
     let mut parity = nle_media::stream::DecoderPool::new(1, std::time::Duration::from_secs(30));
     for i in 0..60 {
-        let frame = parity.get(
-            "golden",
-            &ffmpeg.executable,
-            &root.resolve("golden.mkv")?,
-            i,
-            &pts,
-            1920,
-            1080,
-        )?;
+        let frame = parity.get(nle_media::stream::DecodeRequest {
+            key: "golden",
+            executable: &ffmpeg.executable,
+            input: &root.resolve("golden.mkv")?,
+            index: i,
+            pts: &pts,
+            width: 1920,
+            height: 1080,
+        })?;
         assert_eq!(export["frameHashes"][i], frame.hash());
     }
     let source_hash = nle_media::hash_file(&root.resolve("fixture.mp4")?)?;
