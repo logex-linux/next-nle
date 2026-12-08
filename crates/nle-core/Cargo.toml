@@ -10,3 +10,9 @@ publish.workspace = true
 next-nle-contracts = { path = "../../packages/contracts/rust" }
 serde.workspace = true
 serde_json.workspace = true
+regex = "1.13"
+
+[[bench]]
+name = "core_perf"
+path = "../../tests/benchmarks/core_perf.rs"
+harness = false

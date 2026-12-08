@@ -6,7 +6,36 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+external-tools = []
+
 [dependencies]
 next-nle-contracts = { path = "../../packages/contracts/rust" }
 serde.workspace = true
 serde_json.workspace = true
+nle-core = { path = "../nle-core" }
+nle-media = { path = "../nle-media" }
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "signal", "macros"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Pipes", "Win32_System_Threading"] }
+
+
+[[bin]]
+name = "nle-ctl"
+path = "src/bin/nle_ctl.rs"
+
+[[bin]]
+name = "nle-mcp"
+path = "src/bin/nle_mcp.rs"
+
+[[bin]]
+name = "nle-daemon"
+path = "src/bin/nle_daemon.rs"
+
+[[bin]]
+name = "bench_perf"
+path = "../../tests/benchmarks/bench_perf.rs"

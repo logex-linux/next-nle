@@ -1,0 +1,738 @@
+use crate::{cache, hash_file, parse_seconds, MediaError, ProjectRoot, Result};
+use serde_json::{json, Value};
+use std::ffi::OsString;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+struct ChildGuard(std::process::Child);
+impl std::ops::Deref for ChildGuard {
+    type Target = std::process::Child;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for ChildGuard {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct MediaConfig {
+    pub ffmpeg: Option<PathBuf>,
+    pub ffprobe: Option<PathBuf>,
+    pub max_processes: usize,
+    pub timeout: Duration,
+}
+impl Default for MediaConfig {
+    fn default() -> Self {
+        Self {
+            ffmpeg: None,
+            ffprobe: None,
+            max_processes: 2,
+            timeout: Duration::from_secs(120),
+        }
+    }
+}
+struct Pool {
+    active: Mutex<usize>,
+    available: Condvar,
+    max: usize,
+    peak: AtomicUsize,
+}
+struct Permit<'a>(&'a Pool);
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        *self.0.active.lock().unwrap() -= 1;
+        self.0.available.notify_one();
+    }
+}
+impl Pool {
+    fn acquire(&self) -> Permit<'_> {
+        let mut n = self.active.lock().unwrap();
+        while *n >= self.max {
+            n = self.available.wait(n).unwrap();
+        }
+        *n += 1;
+        self.peak.fetch_max(*n, Ordering::Relaxed);
+        Permit(self)
+    }
+}
+#[derive(Clone)]
+pub struct Ffmpeg {
+    pub executable: PathBuf,
+    pub ffprobe: Option<PathBuf>,
+    pool: Arc<Pool>,
+    timeout: Duration,
+    encoders: Arc<OnceLock<Vec<String>>>,
+}
+fn locate(name: &str, custom: Option<&Path>, sibling: Option<&Path>) -> Result<Option<PathBuf>> {
+    if let Some(path) = custom {
+        if path.is_file() {
+            return Ok(Some(path.to_path_buf()));
+        }
+        return Err(MediaError::new(
+            "TOOL_NOT_FOUND",
+            "configured media executable missing",
+        ));
+    }
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    let filename = format!("{name}{suffix}");
+    if let Some(dir) = sibling {
+        let p = dir.join(&filename);
+        if p.is_file() {
+            return Ok(Some(p));
+        }
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let p = dir.join(&filename);
+            if p.is_file() {
+                return Ok(Some(p));
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let p = Path::new("/Applications").join(filename);
+        if p.is_file() {
+            return Ok(Some(p));
+        }
+    }
+    Ok(None)
+}
+impl Ffmpeg {
+    pub fn discover(config: MediaConfig) -> Result<Self> {
+        if config.max_processes == 0 || config.max_processes > 8 {
+            return Err(MediaError::new(
+                "INVALID_CONFIG",
+                "process pool must be 1..8",
+            ));
+        }
+        let executable = locate("ffmpeg", config.ffmpeg.as_deref(), None)?.ok_or_else(|| {
+            MediaError::new(
+                "TOOL_NOT_FOUND",
+                "FFmpeg is unavailable; configure executable or PATH",
+            )
+        })?;
+        let ffprobe = locate("ffprobe", config.ffprobe.as_deref(), executable.parent())?;
+        Ok(Self {
+            executable,
+            ffprobe,
+            pool: Arc::new(Pool {
+                active: Mutex::new(0),
+                available: Condvar::new(),
+                max: config.max_processes,
+                peak: AtomicUsize::new(0),
+            }),
+            timeout: config.timeout,
+            encoders: Arc::new(OnceLock::new()),
+        })
+    }
+    pub fn peak_processes(&self) -> usize {
+        self.pool.peak.load(Ordering::Relaxed)
+    }
+    pub fn run(
+        &self,
+        args: &[OsString],
+        input: Option<Vec<u8>>,
+        max_output: usize,
+    ) -> Result<Vec<u8>> {
+        let mut options: Vec<OsString> = [
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-threads",
+            "2",
+            "-filter_threads",
+            "1",
+            "-filter_complex_threads",
+            "1",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        options.extend_from_slice(args);
+        self.run_executable(&self.executable, &options, input, max_output)
+    }
+    pub fn run_executable(
+        &self,
+        executable: &Path,
+        args: &[OsString],
+        input: Option<Vec<u8>>,
+        max_output: usize,
+    ) -> Result<Vec<u8>> {
+        self.run_full(executable, args, input, max_output)
+            .map(|(output, _)| output)
+    }
+    fn run_full(
+        &self,
+        executable: &Path,
+        args: &[OsString],
+        input: Option<Vec<u8>>,
+        max_output: usize,
+    ) -> Result<(Vec<u8>, String)> {
+        let _permit = self.pool.acquire();
+        let mut command = Command::new(executable);
+        command
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let mut child = ChildGuard(command.spawn()?);
+        let overflow = Arc::new(AtomicBool::new(false));
+        fn reader(
+            mut stream: impl Read,
+            limit: usize,
+            overflow: Arc<AtomicBool>,
+        ) -> std::io::Result<Vec<u8>> {
+            let mut out = Vec::new();
+            let mut buf = [0; 65536];
+            loop {
+                let n = stream.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                if out.len() + n > limit {
+                    overflow.store(true, Ordering::Relaxed);
+                    break;
+                }
+                out.extend_from_slice(&buf[..n]);
+            }
+            Ok(out)
+        }
+        let stdout = child.stdout.take().unwrap();
+        let flag = overflow.clone();
+        let out = std::thread::spawn(move || reader(stdout, max_output, flag));
+        let error_limit = max_output.clamp(256 * 1024, 32 * 1024 * 1024);
+        let stderr = child.stderr.take().unwrap();
+        let flag = overflow.clone();
+        let err = std::thread::spawn(move || reader(stderr, error_limit, flag));
+        let feed = input.map(|bytes| {
+            let mut stdin = child.stdin.take().unwrap();
+            std::thread::spawn(move || stdin.write_all(&bytes))
+        });
+        let start = Instant::now();
+        let mut timed_out = false;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if start.elapsed() > self.timeout || overflow.load(Ordering::Relaxed) {
+                timed_out = true;
+                child.kill()?;
+                break child.wait()?;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        let stdout = out
+            .join()
+            .map_err(|_| MediaError::new("INTERNAL", "stdout worker panicked"))??;
+        let stderr = err
+            .join()
+            .map_err(|_| MediaError::new("INTERNAL", "stderr worker panicked"))??;
+        let feed_error = feed.and_then(|t| t.join().ok()).and_then(|r| r.err());
+        if overflow.load(Ordering::Relaxed) {
+            return Err(MediaError::new(
+                "RESOURCE_LIMIT",
+                "media process output cap exceeded",
+            ));
+        }
+        if timed_out {
+            return Err(MediaError::new(
+                "TIMEOUT",
+                "media process deadline exceeded",
+            ));
+        }
+        let diagnostic = String::from_utf8(stderr)
+            .map_err(|_| MediaError::new("INVALID_UTF8", "media diagnostics not UTF-8"))?;
+        if !status.success() {
+            return Err(MediaError::new("MEDIA_PROCESS_FAILED", diagnostic));
+        }
+        if let Some(error) = feed_error {
+            return Err(error.into());
+        }
+        Ok((stdout, diagnostic))
+    }
+    fn diagnostic(&self, args: &[OsString]) -> Result<String> {
+        let mut options = vec![
+            "-hide_banner".into(),
+            "-nostdin".into(),
+            "-loglevel".into(),
+            "info".into(),
+            "-threads".into(),
+            "2".into(),
+        ];
+        options.extend_from_slice(args);
+        self.run_full(&self.executable, &options, None, 32 * 1024 * 1024)
+            .map(|(_, stderr)| stderr)
+    }
+    pub fn encoders(&self) -> Result<Vec<String>> {
+        if let Some(e) = self.encoders.get() {
+            return Ok(e.clone());
+        }
+        let bytes = self.run(&["-encoders".into()], None, 1024 * 1024)?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| MediaError::new("INVALID_UTF8", "encoder listing"))?;
+        let names: Vec<String> = text
+            .lines()
+            .filter_map(|line| {
+                let cols: Vec<_> = line.split_whitespace().collect();
+                if cols.len() > 1 && cols[0].starts_with('V') {
+                    Some(cols[1].to_owned())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let _ = self.encoders.set(names.clone());
+        Ok(names)
+    }
+    pub fn probe(&self, root: &ProjectRoot, locator: &str) -> Result<Value> {
+        let path = root.resolve(locator)?;
+        if self.ffprobe.is_none() {
+            return self.probe_via_ffmpeg(&path);
+        }
+        let executable = self.ffprobe.as_ref().ok_or_else(|| {
+            MediaError::new(
+                "FFPROBE_UNAVAILABLE",
+                "exact probe/PTS requires local ffprobe; configure its path",
+            )
+        })?;
+        let bytes = self.run_executable(
+            executable,
+            &[
+                "-v".into(),
+                "error".into(),
+                "-protocol_whitelist".into(),
+                "file,pipe".into(),
+                "-show_format".into(),
+                "-show_streams".into(),
+                "-of".into(),
+                "json".into(),
+                path.into(),
+            ],
+            None,
+            8 * 1024 * 1024,
+        )?;
+        let raw: Value = serde_json::from_slice(&bytes)?;
+        let mut streams = Vec::new();
+        for s in raw["streams"]
+            .as_array()
+            .ok_or_else(|| MediaError::new("INVALID_PROBE", "streams missing"))?
+        {
+            let kind = match s["codec_type"].as_str() {
+                Some("video") => "video",
+                Some("audio") => "audio",
+                Some("subtitle") => "subtitle",
+                _ => "data",
+            };
+            let mut stream = json!({"index":s["index"],"kind":kind,"codec":s["codec_name"].as_str().unwrap_or("unknown")});
+            for (wire, key) in [
+                ("width", "width"),
+                ("height", "height"),
+                ("sampleRate", "sample_rate"),
+                ("channels", "channels"),
+            ] {
+                if let Some(n) = s[key]
+                    .as_u64()
+                    .or_else(|| s[key].as_str().and_then(|v| v.parse().ok()))
+                {
+                    if n > 0 {
+                        stream[wire] = n.into();
+                    }
+                }
+            }
+            streams.push(stream);
+        }
+        let duration = raw["format"]["duration"]
+            .as_str()
+            .map(parse_seconds)
+            .transpose()?
+            .unwrap_or(0);
+        let probe = json!({"container":raw["format"]["format_name"].as_str().unwrap_or("unknown"),"durationMicros":duration.to_string(),"streams":streams});
+        nle_core::schema::contract(nle_core::schema::Contract::Project)
+            .definition("MediaProbe", &probe)?;
+        Ok(probe)
+    }
+    pub fn timestamps(&self, root: &ProjectRoot, locator: &str) -> Result<Vec<i64>> {
+        let input = root.resolve(locator)?;
+        let source_hash = hash_file(&input)?;
+        let key = crate::digest(format!("pts-v2-ceil:{source_hash}").as_bytes());
+        let path = root.output(&format!(".analysis/{key}.pts.json"))?;
+        if path.exists() {
+            return Ok(serde_json::from_slice(&std::fs::read(path)?)?);
+        }
+        if self.ffprobe.is_none() {
+            let pts = self.timestamps_via_ffmpeg(&input)?;
+            cache::atomic_write(&path, &serde_json::to_vec(&pts)?)?;
+            return Ok(pts);
+        }
+        let executable = self.ffprobe.as_ref().ok_or_else(|| {
+            MediaError::new(
+                "FFPROBE_UNAVAILABLE",
+                "zero-tolerance VFR seek requires ffprobe PTS index",
+            )
+        })?;
+        let bytes = self.run_executable(
+            executable,
+            &[
+                "-v".into(),
+                "error".into(),
+                "-protocol_whitelist".into(),
+                "file,pipe".into(),
+                "-select_streams".into(),
+                "v:0".into(),
+                "-show_frames".into(),
+                "-show_entries".into(),
+                "stream=time_base:frame=best_effort_timestamp".into(),
+                "-show_streams".into(),
+                "-of".into(),
+                "json".into(),
+                input.into(),
+            ],
+            None,
+            64 * 1024 * 1024,
+        )?;
+        let value: Value = serde_json::from_slice(&bytes)?;
+        let timebase = value["streams"][0]["time_base"]
+            .as_str()
+            .and_then(|s| s.split_once('/'))
+            .ok_or_else(|| MediaError::new("UNSUPPORTED_PTS", "source timebase missing"))?;
+        let n = timebase
+            .0
+            .parse::<i64>()
+            .map_err(|_| MediaError::new("UNSUPPORTED_PTS", "timebase numerator"))?;
+        let d = timebase
+            .1
+            .parse::<i64>()
+            .map_err(|_| MediaError::new("UNSUPPORTED_PTS", "timebase denominator"))?;
+        let mut pts = Vec::new();
+        for frame in value["frames"]
+            .as_array()
+            .ok_or_else(|| MediaError::new("INVALID_PROBE", "frame timestamps missing"))?
+        {
+            let t = frame["best_effort_timestamp"].as_i64().ok_or_else(|| {
+                MediaError::new(
+                    "UNSUPPORTED",
+                    "source has no integer presentation timestamp",
+                )
+            })?;
+            pts.push(crate::rational_micros_ceil(t, n, d)?);
+        }
+        if pts.is_empty() || pts.windows(2).any(|p| p[1] <= p[0]) {
+            return Err(MediaError::new(
+                "UNSUPPORTED",
+                "source PTS must be strictly increasing at microsecond precision",
+            ));
+        }
+        cache::atomic_write(&path, &serde_json::to_vec(&pts)?)?;
+        Ok(pts)
+    }
+    fn probe_via_ffmpeg(&self, input: &Path) -> Result<Value> {
+        let text = self.diagnostic(&[
+            "-protocol_whitelist".into(),
+            "file,pipe".into(),
+            "-i".into(),
+            input.as_os_str().to_owned(),
+            "-t".into(),
+            "0".into(),
+            "-f".into(),
+            "null".into(),
+            "-".into(),
+        ])?;
+        let mut container = None;
+        let mut duration = 0;
+        let mut streams = Vec::new();
+        for line in text.lines() {
+            if line.starts_with("Stream mapping:") {
+                break;
+            }
+            if let Some(format) = line.strip_prefix("Input #0, ") {
+                container = format.split(", from ").next().map(str::to_owned);
+            }
+            if let Some(rest) = line.trim().strip_prefix("Duration: ") {
+                let t = rest.split(',').next().unwrap().trim();
+                if t != "N/A" {
+                    let parts: Vec<_> = t.split(':').collect();
+                    if parts.len() != 3 {
+                        return Err(MediaError::new(
+                            "UNSUPPORTED_PROBE",
+                            "unrecognized FFmpeg duration",
+                        ));
+                    }
+                    duration = parts[0]
+                        .parse::<i64>()
+                        .ok()
+                        .and_then(|h| h.checked_mul(3_600_000_000))
+                        .and_then(|h| {
+                            h.checked_add(parts[1].parse::<i64>().ok()?.checked_mul(60_000_000)?)
+                        })
+                        .and_then(|h| h.checked_add(parse_seconds(parts[2]).ok()?))
+                        .ok_or_else(|| MediaError::new("INVALID_TIME", "duration overflow"))?;
+                }
+            }
+            let stream = line.trim();
+            if !stream.starts_with("Stream #0:") {
+                continue;
+            }
+            let index = stream[10..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+                .parse::<u32>()
+                .map_err(|_| MediaError::new("UNSUPPORTED_PROBE", "stream index"))?;
+            let (kind, description) = if let Some((_, d)) = stream.split_once("Video: ") {
+                ("video", d)
+            } else if let Some((_, d)) = stream.split_once("Audio: ") {
+                ("audio", d)
+            } else if let Some((_, d)) = stream.split_once("Subtitle: ") {
+                ("subtitle", d)
+            } else {
+                continue;
+            };
+            let mut result = json!({"index":index,"kind":kind,"codec":description.split([' ', ',']).next().unwrap_or("unknown")});
+            let tokens: Vec<_> = description.split_whitespace().collect();
+            if kind == "video" {
+                for token in &tokens {
+                    if let Some((w, h)) = token.trim_end_matches(',').split_once('x') {
+                        if let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>()) {
+                            if w > 0 && h > 0 {
+                                result["width"] = w.into();
+                                result["height"] = h.into();
+                                break;
+                            }
+                        }
+                    }
+                }
+            } else if kind == "audio" {
+                for pair in tokens.windows(2) {
+                    if pair[1].trim_end_matches(',') == "Hz" {
+                        if let Ok(rate) = pair[0].parse::<u32>() {
+                            result["sampleRate"] = rate.into();
+                        }
+                    }
+                }
+                let channels = if description.contains("stereo") {
+                    2
+                } else if description.contains("mono") {
+                    1
+                } else if description.contains("5.1") {
+                    6
+                } else if description.contains("7.1") {
+                    8
+                } else {
+                    0
+                };
+                if channels > 0 {
+                    result["channels"] = channels.into();
+                }
+            }
+            streams.push(result);
+        }
+        let container = container.ok_or_else(|| {
+            MediaError::new("UNSUPPORTED_PROBE", "unrecognized FFmpeg input header")
+        })?;
+        let result =
+            json!({"container":container,"durationMicros":duration.to_string(),"streams":streams});
+        nle_core::schema::contract(nle_core::schema::Contract::Project)
+            .definition("MediaProbe", &result)?;
+        Ok(result)
+    }
+    fn timestamps_via_ffmpeg(&self, input: &Path) -> Result<Vec<i64>> {
+        let text = self.diagnostic(&[
+            "-protocol_whitelist".into(),
+            "file,pipe".into(),
+            "-i".into(),
+            input.as_os_str().to_owned(),
+            "-an".into(),
+            "-vf".into(),
+            "showinfo".into(),
+            "-fps_mode".into(),
+            "passthrough".into(),
+            "-f".into(),
+            "null".into(),
+            "-".into(),
+        ])?;
+        let mut timebase = None;
+        let mut pts = Vec::new();
+        for line in text.lines() {
+            if let Some((_, rest)) = line.split_once("config in time_base: ") {
+                if let Some((n, d)) = rest.split(',').next().unwrap_or("").split_once('/') {
+                    timebase = Some((
+                        n.parse::<i64>().map_err(|_| {
+                            MediaError::new("UNSUPPORTED_PTS", "timebase numerator")
+                        })?,
+                        d.parse::<i64>().map_err(|_| {
+                            MediaError::new("UNSUPPORTED_PTS", "timebase denominator")
+                        })?,
+                    ));
+                }
+            }
+            if let Some((_, rest)) = line.split_once(" pts:") {
+                let value = rest
+                    .trim_start()
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .parse::<i64>()
+                    .map_err(|_| {
+                        MediaError::new("UNSUPPORTED_PTS", "integer presentation timestamp")
+                    })?;
+                let (n, d) = timebase.ok_or_else(|| {
+                    MediaError::new("UNSUPPORTED_PTS", "showinfo timebase missing")
+                })?;
+                if n <= 0 || d <= 0 {
+                    return Err(MediaError::new("UNSUPPORTED_PTS", "nonpositive timebase"));
+                }
+                pts.push(crate::rational_micros_ceil(value, n, d)?);
+            }
+        }
+        if pts.is_empty() || pts.windows(2).any(|p| p[1] <= p[0]) {
+            return Err(MediaError::new(
+                "UNSUPPORTED_PTS",
+                "strictly increasing PTS missing",
+            ));
+        }
+        Ok(pts)
+    }
+    pub fn prepare(
+        &self,
+        root: &ProjectRoot,
+        locator: &str,
+        max_width: Option<u32>,
+    ) -> Result<Value> {
+        if max_width.is_some_and(|w| w < 2 || w > 8192) {
+            return Err(MediaError::new(
+                "INVALID_SIZE",
+                "proxy width must be 2..8192",
+            ));
+        }
+        let input = root.resolve(locator)?;
+        let hash = hash_file(&input)?;
+        let available = self.encoders()?;
+        let key = crate::digest(&serde_json::to_vec(
+            &json!({"version":1,"sourceHash":hash,"width":max_width,"encoders":available}),
+        )?);
+        let namespace = if max_width.is_some() {
+            ".proxies"
+        } else {
+            ".transcoded"
+        };
+        let output = root.output(&format!("{namespace}/{key}.mp4"))?;
+        let manifest = root.output(&format!("{namespace}/{key}.json"))?;
+        if output.exists() && manifest.exists() {
+            return Ok(serde_json::from_slice(&std::fs::read(manifest)?)?);
+        }
+        let mut candidates = Vec::new();
+        if max_width.is_none() {
+            candidates.push("copy".to_owned());
+        }
+        let platform = if cfg!(target_os = "macos") {
+            vec!["h264_videotoolbox"]
+        } else if cfg!(windows) {
+            vec!["h264_nvenc", "h264_qsv", "h264_amf"]
+        } else {
+            Vec::new()
+        };
+        candidates.extend(
+            platform
+                .into_iter()
+                .filter(|name| available.iter().any(|e| e == name))
+                .map(str::to_owned),
+        );
+        candidates.extend(
+            ["libx264", "libopenh264", "mpeg4"]
+                .into_iter()
+                .filter(|name| available.iter().any(|e| e == name))
+                .map(str::to_owned),
+        );
+        let mut attempts = Vec::new();
+        for encoder in candidates {
+            let staged = crate::temporary_sibling(&output)?;
+            let mut args = vec![
+                "-n".into(),
+                "-protocol_whitelist".into(),
+                "file,pipe".into(),
+                "-i".into(),
+                input.as_os_str().to_owned(),
+            ];
+            if encoder == "copy" {
+                args.extend(["-map", "0", "-c", "copy"].iter().map(OsString::from));
+            } else {
+                args.extend(
+                    ["-map", "0:v:0", "-map", "0:a?", "-c:v"]
+                        .iter()
+                        .map(OsString::from),
+                );
+                args.push(encoder.clone().into());
+                if encoder.ends_with("videotoolbox") {
+                    args.extend(["-allow_sw", "1"].iter().map(OsString::from));
+                }
+                if encoder == "libx264" {
+                    args.extend(
+                        ["-preset", "veryfast", "-crf", "18"]
+                            .iter()
+                            .map(OsString::from),
+                    );
+                }
+                if let Some(width) = max_width {
+                    args.extend(["-vf".into(), format!("scale='min({width},iw)':-2").into()]);
+                }
+                args.extend(
+                    ["-pix_fmt", "yuv420p", "-c:a", "aac", "-threads", "2"]
+                        .iter()
+                        .map(OsString::from),
+                );
+            }
+            args.extend([
+                "-movflags".into(),
+                "+faststart".into(),
+                staged.as_os_str().to_owned(),
+            ]);
+            match self.run(&args, None, 1024) {
+                Ok(_) => {
+                    if output.exists() {
+                        std::fs::remove_file(&staged)?;
+                    } else {
+                        std::fs::rename(&staged, &output)?;
+                    }
+                    let result = json!({"relativePath":format!("{namespace}/{key}.mp4"),"contentHash":hash_file(&output)?,"encoder":encoder,"fallbacks":attempts});
+                    cache::atomic_write(&manifest, &serde_json::to_vec(&result)?)?;
+                    return Ok(result);
+                }
+                Err(e) => {
+                    if staged.exists() {
+                        std::fs::remove_file(&staged)?;
+                    }
+                    attempts.push(json!({"encoder":encoder,"error":e}));
+                }
+            }
+        }
+        Err(MediaError::new(
+            "NO_ENCODER",
+            serde_json::to_string(&attempts)?,
+        ))
+    }
+}

@@ -1,7 +1,28 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backend;
+mod commands;
+#[cfg(test)]
+mod tests;
+
 fn main() {
     tauri::Builder::default()
+        .manage(backend::ManagedBackend::default())
+        .invoke_handler(tauri::generate_handler![
+            commands::project_create,
+            commands::project_open,
+            commands::project_save,
+            commands::get_snapshot,
+            commands::dispatch,
+            commands::dispatch_batch,
+            commands::undo,
+            commands::redo,
+            commands::media_probe,
+            commands::media_import_probe,
+            commands::render_frame,
+            commands::start_exports,
+            commands::job_status
+        ])
         .run(tauri::generate_context!())
         .expect("failed to run next-nle desktop shell");
 }
