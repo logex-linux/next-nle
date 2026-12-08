@@ -47,7 +47,53 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 ## M1 — Minimal closed loop
 
-**Status:** `planned`
+**Status:** `blocked`
+
+### Agent C acceptance review — 2026-12-08
+
+**Verdict:** rejected for merge. `main` remains at `88171e7` (`v0.1.0-contracts`); no `v0.2.0-m1-backend` tag and no M2 backend branch were created.
+
+#### Passed checks
+
+- Boundary check: 0 changes under `apps/desktop/src/`, `packages/motion-engine/`, or `packages/shot-library/`.
+- `npm run contracts:validate` — exit 0 — 5 schemas compiled; 9 valid fixtures passed; 3 invalid fixtures rejected; path/tier/motion-window semantic checks passed.
+- Isolated `cargo test --workspace --exclude nle-bridge --offline` — exit 0 — 23 Rust tests passed across contracts, core, and media.
+- `cargo test -p nle-bridge --lib --offline` — exit 0 — bridge library compiled; 0 unit tests.
+- `cargo bench -p nle-core --bench core_perf --offline` — exit 0 — macOS aarch64 release, 200 samples: p50 `4.650958 ms`, p95 `4.985167 ms`, p99 `5.139292 ms`, max `5.337542 ms` for 100-command transaction batches.
+
+#### Blocking findings
+
+1. **Delivery is not committed or clean.**
+   - `git status --short --branch` — 36 dirty/untracked entries in `../next-nle-backend`.
+   - `git rev-list --count main..feat/a-m1-core-media` — `0`; the branch has no commits ahead of `main`.
+   - `git diff main...feat/a-m1-core-media --stat` — empty; there is no reviewable branch diff to merge.
+2. **Canonical Rust gate fails on lockfile drift.**
+   - `cargo test --workspace --locked` — exit 101 — Cargo cannot update `Cargo.lock` because manifests changed and the canonical lockfile is stale.
+   - Agent A supplied `tests/benchmarks/Cargo.lock`, but it is untracked and not integrated into the root lockfile.
+3. **Full workspace does not compile.**
+   - Isolated `cargo test --workspace` — exit 101.
+   - `tests/benchmarks/bench_perf.rs:25` — `MgCache` has no field `rgba_relative_path`.
+   - `crates/nle-bridge/src/bin/nle_ctl.rs:17` — `analyze_audio` called with 2 arguments; signature requires 4.
+4. **Required benchmark cannot run.**
+   - `cargo run --release -p nle-bridge --bin bench_perf --offline -- /tmp/next-nle-bench-perf-output` — exit 101 at the same `rgba_relative_path` compile error.
+   - No `bench_perf` performance report was produced; only the separate `core_perf` result above is available.
+5. **Formatting / diff hygiene fails.**
+   - `cargo fmt --all -- --check` — exit 1 — formatting diffs in `crates/nle-media/src/stream.rs`, `crates/nle-media/tests/e2e.rs`, `tests/benchmarks/fixtures.rs`, `tests/benchmarks/bench_perf.rs`, and related benchmark files.
+   - `git diff --check` — exit 2 — new blank line at EOF in `crates/nle-bridge/Cargo.toml`, `crates/nle-core/Cargo.toml`, `crates/nle-media/Cargo.toml`, and `docs/SYNC.md`.
+6. **Tauri M1 deliverable is absent.**
+   - `git status --short -- apps/desktop/src-tauri` — 0 changes; no Tauri Command/IPC implementation was delivered.
+7. **Contract arbitration remains open.**
+   - `packages/contracts/` is unchanged, but Agent A's `docs/SYNC.md` entry `SYNC-20261207-A01` is `proposed` with C approval pending.
+   - Open items: v1.1 fields/bodies, Rust `CommandClip` field preservation, new public RPC methods, root lockfile integration, and non-loopback transport policy.
+
+#### Required before re-review
+
+- Commit the complete M1 change set on `feat/a-m1-core-media` with a clean worktree.
+- Integrate a canonical root `Cargo.lock` and pass `cargo test --workspace --locked`.
+- Fix all compile, formatting, and diff-check failures.
+- Make `bench_perf` compile and produce a fresh performance report.
+- Deliver the Tauri Command/IPC changes required by M1.
+- Resolve or explicitly defer each `SYNC-20261207-A01` arbitration item with Agent C approval.
 
 ### Agent A — precise acceptance gates
 
