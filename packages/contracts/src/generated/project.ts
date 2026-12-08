@@ -20,7 +20,7 @@ export type AspectRatio = "16:9" | "9:16" | "1:1";
 export type I64Micros = string;
 
 export interface NextNleProject {
-  schemaVersion: "1.0.0";
+  schemaVersion: "1.0.0" | "1.1.0";
   id: Uuid;
   name: NonEmptyString;
   revision: number;
@@ -36,6 +36,7 @@ export interface NextNleProject {
   semanticAnchors: SemanticAnchor[];
   cueToSfx: CueToSfx[];
   variants: VariantOverlay[];
+  checkpoints?: Checkpoint[];
 }
 export interface Timebase {
   unit: "microsecond";
@@ -98,6 +99,8 @@ export interface FootageClip {
   sourceInMicros: I64Micros;
   assetId: Uuid;
   playbackRate: Rational;
+  sourceOutMicros?: I64Micros;
+  linkGroupId?: Uuid;
   transform?: NormalizedRect;
 }
 export interface NormalizedRect {
@@ -115,6 +118,8 @@ export interface AudioClip {
   sourceInMicros: I64Micros;
   assetId: Uuid;
   gainDb: number;
+  sourceOutMicros?: I64Micros;
+  linkGroupId?: Uuid;
   pan?: number;
 }
 export interface SubtitleClip {
@@ -125,6 +130,7 @@ export interface SubtitleClip {
   durationMicros: I64Micros;
   text: string;
   language: string;
+  linkGroupId?: Uuid;
   styleRef?: string;
 }
 export interface MgClip {
@@ -135,12 +141,25 @@ export interface MgClip {
   durationMicros: I64Micros;
   shotId: NonEmptyString;
   seed: number;
+  linkGroupId?: Uuid;
+  anchorRefs?: AnchorRef[];
   props: {
     [k: string]: unknown;
   };
   handoff: {
     [k: string]: unknown;
   };
+  handoffIn?: {
+    [k: string]: unknown;
+  };
+  handoffOut?: {
+    [k: string]: unknown;
+  };
+}
+export interface AnchorRef {
+  anchorId: Uuid;
+  offsetMicros?: I64Micros;
+  mode?: "follow" | "attach" | "avoid";
 }
 export interface OverlayClip {
   type: "overlay";
@@ -149,6 +168,7 @@ export interface OverlayClip {
   startMicros: I64Micros;
   durationMicros: I64Micros;
   variantId: Uuid;
+  linkGroupId?: Uuid;
   enabled: boolean;
 }
 export interface SemanticAnchor {
@@ -183,4 +203,12 @@ export interface VariantOverride {
   path: string;
   from?: string;
   value?: unknown;
+}
+export interface Checkpoint {
+  id: Uuid;
+  name: NonEmptyString;
+  timeMicros: I64Micros;
+  metadata?: {
+    [k: string]: unknown;
+  };
 }

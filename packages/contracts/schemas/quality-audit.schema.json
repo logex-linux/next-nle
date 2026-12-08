@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["schemaVersion", "auditId", "projectId", "revision", "createdAt", "renderer", "status", "summary", "representativeFrames", "motionWindows", "contactSheets", "finalFreezeFrame", "checks"],
   "properties": {
-    "schemaVersion": { "const": "1.0.0" },
+    "schemaVersion": { "enum": ["1.0.0", "1.1.0"] },
     "auditId": { "type": "string", "format": "uuid" },
     "projectId": { "type": "string", "format": "uuid" },
     "revision": { "type": "integer", "minimum": 0 },

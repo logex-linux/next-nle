@@ -63,3 +63,47 @@ Ports are reservations for local development. Agents must not bind another agent
   - `cargo test --workspace` — exit 0 — 6 Rust tests passed across contracts and core; Tauri shell compiled.
   - `cargo clippy --offline --workspace --all-targets -- -D warnings` — exit 0 — no Clippy warnings.
 - Follow-ups: Agent A starts M1 in `feat/a-m1-core-media`; Agent B starts M1 in `feat/b-m1-ui-motion`; Agent C reviews both diffs and dual-platform CI before merge.
+
+## SYNC-20261208-C01 — A01 arbitration and v1.1 contract approval
+
+- Date: 2026-12-08
+- Agent: C
+- Type: contract
+- Status: approved
+- Worktree / branch: `/Users/jyxc-dz-0100191/非工作用途/1207vibemontage` / `main`
+- Base: `3aca0f2`
+- Contract version: `1.0.0` -> `1.1.0`
+- Summary: Arbitrate `SYNC-20261207-A01`; approve the backward-compatible v1.1 surface, reject silent `CommandClip` field loss, approve canonical lockfile integration, and conditionally approve non-loopback transport.
+
+### Decisions
+
+1. **approved — additive v1.1 fields, commands, and public RPC methods.**
+   - Project fields: `checkpoints`, clip `linkGroupId`, footage/audio `sourceOutMicros`, MG `anchorRefs`, and explicit MG `handoffIn` / `handoffOut`.
+   - Command bodies: `timeline.ripple_insert`, `timeline.ripple_remove`, `timeline.ripple_trim`, `checkpoints.upsert`, `checkpoints.remove`.
+   - Public RPC methods: `motion.composite.compile`, `media.probe`, `media.proxy.prepare`, `media.cache.ingest`, `media.export.start`, `media.export.status`.
+   - `schemaVersion` accepts `1.0.0` and `1.1.0`; all existing v1 positive and negative fixtures remain valid.
+2. **rejected — silent Rust `CommandClip` field loss; M1 rework required.**
+   - Rust `CommandClip` must map 1:1 to `command.schema.json`, preserve every schema-defined field and unknown extension fields, and omit absent optional fields instead of serializing `null`.
+   - The shared Rust contract on `main` now implements this requirement; Agent A must adopt it before M1 re-review.
+3. **approved — canonical root `Cargo.lock` integration.**
+   - Agent A may update the root `Cargo.lock` on its branch.
+   - Acceptance remains `cargo test --workspace --locked`; removing `--locked` is not permitted.
+4. **conditional — non-loopback transport.**
+   - Default listeners are loopback, Unix Socket, or Named Pipe only.
+   - Non-loopback listening requires explicit opt-in, is disabled by default, requires Token authentication, and must never default to `0.0.0.0`.
+
+### Compatibility and evidence
+
+- Breaking changes: none approved. Any future breaking field, command, method, or semantic change is rejected unless proposed as a new major contract version.
+- `npm run contracts:validate` — exit 0 — 5 schemas compiled; 12 valid fixtures passed; 3 invalid fixtures rejected; v1.0/v1.1 MCP coverage checks passed.
+- `npm run contracts:check` — exit 0 — generated TypeScript is fresh.
+- `npm run typecheck` — exit 0 — all TypeScript workspaces passed.
+- `npm test` — exit 0 — 11 Node tests passed.
+- `cargo fmt --all -- --check` — exit 0.
+- `cargo test --workspace --locked` — exit 0 — 8 Rust tests passed.
+- `cargo clippy --offline --workspace --all-targets -- -D warnings` — exit 0.
+
+### Follow-ups
+
+- Agent A adopts contract `1.1.0`, fixes `CommandClip` fidelity, integrates the root lockfile, implements the conditional transport policy, and reruns the full M1 gate.
+- Agent B may target the approved v1.1 fields and RPC methods; no frontend or motion-runtime changes are authorized by this arbitration entry.

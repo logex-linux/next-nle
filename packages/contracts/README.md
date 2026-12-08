@@ -18,6 +18,12 @@ This package is the single source of truth for cross-agent data and control prot
 4. `shot-library.schema.json` — parameterized Vibe Motion shot definitions and continuity contracts.
 5. `quality-audit.schema.json` — frames, motion windows, contact sheets, final freeze, and QC evidence.
 
+## v1.1 additive surface
+
+Contract version `1.1.0` remains backward compatible with `1.0.0` fixtures. New optional project fields include `checkpoints`, clip `linkGroupId`, source-out bounds, MG `anchorRefs`, and explicit `handoffIn` / `handoffOut`. New command bodies cover ripple insert/remove/trim and checkpoint upsert/remove. New public RPC methods cover composite compilation, media probe/proxy/cache ingest, and asynchronous export start/status.
+
+`CommandClip` must preserve every schema-defined field plus unknown extension fields. Optional absent fields must be omitted during serialization rather than emitted as `null`.
+
 ## Time representation
 
 All timeline time is signed 64-bit integer microseconds. The wire format is a base-10 decimal string so JavaScript does not lose precision. Use `parseI64Micros` / `formatI64Micros`; Rust exposes `I64Micros`.

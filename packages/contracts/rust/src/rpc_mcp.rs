@@ -34,6 +34,18 @@ pub enum RpcMethod {
     MotionShotsGet,
     #[serde(rename = "motion.audit.run")]
     MotionAuditRun,
+    #[serde(rename = "motion.composite.compile")]
+    MotionCompositeCompile,
+    #[serde(rename = "media.probe")]
+    MediaProbe,
+    #[serde(rename = "media.proxy.prepare")]
+    MediaProxyPrepare,
+    #[serde(rename = "media.cache.ingest")]
+    MediaCacheIngest,
+    #[serde(rename = "media.export.start")]
+    MediaExportStart,
+    #[serde(rename = "media.export.status")]
+    MediaExportStatus,
     #[serde(rename = "perception.analyze.frame")]
     PerceptionAnalyzeFrame,
     #[serde(rename = "perception.anchors.list")]

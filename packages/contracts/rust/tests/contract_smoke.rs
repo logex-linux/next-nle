@@ -12,6 +12,15 @@ fn project_fixture_deserializes() {
 }
 
 #[test]
+fn project_v11_fixture_deserializes() {
+    let project: Project =
+        serde_json::from_str(include_str!("../../fixtures/project-v11.valid.json"))
+            .expect("project v1.1 fixture");
+    assert_eq!(project.schema_version, "1.1.0");
+    assert_eq!(project.checkpoints.unwrap().len(), 2);
+}
+
+#[test]
 fn command_and_conflict_fixtures_deserialize() {
     let command: EditorCommand =
         serde_json::from_str(include_str!("../../fixtures/command.valid.json"))
@@ -31,6 +40,26 @@ fn command_and_conflict_fixtures_deserialize() {
 }
 
 #[test]
+fn command_v11_preserves_every_clip_field_and_unknown_extension() {
+    let command: EditorCommand =
+        serde_json::from_str(include_str!("../../fixtures/command-v11.valid.json"))
+            .expect("command v1.1 fixture");
+    let CommandBody::TransactionApply { commands, .. } = command.body else {
+        panic!("expected transaction");
+    };
+    let CommandBody::TimelineRippleInsert { clip, .. } = &commands[0] else {
+        panic!("expected ripple insert");
+    };
+    let value = serde_json::to_value(clip).expect("serialize command clip");
+    assert_eq!(value["sourceOutMicros"], "6000000");
+    assert_eq!(value["playbackRate"]["numerator"], 1);
+    assert_eq!(value["transform"]["width"], 0.6);
+    assert_eq!(value["x-vendor-test"]["preserve"], true);
+    assert!(value.get("pan").is_none());
+    assert!(value.get("extra").is_none());
+}
+
+#[test]
 fn rpc_fixtures_deserialize() {
     let _: RpcRequest = serde_json::from_str(include_str!("../../fixtures/rpc-request.valid.json"))
         .expect("rpc request");
@@ -41,6 +70,16 @@ fn rpc_fixtures_deserialize() {
         serde_json::from_str(include_str!("../../fixtures/rpc-catalog.valid.json"))
             .expect("rpc catalog");
     assert_eq!(catalog.tiers.full.len(), 16);
+
+    let catalog_v11: McpToolsetCatalog =
+        serde_json::from_str(include_str!("../../fixtures/rpc-catalog-v11.valid.json"))
+            .expect("rpc catalog v1.1");
+    assert_eq!(catalog_v11.schema_version, "1.1.0");
+    assert_eq!(catalog_v11.tiers.full.len(), 22);
+    assert!(catalog_v11
+        .tiers
+        .full
+        .contains(&next_nle_contracts::RpcMethod::MediaProbe));
 }
 
 #[test]

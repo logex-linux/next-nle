@@ -57,6 +57,31 @@ export type CommandBody =
       variantId: Uuid;
     }
   | {
+      type: "timeline.ripple_insert";
+      trackId: Uuid;
+      clip: Clip;
+    }
+  | {
+      type: "timeline.ripple_remove";
+      trackId: Uuid;
+      clipId: Uuid;
+    }
+  | {
+      type: "timeline.ripple_trim";
+      trackId: Uuid;
+      clipId: Uuid;
+      edge: "in" | "out";
+      timeMicros: I64Micros;
+    }
+  | {
+      type: "checkpoints.upsert";
+      checkpoint: Checkpoint;
+    }
+  | {
+      type: "checkpoints.remove";
+      checkpointId: Uuid;
+    }
+  | {
       type: "history.undo";
     }
   | {
@@ -115,18 +140,49 @@ export interface Clip {
   startMicros: I64Micros;
   durationMicros: I64Micros;
   sourceInMicros?: I64Micros;
+  sourceOutMicros?: I64Micros;
   assetId?: Uuid;
+  playbackRate?: Rational;
+  gainDb?: number;
+  pan?: number;
+  transform?: NormalizedRect;
+  text?: string;
+  language?: string;
+  styleRef?: string;
+  linkGroupId?: Uuid;
   shotId?: string;
   seed?: number;
+  anchorRefs?: AnchorRef[];
   props?: {
     [k: string]: unknown;
   };
   handoff?: {
     [k: string]: unknown;
   };
+  handoffIn?: {
+    [k: string]: unknown;
+  };
+  handoffOut?: {
+    [k: string]: unknown;
+  };
   variantId?: Uuid;
   enabled?: boolean;
   [k: string]: unknown;
+}
+export interface Rational {
+  numerator: number;
+  denominator: number;
+}
+export interface NormalizedRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface AnchorRef {
+  anchorId: Uuid;
+  offsetMicros?: I64Micros;
+  mode?: "follow" | "attach" | "avoid";
 }
 export interface SemanticAnchor {
   id: Uuid;
@@ -159,6 +215,14 @@ export interface VariantOverlay {
   baseRevision: number;
   enabled: boolean;
   overrides: JsonPatchOperation[];
+}
+export interface Checkpoint {
+  id: Uuid;
+  name: string;
+  timeMicros: I64Micros;
+  metadata?: {
+    [k: string]: unknown;
+  };
 }
 export interface RevisionConflictData {
   expectedRevision: number;

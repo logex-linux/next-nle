@@ -1,0 +1,97 @@
+{
+  "commandId": "99999999-9999-4999-8999-999999999995",
+  "expectedRevision": 3,
+  "body": {
+    "type": "transaction.apply",
+    "mode": "all_or_nothing",
+    "commands": [
+      {
+        "type": "timeline.ripple_insert",
+        "trackId": "44444444-4444-4444-8444-444444444448",
+        "clip": {
+          "type": "footage",
+          "id": "55555555-5555-4555-8555-555555555562",
+          "name": "Full fidelity footage",
+          "startMicros": "5000000",
+          "durationMicros": "4000000",
+          "sourceInMicros": "2000000",
+          "sourceOutMicros": "6000000",
+          "assetId": "33333333-3333-4333-8333-333333333335",
+          "playbackRate": { "numerator": 1, "denominator": 1 },
+          "linkGroupId": "99999999-9999-4999-8999-999999999996",
+          "transform": { "x": 0.2, "y": 0.1, "width": 0.6, "height": 0.8 },
+          "x-vendor-test": { "preserve": true }
+        }
+      },
+      {
+        "type": "timeline.ripple_insert",
+        "trackId": "44444444-4444-4444-8444-444444444450",
+        "clip": {
+          "type": "audio",
+          "id": "55555555-5555-4555-8555-555555555563",
+          "name": "Full fidelity audio",
+          "startMicros": "5000000",
+          "durationMicros": "4000000",
+          "sourceInMicros": "0",
+          "sourceOutMicros": "4000000",
+          "assetId": "33333333-3333-4333-8333-333333333336",
+          "gainDb": -3.5,
+          "pan": 0.25,
+          "linkGroupId": "99999999-9999-4999-8999-999999999996"
+        }
+      },
+      {
+        "type": "timeline.ripple_insert",
+        "trackId": "44444444-4444-4444-8444-444444444451",
+        "clip": {
+          "type": "subtitle",
+          "id": "55555555-5555-4555-8555-555555555564",
+          "name": "Full fidelity subtitle",
+          "startMicros": "5000000",
+          "durationMicros": "2000000",
+          "text": "保留全部字段",
+          "language": "zh-CN",
+          "styleRef": "caption.emphasis",
+          "linkGroupId": "99999999-9999-4999-8999-999999999996"
+        }
+      },
+      {
+        "type": "timeline.ripple_insert",
+        "trackId": "44444444-4444-4444-8444-444444444449",
+        "clip": {
+          "type": "mg",
+          "id": "55555555-5555-4555-8555-555555555565",
+          "name": "Full fidelity MG",
+          "startMicros": "3000000",
+          "durationMicros": "2000000",
+          "shotId": "kinetic-hook-card",
+          "seed": 43,
+          "linkGroupId": "99999999-9999-4999-8999-999999999996",
+          "anchorRefs": [
+            { "anchorId": "66666666-6666-4666-8666-666666666668", "offsetMicros": "100000", "mode": "attach" }
+          ],
+          "props": { "headline": "Full fidelity", "accent": "#5B8CFF" },
+          "handoff": { "focusX": 0.5, "focusY": 0.4, "momentum": 0.65 },
+          "handoffIn": { "focusX": 0.4, "focusY": 0.4, "momentum": 0.5 },
+          "handoffOut": { "focusX": 0.6, "focusY": 0.5, "momentum": 0.3 }
+        }
+      },
+      {
+        "type": "timeline.ripple_trim",
+        "trackId": "44444444-4444-4444-8444-444444444448",
+        "clipId": "55555555-5555-4555-8555-555555555562",
+        "edge": "out",
+        "timeMicros": "8500000"
+      },
+      {
+        "type": "checkpoints.upsert",
+        "checkpoint": {
+          "id": "77777777-7777-4777-8777-777777777780",
+          "name": "ripple-end",
+          "timeMicros": "8500000",
+          "metadata": { "source": "v1.1-fixture" }
+        }
+      }
+    ]
+  }
+}
