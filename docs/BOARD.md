@@ -49,9 +49,9 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 **Status:** `blocked`
 
-### Agent C acceptance review — 2026-12-08
+### Agent C initial acceptance review — 2026-12-08
 
-**Verdict:** rejected for merge. `main` remains at `88171e7` (`v0.1.0-contracts`); no `v0.2.0-m1-backend` tag and no M2 backend branch were created.
+**Historical verdict:** rejected for merge at that time. This review is superseded by the re-acceptance review below.
 
 #### Passed checks
 
@@ -94,6 +94,47 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 - Make `bench_perf` compile and produce a fresh performance report.
 - Deliver the Tauri Command/IPC changes required by M1.
 - Resolve or explicitly defer each `SYNC-20261207-A01` arbitration item with Agent C approval.
+
+### Agent C re-acceptance review — 2026-12-08 (`68a460b`)
+
+**Verdict:** blocked; not merged. `main` remains at `6b2f828`; no `v0.2.0-m1-backend` tag and no M2 backend branch were created.
+
+#### Passed checks
+
+- Branch hygiene: `feat/a-m1-core-media` is clean, 1 commit ahead of `main`, 0 behind; parent is `6b2f828`.
+- Boundary check: 0 changes under `apps/desktop/src/`, `packages/motion-engine/`, or `packages/shot-library/`; 0 shared-contract edits.
+- `git diff --check main...HEAD` — exit 0.
+- `npm run contracts:check` — exit 0; generated TypeScript unchanged.
+- `npm run contracts:validate` — exit 0 — 5 schemas, 12 valid fixtures, 3 invalid fixtures rejected.
+- `npm run typecheck` / `npm test` — exit 0 — 11 Node tests passed.
+- `cargo fmt --all -- --check` — exit 0.
+- `cargo test --workspace --locked` — exit 0 — 48 default Rust tests passed.
+- `cargo test --workspace --locked --features nle-media/external-tools,nle-bridge/external-tools,next-nle-desktop/external-tools -- --test-threads=1` — exit 0 — 53 Rust tests passed, including real FFmpeg probe/proxy/cache/export parity and Tauri native command tests.
+- `cargo build --release --workspace --locked` — exit 0.
+- Fresh `bench_perf` run — exit 0 on macOS aarch64 release:
+  - core batch100 p50 `5.069375 ms`, p95 `5.347208 ms`, p99 `5.417583 ms`;
+  - resident RPC p95 `0.075875 ms`; IPC batch100 p95 `7.117791 ms`;
+  - 1080p60 MG frame p95 `11.836125 ms`, p99 `12.580541 ms`;
+  - 60-frame 1080p FFV1 bake `3115.216292 ms`, raw/encoded `7.901922×`;
+  - export `3.892402417 s` / `15.414645 fps`, `60/60` decoded hashes equal;
+  - parent peak RSS `141,000,704 B`, sampled FD peak `12`.
+- Tauri Command/IPC surface is present and documented in `SYNC-20261208-A02`: project create/open/save/snapshot, dispatch/batch/undo/redo, media probe/import, render frame, export start/status, plus `nle://revision` and `nle://job-progress` events.
+
+#### Blocking finding
+
+1. **Required Clippy gate fails.**
+   - `cargo clippy --workspace --all-targets --locked -- -D warnings` — exit 101.
+   - `crates/nle-media/src/analysis.rs:323` — `double_ended_iterator_last` (`.last()` on `DoubleEndedIterator`).
+   - `crates/nle-media/src/analysis.rs:379` — `needless_range_loop`.
+   - `crates/nle-media/src/ffmpeg.rs:595` — `trim_split_whitespace`.
+   - `crates/nle-media/src/ffmpeg.rs:626` — `manual_range_contains`.
+   - `crates/nle-media/src/stream.rs:156` — `too_many_arguments` (8/7).
+   - The same five lints fail with external-tool features enabled. CI runs Clippy with `-D warnings`, so this is a merge blocker.
+
+#### Required before merge
+
+- Fix the five Clippy findings without weakening or allow-listing the lints.
+- Rerun `cargo clippy --workspace --all-targets --locked -- -D warnings` and the full M1 gate on a clean commit.
 
 ### Agent A — precise acceptance gates
 
