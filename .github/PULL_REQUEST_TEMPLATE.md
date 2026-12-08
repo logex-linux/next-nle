@@ -16,8 +16,8 @@
 - [ ] Focused tests cover the changed behavior.
 - [ ] `npm run check` passes.
 - [ ] `cargo fmt --all -- --check` passes.
-- [ ] `cargo test --workspace` passes.
-- [ ] macOS and Windows CI pass.
+- [ ] `cargo test --workspace --locked` passes.
+- [ ] macOS CI passes.
 - [ ] Required quality evidence is attached for UI/motion changes.
 - [ ] No secrets, private media, or files larger than 10 MiB are included.
 

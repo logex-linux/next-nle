@@ -9,7 +9,7 @@ This log is the append-only handoff and approval record for Agents A, B, and C. 
 
 - Date: YYYY-MM-DD
 - Agent: A | B | C
-- Type: contract | implementation | quality | release | incident
+- Type: contract | architecture | implementation | quality | release | incident
 - Status: proposed | approved | rejected | merged | verified
 - Worktree / branch: <path> / <branch>
 - Base: <tag or SHA>
@@ -107,3 +107,48 @@ Ports are reservations for local development. Agents must not bind another agent
 
 - Agent A adopts contract `1.1.0`, fixes `CommandClip` fidelity, integrates the root lockfile, implements the conditional transport policy, and reruns the full M1 gate.
 - Agent B may target the approved v1.1 fields and RPC methods; no frontend or motion-runtime changes are authorized by this arbitration entry.
+
+## DECISION-MACOS-ONLY — current platform scope
+
+- Date: 2026-12-08
+- Agent: C
+- Type: architecture
+- Status: approved
+- Worktree / branch: `/Users/jyxc-dz-0100191/非工作用途/1207vibemontage` / `main`
+- Base: `ad9ebc3`
+- Contract version: `1.1.0` unchanged
+- Summary: The current stage is macOS-only with Apple Silicon priority. Windows support and all Windows CI/build/test/packaging gates are paused until a future explicit migration decision supported by Windows real-hardware validation.
+
+### Binding decisions
+
+1. **Product and CI scope**
+   - The active desktop target is macOS with Tauri 2 and WKWebView.
+   - GitHub Actions retains one macOS job only; `windows-latest`, Windows build/test jobs, and Windows packaging gates are removed.
+   - Windows is not an acceptance target for M1–M4 in the current phase.
+2. **Preserved portability seams**
+   - `crates/nle-core` remains zero-UI and zero-OS-dependency.
+   - `packages/contracts/` remains pure data contract material with no macOS-specific types, so a future Windows port can reuse it without a contract fork.
+   - These preservation rules do not require Windows implementations, Named Pipe support, or cross-platform CI.
+3. **Agent A notification**
+   - Remove active Windows-specific code and dependencies from the macOS delivery, including Windows target configuration, `windows-sys`, Windows identity helpers, Named Pipe transport, Windows icons/packaging artifacts, and Windows-only tests.
+   - Keep macOS local IPC, Unix Socket/loopback transport, Tauri commands, and portable core/contract code.
+4. **Agent B notification**
+   - Focus on macOS desktop experience and WKWebView rendering behavior.
+   - Windows UI, Windows compatibility, and Windows-specific rendering work are out of scope.
+5. **Historical records**
+   - Earlier dual-platform and Named Pipe references in this log are preserved as history and are superseded by this decision for current work.
+
+### Evidence
+
+- `npm run contracts:validate` — exit 0 — 5 schemas compiled; 12 valid fixtures passed; 3 invalid fixtures rejected.
+- `npm run contracts:check` — exit 0 — generated TypeScript unchanged.
+- `npm run check:utf8` — exit 0 — 97 text files checked.
+- `npm run check:large-files` — exit 0 — no candidate file exceeded 10 MiB.
+- CI YAML parse — exit 0 — single `macos-latest` job, no matrix.
+- `git diff --check` — exit 0.
+
+### Follow-ups
+
+- Agent A applies the Windows removal to its active branch before the next M1 review.
+- Agent B continues macOS/WKWebView work without Windows compatibility tasks.
+- Agent C removes Windows acceptance gates from future reviews until a new architecture decision re-enables Windows.

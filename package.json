@@ -2,7 +2,7 @@
   "name": "next-nle",
   "version": "0.1.0",
   "private": true,
-  "description": "Cross-platform AI-native nonlinear editing and code-motion engine",
+  "description": "macOS-first AI-native nonlinear editing and code-motion engine",
   "packageManager": "npm@11.17.0",
   "workspaces": [
     "packages/contracts",

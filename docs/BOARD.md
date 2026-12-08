@@ -6,11 +6,11 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 | Milestone | Outcome | Agent A | Agent B | Agent C acceptance |
 |---|---|---|---|---|
-| M0 | Repository, contracts, CI, isolation | Crate boundaries and Rust contract consumers | Package boundaries and deterministic input model | Governance, five schemas, generated types, fixtures, dual CI, tagged baseline, worktrees |
-| M1 | Minimal live-action + MG closed loop | Project load/save, command bus, probe/proxy, RPC, Tauri commands | Desktop shell, timeline preview, deterministic frame render, starter shots | Contract fidelity, atomicity, parity, determinism, dual-platform green, quality audit |
+| M0 | Repository, contracts, CI, isolation | Crate boundaries and Rust contract consumers | Package boundaries and deterministic input model | Governance, five schemas, generated types, fixtures, macOS CI, tagged baseline, worktrees |
+| M1 | Minimal live-action + MG closed loop | Project load/save, command bus, probe/proxy, RPC, Tauri commands | Desktop shell, timeline preview, deterministic frame render, starter shots | Contract fidelity, atomicity, parity, determinism, macOS green, quality audit |
 | M2 | Vibe Motion engine and shot library | Render cache and export integration | Full motion runtime, responsive templates, library coverage, director skill | No randomness/clock reads, continuous handoff, library-first, evidence completeness |
 | M3 | Perception, anchors, variants | Perception pipeline, anchor storage, variant evaluation/rebase | Anchor-aware UI, variant controls, adaptive motion | Confidence/bounds validity, conflict handling, deterministic variant output |
-| M4 | Performance and dual-platform release | Codec/render optimization, benchmark harness, packaging | UI performance, startup, large-project behavior | p95 budgets, golden parity, dual release candidates, security and rollback review |
+| M4 | Performance and macOS release | Codec/render optimization, benchmark harness, packaging | UI performance, startup, large-project behavior | p95 budgets, golden parity, macOS release candidate, security and rollback review |
 
 ## M0 — Foundation
 
@@ -34,14 +34,14 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 - [x] `CONSTITUTION.md` and ownership matrix.
 - [x] Five v1 JSON Schemas with positive/negative fixtures.
 - [x] Generated TypeScript and manually aligned Rust types.
-- [x] Dual-platform CI template.
+- [x] macOS CI template.
 - [x] `docs/BOARD.md` and `docs/SYNC.md`.
 - [x] Baseline validation, commit, tag, and worktrees.
 
 ### Exit gate
 
 - `npm run check` passes.
-- `cargo fmt --all -- --check` and `cargo test --workspace` pass on macOS and Windows.
+- `cargo fmt --all -- --check` and `cargo test --workspace --locked` pass on macOS.
 - Baseline commit is tagged `v0.1.0-contracts`.
 - Both M1 worktrees exist, are clean, and point at the tagged baseline.
 
@@ -143,14 +143,14 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 3. **Transactions:** `transaction.apply` commits all bodies or none; failure leaves project state, revision, and external side effects unchanged.
 4. **Undo/Redo:** successful commands are invertible; Undo/Redo pass revision checks and produce deterministic state.
 5. **Core purity:** `nle-core` has no Tauri, DOM, renderer, or OS media dependency.
-6. **Media:** probe at least one H.264/AAC MP4 and one image; generate a proxy/transcode through a cross-platform capability-selected path; persist only relative paths.
+6. **Media:** probe at least one H.264/AAC MP4 and one image; generate a proxy/transcode through a macOS capability-selected path; persist only relative paths.
 7. **Bridge:** expose `core.health`, `core.project.open/get`, `core.command.apply/undo/redo`, `core.timeline.inspect`, and `motion.preview.frame`; enforce `core/motion/full` tool filtering.
-8. **Tauri:** native shell boots on macOS Apple Silicon and Windows x64; native health command returns contract version.
+8. **Tauri:** native shell boots on macOS Apple Silicon; native health command returns contract version.
 9. **Tests:** focused Rust tests cover round-trip, conflict, transaction rollback, Undo/Redo, path rejection, and tier filtering.
 
 ### Agent B — precise acceptance gates
 
-1. **Shell:** Tauri frontend builds and boots on macOS and Windows; it can display project metadata and a timeline preview without owning native media logic.
+1. **Shell:** Tauri frontend builds and boots on macOS with WKWebView; it can display project metadata and a timeline preview without owning native media logic.
 2. **Shared render entry:** preview, single-frame inspection, and export call one deterministic render function.
 3. **Determinism:** identical `frame/fps/props/viewport/seed/handoff` produces identical serialized output and hash; tests cover changed inputs.
 4. **Banned APIs:** motion render paths contain no `Math.random`, `Date.now`, `new Date`, system-clock reads, or unseeded randomness.
@@ -170,11 +170,11 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 - No render path using randomness or wall-clock time.
 - No separate preview/export renderer.
 - No quality audit with failed or missing error-severity evidence.
-- Both macOS and Windows CI jobs must pass.
+- macOS CI must pass.
 
 ### Exit evidence
 
-- Dual-platform CI run linked in `docs/SYNC.md`.
+- macOS CI run linked in `docs/SYNC.md`.
 - Contract validation and generated freshness receipts.
 - Rust and Node test receipts.
 - M1 quality audit with artifact hashes.
@@ -212,7 +212,7 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 ### Agent A
 
-- Cross-platform perception pipeline with confidence and normalized bounds.
+- macOS perception pipeline with confidence and normalized bounds.
 - Semantic anchor persistence and query.
 - Cue-to-SFX suggestion/ linking.
 - Variant overlay evaluation, conflict detection, and rebase.
@@ -230,16 +230,16 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 - Confidence and bounds validate against contracts.
 - Variant application is atomic and revision-safe.
 - UI cannot silently alter perception truth.
-- Cross-platform perception differences are documented and tested.
+- macOS capability and fallback behavior is documented and tested.
 
-## M4 — Performance and dual-platform release
+## M4 — Performance and macOS release
 
 **Status:** `planned`
 
 ### Agent A
 
 - Benchmark harness for probe, proxy, playback, command apply, render, and export.
-- p50/p95/p99 and peak-memory baselines on macOS Apple Silicon and Windows x64.
+- p50/p95/p99 and peak-memory baselines on macOS Apple Silicon.
 - Hardware capability matrix and fallback verification.
 - Signed/notarized release candidates as applicable.
 
@@ -254,5 +254,5 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 - No regression beyond approved budgets without explicit waiver.
 - Golden comparisons include tolerance and platform notes.
 - Security, privacy, and rollback review pass.
-- Both release candidates install, launch, and complete the M1 smoke flow.
+- The macOS release candidate installs, launches, and completes the M1 smoke flow.
 - Final tag points at a clean, validated commit.
