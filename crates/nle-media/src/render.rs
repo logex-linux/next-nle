@@ -81,7 +81,20 @@ pub struct RenderSnapshot {
     pub project: nle_core::Snapshot,
     pub canvas: Value,
     pub mg: BTreeMap<String, crate::mg::MgCache>,
+    pub determinant: String,
+    pub semantic_anchors: Arc<[Value]>,
+    pub cue_sfx: Arc<[Value]>,
+    layers: Arc<[RenderLayer]>,
 }
+#[derive(Clone)]
+struct RenderLayer {
+    clip: Value,
+    start: i64,
+    duration: i64,
+    asset: Option<Value>,
+    source: Option<SourceIndex>,
+}
+#[derive(Clone)]
 struct SourceIndex {
     pts: Arc<Vec<i64>>,
     len: u64,
@@ -133,10 +146,94 @@ impl RenderEngine {
             .ok_or_else(|| MediaError::new("NOT_FOUND", "canvas missing"))?
             .clone();
         dimensions(&canvas)?;
+        let mg = self.mg.lock().unwrap().clone();
+        let mut layers = Vec::new();
+        let mut sources: BTreeMap<String, SourceIndex> = BTreeMap::new();
+        for track in project["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["muted"] != true)
+        {
+            for clip in track["clips"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| c["type"] != "audio")
+            {
+                let asset = project["assets"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|a| a["id"] == clip["assetId"])
+                    .cloned();
+                let source = if clip["type"] == "footage" {
+                    let asset = asset.as_ref().unwrap();
+                    let locator = asset["relativePath"].as_str().unwrap();
+                    let key = format!("{locator}:{}", asset["contentHash"]);
+                    if !sources.contains_key(&key) {
+                        let path = self.root.resolve(locator)?;
+                        if crate::hash_file(&path)? != asset["contentHash"].as_str().unwrap() {
+                            return Err(MediaError::new(
+                                "SOURCE_CHANGED",
+                                "snapshot source hash mismatch",
+                            ));
+                        }
+                        let pts = self.ffmpeg.timestamps(&self.root, locator)?;
+                        if sources.len() >= 64
+                            || (sources.values().map(|s| s.pts.len()).sum::<usize>() + pts.len())
+                                * 8
+                                > 32 * 1024 * 1024
+                        {
+                            return Err(MediaError::new(
+                                "RESOURCE_LIMIT",
+                                "snapshot PTS budget exceeded",
+                            ));
+                        }
+                        let metadata = std::fs::metadata(path)?;
+                        sources.insert(
+                            key.clone(),
+                            SourceIndex {
+                                pts: Arc::new(pts),
+                                len: metadata.len(),
+                                modified: metadata.modified()?,
+                            },
+                        );
+                    }
+                    Some(sources[&key].clone())
+                } else {
+                    None
+                };
+                if let Some(cache) = mg.get(clip["id"].as_str().unwrap()) {
+                    cache.matches_clip(clip, &canvas, &project["timebase"]["fps"])?;
+                }
+                layers.push(RenderLayer {
+                    clip: clip.clone(),
+                    start: nle_core::timeline::micros(&clip["startMicros"])?,
+                    duration: nle_core::timeline::micros(&clip["durationMicros"])?,
+                    asset,
+                    source,
+                });
+            }
+        }
+        let bindings: BTreeMap<_,_> = mg.iter().map(|(id,c)| (id, json!({"key":c.key,"frameCount":c.frame_count,"rawLocator":c.relative_path,"frameHashes":c.frame_hashes}))).collect();
+        let determinant = crate::digest(&crate::canonical_json(
+            &json!({"version":2,"project":project.as_ref(),"canvas":canvas,"mg":bindings}),
+        )?);
+        let semantic_anchors = project["semanticAnchors"]
+            .as_array()
+            .unwrap()
+            .clone()
+            .into();
+        let cue_sfx = project["cueToSfx"].as_array().unwrap().clone().into();
         Ok(RenderSnapshot {
             project,
             canvas,
-            mg: self.mg.lock().unwrap().clone(),
+            mg,
+            determinant,
+            semantic_anchors,
+            cue_sfx,
+            layers: layers.into(),
         })
     }
     pub fn decode_frame(
@@ -217,7 +314,7 @@ impl RenderEngine {
         self.cache.lock().unwrap().insert(key, frame.clone());
         Ok(frame)
     }
-    /// One entry for playback, inspection and export; no UI/motion reimplementation.
+    /// One compiled immutable plan for playback, inspection, capture and export.
     pub fn render_frame(&self, snapshot: &RenderSnapshot, time_us: i64) -> Result<Frame> {
         if time_us < 0 {
             return Err(MediaError::new(
@@ -226,44 +323,141 @@ impl RenderEngine {
             ));
         }
         let (width, height) = dimensions(&snapshot.canvas)?;
-        let mut output = vec![0u8; frame_bytes(width, height)?];
-        for track in snapshot.project["tracks"]
-            .as_array()
-            .unwrap()
+        let active: Vec<_> = snapshot
+            .layers
             .iter()
-            .filter(|t| t["muted"] != true)
-        {
-            for clip in track["clips"].as_array().unwrap() {
-                let start = nle_core::timeline::micros(&clip["startMicros"])?;
-                let duration = nle_core::timeline::micros(&clip["durationMicros"])?;
-                if time_us < start || time_us >= start + duration {
-                    continue;
-                }
-                match clip["type"].as_str().unwrap(){
-                    "footage"=>{
-                        let asset=snapshot.project["assets"].as_array().unwrap().iter().find(|a|a["id"]==clip["assetId"]).unwrap();
-                        let rate=&clip["playbackRate"];let source=i128::from(nle_core::timeline::micros(&clip["sourceInMicros"])?)+i128::from(time_us-start)*i128::from(rate["numerator"].as_i64().unwrap())/i128::from(rate["denominator"].as_i64().unwrap());
-                        let source=i64::try_from(source).map_err(|_|MediaError::new("INVALID_TIME","source overflow"))?;
-                        let rect=clip.get("transform");let rw=rect.map_or(width,|r|(r["width"].as_f64().unwrap()*f64::from(width)).round() as u32);let rh=rect.map_or(height,|r|(r["height"].as_f64().unwrap()*f64::from(height)).round() as u32);
-                        if rw==0||rh==0{continue;}
-                        let frame=self.decode_frame(asset["relativePath"].as_str().unwrap(),asset["contentHash"].as_str().unwrap(),source,rw,rh)?;
-                        let x=rect.map_or(0,|r|(r["x"].as_f64().unwrap()*f64::from(width)).round() as u32);let y=rect.map_or(0,|r|(r["y"].as_f64().unwrap()*f64::from(height)).round() as u32);composite(&mut output,width,height,&frame,x,y);
+            .filter(|l| time_us >= l.start && time_us < l.start + l.duration)
+            .collect();
+        let mut output = None;
+        for layer in &active {
+            let clip = &layer.clip;
+            let (frame, x, y) = match clip["type"].as_str().unwrap() {
+                "footage" => {
+                    let rate = &clip["playbackRate"];
+                    let source = i128::from(nle_core::timeline::micros(&clip["sourceInMicros"])?)
+                        + i128::from(time_us - layer.start)
+                            * i128::from(rate["numerator"].as_i64().unwrap())
+                            / i128::from(rate["denominator"].as_i64().unwrap());
+                    let source = i64::try_from(source)
+                        .map_err(|_| MediaError::new("INVALID_TIME", "source overflow"))?;
+                    let rect = clip.get("transform");
+                    let rw = rect.map_or(width, |r| {
+                        (r["width"].as_f64().unwrap() * f64::from(width)).round() as u32
+                    });
+                    let rh = rect.map_or(height, |r| {
+                        (r["height"].as_f64().unwrap() * f64::from(height)).round() as u32
+                    });
+                    if rw == 0 || rh == 0 {
+                        continue;
                     }
-                    "mg"=>{
-                        let cache=snapshot.mg.get(clip["id"].as_str().unwrap()).ok_or_else(||MediaError::new("MG_CACHE_MISSING","B must bake and bind deterministic RGBA output before rendering"))?;
-                        cache.matches_clip(clip,&snapshot.canvas,&snapshot.project["timebase"]["fps"])?;
-                        let fps=&snapshot.project["timebase"]["fps"];let index=(i128::from(time_us-start)*i128::from(fps["numerator"].as_i64().unwrap())/(1_000_000*i128::from(fps["denominator"].as_i64().unwrap()))) as u64;
-                        let frame=cache.frame(&self.root,index)?;composite(&mut output,width,height,&frame,0,0);
-                    }
-                    "audio"=>{}
-                    "overlay" if clip["enabled"]==false=>{}
-                    "subtitle"=>return Err(MediaError::new("SUBTITLE_RENDERER_REQUIRED","v1 has no approved subtitle rasterization/style contract; supply B raster output")),
-                    "overlay"=>return Err(MediaError::new("OVERLAY_EVALUATION_REQUIRED","evaluate variant explicitly before rendering overlay")),
-                    _=>{}
+                    let frame = self.decode_planned(layer, source, (rw, rh))?;
+                    (
+                        frame,
+                        rect.map_or(0, |r| {
+                            (r["x"].as_f64().unwrap() * f64::from(width)).round() as u32
+                        }),
+                        rect.map_or(0, |r| {
+                            (r["y"].as_f64().unwrap() * f64::from(height)).round() as u32
+                        }),
+                    )
                 }
+                "mg" => {
+                    let cache = snapshot
+                        .mg
+                        .get(clip["id"].as_str().unwrap())
+                        .ok_or_else(|| {
+                            MediaError::new(
+                                "MG_CACHE_MISSING",
+                                "B must bake and bind deterministic RGBA output before rendering",
+                            )
+                        })?;
+                    let fps = &snapshot.project["timebase"]["fps"];
+                    let index = (i128::from(time_us - layer.start)
+                        * i128::from(fps["numerator"].as_i64().unwrap())
+                        / (1_000_000 * i128::from(fps["denominator"].as_i64().unwrap())))
+                        as u64;
+                    (cache.frame(&self.root, index)?, 0, 0)
+                }
+                "overlay" if clip["enabled"] == false => continue,
+                "subtitle" => {
+                    return Err(MediaError::new(
+                        "SUBTITLE_RENDERER_REQUIRED",
+                        "supply B raster output",
+                    ))
+                }
+                "overlay" => {
+                    return Err(MediaError::new(
+                        "OVERLAY_EVALUATION_REQUIRED",
+                        "evaluate variant explicitly before rendering overlay",
+                    ))
+                }
+                _ => continue,
+            };
+            if active.len() == 1
+                && x == 0
+                && y == 0
+                && frame.width == width
+                && frame.height == height
+                && frame
+                    .rgba
+                    .chunks_exact(4)
+                    .all(|p| p[3] != 0 || p[..3] == [0, 0, 0])
+            {
+                return Ok(frame);
             }
+            let bytes = frame_bytes(width, height)?;
+            composite(
+                output.get_or_insert_with(|| vec![0; bytes]),
+                width,
+                height,
+                &frame,
+                x,
+                y,
+            );
         }
-        Frame::new(width, height, output)
+        Frame::new(
+            width,
+            height,
+            output.unwrap_or_else(|| vec![0; (width * height * 4) as usize]),
+        )
+    }
+    fn decode_planned(&self, layer: &RenderLayer, time: i64, size: (u32, u32)) -> Result<Frame> {
+        let asset = layer.asset.as_ref().unwrap();
+        let source = layer.source.as_ref().unwrap();
+        let path = self.root.resolve(asset["relativePath"].as_str().unwrap())?;
+        let metadata = std::fs::metadata(&path)?;
+        if source.len != metadata.len() || source.modified != metadata.modified()? {
+            return Err(MediaError::new(
+                "SOURCE_CHANGED",
+                "immutable snapshot source changed",
+            ));
+        }
+        let index = source
+            .pts
+            .partition_point(|p| *p <= time)
+            .checked_sub(1)
+            .ok_or_else(|| MediaError::new("SOURCE_GAP", "no displayed source frame"))?;
+        let hash = asset["contentHash"].as_str().unwrap();
+        let (width, height) = size;
+        let key = format!("{hash}:{}:{width}:{height}", source.pts[index]);
+        if let Some(frame) = self.cache.lock().unwrap().get(&key) {
+            return Ok(frame);
+        }
+        let frame = self
+            .decoder
+            .lock()
+            .unwrap()
+            .get(crate::stream::DecodeRequest {
+                key: &format!("{hash}:{width}:{height}"),
+                executable: &self.ffmpeg.executable,
+                input: &path,
+                index,
+                pts: &source.pts,
+                width,
+                height,
+            })?;
+        self.cache.lock().unwrap().insert(key, frame.clone());
+        Ok(frame)
     }
     pub fn export_lossless(
         &self,
@@ -285,6 +479,27 @@ impl RenderEngine {
         self.export_with_progress(snapshot, locator, start_us, end_us, voice, |_, _, _| {})
     }
     pub fn export_with_progress(
+        &self,
+        snapshot: &RenderSnapshot,
+        locator: &str,
+        start_us: i64,
+        end_us: i64,
+        voice: &[crate::audio::VoiceInterval],
+        progress: impl Fn(&str, u64, u64) + Sync,
+    ) -> Result<Value> {
+        self.export_profile(
+            crate::export::ExportRequest {
+                snapshot,
+                locator,
+                start_us,
+                end_us,
+                voice,
+                profile: crate::export::ExportProfile::Ffv1,
+            },
+            progress,
+        )
+    }
+    pub fn export_reference_spooled(
         &self,
         snapshot: &RenderSnapshot,
         locator: &str,

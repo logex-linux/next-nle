@@ -424,3 +424,163 @@ All public calls use `{jsonrpc:"2.0", id, method, params}` with strict per-metho
 
 - M1 is completed and sealed with tag `v0.2.0-m1-complete`.
 - Agent B M2 branch: `feat/b-m2-live-integration`, based on the latest `main`.
+
+## SYNC-20261209-A03 — M2 engine, capture/audit integration and measured partial performance acceptance
+
+- Agent: A; type: implementation; status: **pending Agent C review**.
+- Worktree/branch: `../next-nle-backend` / `feat/a-m2-engine-hardening`; base `0f4d6e2` (M1). Newer main B01/B02/C03 entries above were copied verbatim; backend source and approved schemas did not drift from the paired M1 reference.
+- Contract `1.1.0` unchanged; no edits to frontend, motion-engine, shot-library, contracts, manifests or lockfile. This entry does **not** declare M2 performance fully accepted.
+- Logical commits: `cdc761d` determinant/shared-snapshot/streaming engine; `4419a25` encoded-cache integrity and exact AV parity; `fefe877` captured evidence and native/RPC integration. Benchmark/report/handoff follow in the final scoped commit.
+
+### Supported Agent B / Director interfaces
+
+Existing RPC methods are extended rather than inventing unregistered aliases. CLI `nle-ctl`, resident Unix Socket RPC and MCP `motion|full` toolsets share the catalog and strict validation. Native invocation remains `invoke(name, { input })`.
+
+- Native **`capture_motion_window`** accepts strict camelCase `CaptureOptions`: optional `clipId`, `startMicros`, `endMicros`, `timesMicros`, `variantId`, `canvasId`, `expectedRevision`; defaults `autoMg:false`, `sampleCount:12`, `columns:4`, `thumbnailWidth:320`.
+- RPC **`motion.preview.window`** supplies the same capture options. A legacy request containing only explicit times and legacy variant/canvas selectors retains the M1 frames/revision shape. Supply a capture option such as `sampleCount` to request contact sheets. Native typed defaults always select the new capture path.
+- Times are canonical decimal-string i64 microseconds; revision is an integer. Ranges are half-open; supplied samples outside them fail. Bounds: 1..24 samples, 1..8 columns, 96..640 thumbnail width, at most 300s/range; auto-MG requires at least3 samples, at most16 windows/192 candidates.
+- Capture response includes snapshot/capture hash, revision, cacheHit, receipt relativePath, representativeFrames, all artifacts, contactSheets, motionWindows and finalFreezeFrame. PNG labels preserve full exact timestamps/frame numbers, using two lines at narrow widths. Contact sheets and window evidence include **all candidate samples**, not just selected representatives.
+- `autoMg:true` selects opening/action/result per MG window. Windows and representatives are chronologically ordered by exact microseconds; final freeze is the latest exact time, not the largest frame index. Different times can intentionally share a frame number at low fps.
+- Native **`quality_audit`** / RPC **`motion.audit.run`** accept strict `QualityOptions`: nested `capture`, optional variant/canvas selectors, `subjectBox`, export locator/profile/start/times and `exportAudioEndMicros`; layout-jump limit0.12 and overlap limit0.25 by default.
+- `exportAudioEndMicros` requires an exportLocator, nonnegative export start and positive audio window <=10s. Audio is requested default-mix alignment, not supplied voice/ducking-interval certification.
+- Audit response is a wrapper containing **`audit`**, snapshotHash, receipt relativePath, capture, exportParity and methodology. Validate `result.audit` against the approved quality-audit schema, not the wrapper. Unknown subject evidence is **blocked**. Native/RPC errors preserve revision/transaction coordinates; capture/audit are read-only and never increment revision.
+- Existing `start_exports` / export RPC accept optional profile `ffv1|h264|hevc` (defaultffv1). FFV1 uses MKV; delivery supports MKV/MP4/MOV and explicitly composites onto opaque black. No cancellation or arbitrary new native command is claimed.
+
+Example RPC capture (an already-open project/revision is required):
+
+```json
+{"jsonrpc":"2.0","id":"m2-contact","method":"motion.preview.window","params":{"startMicros":"0","endMicros":"1000000","sampleCount":12,"columns":4,"thumbnailWidth":320,"expectedRevision":3}}
+```
+
+Native audit example: `invoke('quality_audit', {input:{capture:{autoMg:true,sampleCount:12},exportLocator:'delivery.mkv',exportProfile:'ffv1',exportStartMicros:'0',exportTimesMicros:['0','500000'],exportAudioEndMicros:'1000000'}})`.
+
+### Determinism, integrity, budgets and methodology
+
+- MG key/cache epoch3 canonicalizes shot/source/props/viewport/seed/handoff/fps/duration/codec and aliases lossless->ffv1. Encoded SHA-256 is stored in codec-validation metadata and checked on every reuse; raw frames remain independently hashed. Unchanged reuse does not rewrite files. Epoch3 prevents reuse of pre-checksum admission metadata.
+- Shared immutable RenderSnapshot freezes resolved topology, variant/canvas, source plans, MG bindings, anchors and Cue-SFX before preview/capture/export. Process codec diagnostics do not become rendering determinants.
+- HEVC-alpha/ProRes admission software-decodes first/middle/last RGBA frames: RGB MAE<=2, alpha MAE<=1, max alpha<=4, black/white composites<=2 and transparent pixels preserved. FFV1 remains the exact RGBA option; ProRes is tolerance-admitted, not claimed mathematically lossless.
+- Capture/audit cache epoch4 checks bounded receipt checksum, identity, actual schema and referenced artifact hashes before reuse. Checksums are integrity checks, **not signatures** against an actor able to rewrite JSON and sidecar.
+- Parity uses the actual decoded stream timebase (ffprobe or FFmpeg showinfo); one tick is ceil-converted to microseconds and reported, not a universal1ms claim. FFV1 requires full RGBA hashes. Delivery thresholds and outlier ratios remain visible, even when they fail.
+- Audio searches +/-2048 stereo sample frames and reports both channels, offset, frame-count delta and per-channel RMS. Successful measurement is separate from delivery acceptance (offset/count delta<=1 frame and per-channel normalized RMS<=0.05); silent references do not invent alignment.
+- Streaming retains one rendered RGBA frame plus256KiB writer, audio-only spool and bounded caches. Queue remains2 workers/16pending/64retained statuses; publication is atomic/no-overwrite. Export still rejects >300s, >100000frames or >8GiB logical RGBA work. At1080p60 the latter conservatively limits ranges to about17.25s; no silent truncation and no raised-duration claim.
+- Safe-area, nonblack opening, RGB layout delta and supplied/contrast subject-box checks are **sampled thumbnail diagnostics**, not OCR, semantic segmentation or design certification. Full-frame high-detail stress imagery legitimately flags intrusion/layout changes; findings and evidence are retained.
+
+### Fresh paired Release measurements — performance acceptance PARTIAL_FAIL
+
+Same Apple M2/8 logical CPUs/16GiB, macOS14.5, Rust1.100.1. Immutable M1 source `0f4d6e2` and current M2 were built independently, then timed serially. Both use the identical60-frame1920x1080 RGBA sequence at60fps. The table below is first pair **a01**; final source-current pair **a02** is appended below. These two paired runs are not a statistical speed guarantee; OS caches were not flushed.
+
+| Metric | Fresh M1 | Fresh M2 | Assessment |
+|---|---:|---:|---|
+| FFV1 MG bake |2735.234ms|2782.251ms|No improvement; checksum verification adds work|
+| FFV1 raw/encoded compression |7.6694x|7.6694x|Unchanged64889551 encoded bytes|
+| FFV1 export |16.6377fps|39.1895fps|2.355x;60/60 full decoded hashes equal|
+| Render-frame p95 |10.680250ms|7.239416ms|Lower in this run|
+| Resident RPC p95 |0.066458ms|0.059125ms|Lower in this run; framing/validation included|
+| Batch100 RPC p95 |6.479000ms|6.476458ms|Essentially unchanged|
+| Parent peak RSS |141049856B|120750080B|Not aggregate FFmpeg RSS|
+| Sampled parent FD peak |12|12|20ms sampling can miss transients|
+| Contact sheet12frames |not available|247.298ms|Verified full timestamp labels/PNG hashes|
+| Contact cache reuse |not available|4.031ms|SHA verified, no rewrite|
+
+- M2 MG reuse: FFV1 405.896ms; preferred460.780ms. Preferred requests admit **ProRes software fallback**, bake6287.745ms/3.0796x; explicit HEVC-alpha attempt+fallback54110.321ms; explicit ProRes6192.201ms. **Hardware-alpha bake/compression target is unmet**. ProRes sampled RGB MAE around0.0065, alpha MAE0; transparent corners/half edges additionally exercised in real small external-tools regressions, not inferred from this stress fixture.
+- H264 delivery: hardware-required VT path succeeded,54.8105fps, but sampled RGB MAE mean7.3999/max7.9800 and max outlier ratio0.34205 fail the existing RGB<=3 acceptance. HEVC delivery:3.2262fps via software-allowed VT fallback; actual execution is hardware-or-software **unverified**, RGB mean6.8616/max7.3832 also fails. Alpha is opaque-black by policy, not transparent delivery.
+- Sampled export PTS max error334us for MKV, inside its actual1/1000 tick; MP4 audio case error0. FFV1 sampled RGB/alpha errors0 and full baseline60-frame hashes equal.
+- Real AAC delivery audio:48000 expected/decoded stereo frames, offset0/frame-count delta0, channel normalized RMS0.003659. Audio acceptance itself passes; its benchmark section still fails overall because delivery **video** RGB exceeds3. No silence alignment or lossless AAC claim.
+- Generated quality audit validates the actual approved JSON schema and Rust DTO, but this full-frame stress scene returns **fail** for12 sampled alpha-safe-area intrusions and RGB layout delta0.153485>0.12; subject remains blocked without evidence. This is not a fabricated passing audit.
+- **Benchmark process exits: M1=0, M2=1**. M2 persists the complete receipt before failing for exportComparisons/captureQuality/audioAlignment. Never treat a measured offset or successful API call as quality acceptance; no tolerance was widened to fit the result.
+- Small committed receipt: `tests/benchmarks/results/m2-macos-aarch64.json` (~31KiB), including source hashes and all percentile buckets. Full reports/media remain outside Git: `/tmp/next-nle-m1-paired-20261208-a01/performance.json` and `/tmp/next-nle-m2-paired-20261208-a01/performance.json`; logs use matching `.log` paths. The artifact label reflects the task date; execution was UTC2026-12-09.
+
+### Independent blind review and final source-current gates
+
+Same-provider blind-review request failed before producing findings with **402 frozen budget pool**; no same-model PASS is claimed. User-authorized pi Step5 performed an independent read-only blind review without prior reviewer output/implementation notes. Findings were repaired and behaviorally tested:
+
+1. Stereo right-channel mute was invisible: new test first failed, then passes with both-channel measurement/per-channel RMS and a separate acceptance gate; a measured9-frame shift is rejected rather than automatically PASS.
+2. M2 failed sections still exited0: benchmark now persists receipts then exits nonzero; the real failed stress run demonstrated exit1.
+3. Same-length encoded MG corruption reused stale admission: encoded SHA/epoch3 now rejects it and missing checksum metadata, with stable no-rewrite valid reuse tests.
+4. Universal1ms was mislabeled container tick: exact MKV/MP4 timebases and strict timing-cache regressions now drive reported tolerance.
+
+Earlier targeted review regressions also cover forged capture/audit receipts, alpha-only FFV1 loss, reverse MG track order/sub-frame final freeze and full candidate evidence. Native tests preserve strict DTO/defaults and revision errors. The current generated320px contact sheet was visually inspected; minimum96px timestamp last-digit rendering is unit-tested.
+
+All six mandatory gates executed sequentially on the current source and **exit0**:
+
+- `cargo fmt --all -- --check`
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` — zero warnings/errors; no new lint suppressions.
+- `cargo test --workspace --locked` — **62 passed**.
+- `cargo test --workspace --locked --features nle-media/external-tools,nle-bridge/external-tools,next-nle-desktop/external-tools -- --test-threads=1` — **75 passed**, real FFmpeg.
+- `cargo build --release --workspace --locked` — includes Tauri backend, all CLI/MCP/RPC binaries.
+- `npm run contracts:validate` — **12 valid,3 invalid rejected,5 schemas**, plus locator/motion-bound/method-coverage checks.
+
+Gate logs: `/tmp/next-nle-m2-final-{fmt,clippy,default,external,release,schema}.log`. Rust environment uses stable-aarch64 toolchain, isolated CARGO_HOME `/tmp/next-nle-rust-bootstrap/cargo`, target `/tmp/next-nle-a-target`; no dependency/lock changes. `git diff --check` and protected-path scope audit pass; no media/cache artifacts are submitted.
+
+### Remaining acceptance limits / C03 follow-up
+
+- Hardware HEVC-alpha speed/compression and lossy delivery RGB targets are **not accepted** on this machine; do not advertise M2 as a fully passing performance release. Agent C must retain these failures when assessing the branch.
+- This batch does not implement or claim C03 project-root startup injection/overlay-titlebar handshake, packaged WKWebView live click-through, signing/bundling, hour-long soak or aggregate child-process RSS. Those are explicit live-integration follow-ups, not evidence supplied by unit tests or a release backend build.
+- The300s cap is retained, not raised or configurable; the stricter logical-work budget is disclosed above. Native Tauri remains supported; deprecated port17420 bridge is not revived.
+
+### Final source-current pair a02 — no lint suppressions, acceptance still PARTIAL_FAIL
+
+Final diff review found two newly introduced `allow(dead_code)` fixture annotations. They were removed rather than excused: fixture modules are public only inside benchmark/test binaries, with no production API/workload/threshold changes. All six gates were rerun sequentially: exit0, default62/external75 tests. A second fresh serial M1/M2 pair was measured from the final source; do not use a01 as the final run.
+
+| Metric | Final M1 a02 | Final M2 a02 |
+|---|---:|---:|
+| FFV1 MG bake |2835.190ms|2909.538ms|
+| FFV1 compression |7.6694x|7.6694x|
+| Same-API FFV1 export |16.2068fps|33.4015fps|
+| Render p95 |10.639250ms|8.419125ms|
+| Resident RPC p95 |0.051000ms|0.061042ms|
+| Parent peak RSS |140869632B|129810432B|
+| Contact generation/cache |not available|283.851ms /5.041ms|
+
+- Adjacent same-snapshot spooled reference15.2673fps versus streaming FFV135.7149fps; sampled RGB/alpha0, full baseline60/60 FFV1 hashes equal. Final native H26448.2057fps still fails RGB mean7.3999/max7.9800; HEVC2.2096fps still fails RGB mean6.8616/max7.3832, hardware/software execution unverified. Never compare lossy opaque delivery as a lossless speedup.
+- MG final bake/reuse: FFV12909.538/431.476ms; preferred6610.304/467.719ms admits ProRes3.0796x; HEVC-alpha attempt/fallback66531.761ms; explicit ProRes6972.054ms. Hardware-alpha target remains unmet. Final audio offset0/count delta0/channel normalized RMS0.003659; audit/fidelity failures remain unchanged.
+- Final M1 exit0 / M2 exit1. Source-current reports: `/tmp/next-nle-m1-paired-20261208-a02/performance.json`, `/tmp/next-nle-m2-paired-20261208-a02/performance.json`, matching logs. The committed receipt now uses a02/source hashes and preserves a01 report references. Two runs expose timing variation (including RPC regression in a02), not statistical significance.
+- No new lint suppressions remain in the M2 diff. Final correction is committed separately without amending prior commits. Same-model blind review was unavailable; post-fix behavioral regression/gates are evidence, not a second same-model blind approval.
+
+## SYNC-20261209-A04 — C03 native startup and bounded long exports
+
+- Agent: A; worktree `../next-nle-backend`; branch `feat/a-m2-engine-hardening`. Base `265ec37b12144a4a608e78f633011bc6442ccc41`; implementation `f783c757e85244c20e4844fe81f9024dae3c8193` (desktop) and `51b0a5692d39864c3f4a4520b8515cadc00d69fe` (media/bridge).
+- Status: **PASS** for the Agent A gates and scoped native smoke below; Agent B workbench click-through and Agent C approval are **UNVERIFIED** here. No merge or push. Contract `1.1.0`, frontend, motion/shot packages, CI and prior benchmarks are unchanged. Cargo adds a direct edge to already-locked `libc` for macOS process and disk limits; no version changes.
+
+### Native handoff
+
+- CLI `--project-root <dir>` / `--project-locator <relative-path>` (also `--flag=value`) take precedence per field over `NLE_PROJECT_ROOT` / `NLE_PROJECT_LOCATOR`. With neither root supplied the app uses `~/Library/Application Support/local.next-nle.desktop/projects/default`. Without a locator it opens or atomically creates `project.json`; an explicit locator must already identify a confined regular project file. Out-of-root, malformed and missing explicit targets fail; existing invalid data is not replaced.
+- The shell opens the project before creating the window. The first document script can read `window.__NLE_PROJECT__` as a frozen `{ projectRoot, locator }` and `window.__NLE_TITLEBAR__` as `"overlay"`; no query-string fallback is required. Injection and top-level navigation are restricted to the packaged app origin or the configured dev origin, depending on build mode. The macOS window uses Overlay, a hidden title and traffic-light offset `(14, 14)`.
+- Fresh unsigned stock `.app` on macOS 14.5/arm64: live process, native window ID and default project with schema `1.1.0` (`target/c03-stock-launch.log`). Separately, a packaged WKWebView probe using the same Rust shell and window config passed all three launches (default, CLI overriding both environment variables, and environment-only). Its first script checked both globals, called native `get_snapshot` before `project_open`, reopened the same ID and wrote `wkwebview-verified.json` via native `project_save` into each isolated project root. Accessibility reported the window for all three. CLI evidence visibly shows the traffic lights, no title text, `tauri:` and `overlay`: `target/c03-wkwebview-htayulpb/cli-window.png`; `target/c03-smoke-run.log` records three passes and exit 0. These are ignored local artifacts, not the Agent B workbench.
+
+### Export behavior and limits
+
+| Policy | Default | Configuration / resource ceiling |
+|---|---:|---|
+| Requested range | 3600 s (was 300 s) | `NLE_EXPORT_MAX_DURATION_SECONDS`, integer `1..86400`; physical PCM bound can reject sooner |
+| Frames | 1,000,000 (was 100,000) | `NLE_EXPORT_MAX_FRAMES`, integer `1..1000000` |
+| Encoder deadline | `clamp(4 × ceil(rangeSeconds), 120, 86400)` s | `NLE_EXPORT_ENCODER_TIMEOUT_SECONDS`, integer `1..86400`; per encoder attempt including pool wait, not a whole-job SLA |
+
+- `MediaConfig.export_limits` can supply an explicit policy; invalid config fails instead of falling back. Queue and worker apply the same duration/frame/mixed-PCM checks; the old 8 GiB *logical RGBA* budget is removed, not treated as disk or resident bytes. The per-frame canvas cap remains 128 MiB, with a one-frame producer and 256 KiB writer. Up to 4,096 reference hashes are retained, with `frameHashesComplete` and `referenceFrameHashSequence` covering the distinction; video is not shortened.
+- Mix in 30 s blocks, 48 kHz stereo f32. Mixed PCM is bounded at 4 GiB, prepared EBML PCM at 8 GiB and encoded staging at up to 8 GiB. Prepared audio is removed before encode. The per-stage free-space check leaves 512 MiB headroom and divides the remainder between two workers; it is not a cross-process reservation or cumulative output quota. macOS file-size limits and the process watchdog fail individual encodes rather than publish shortened results. Staging is private, cleaned on normal error/timeout, and output publication never overwrites an existing destination. Abrupt process termination or external volume interference is not a cleanup guarantee.
+- EBML detection uses the header; seek once on FFmpeg output per prepared window and read later chunks by sample offset. Other containers use input seek with up to 1 s preroll and an accurate output trim, preserving AAC priming, and do not write persistent export PCM chunks. A short audio clip source fails; a cue may end at its natural EOF. Original draft behavior reproduced `INVALID_PCM` on real AAC; no tolerance was relaxed.
+- Real 601 s FFV1/MKV exports at 16×16/10 fps: **6,010 decoded frames each**, final PTS **600,900,000 µs**. AAC/MP4-family input used **21 direct chunks**; EBML input used **one 230,784,000-byte preparation, 21 reads, zero direct decodes**. Both match the independent AAC reference byte-for-byte around 30 s; tail offsets/count deltas and both channel RMS errors are zero. Also checked an exact fractional-timing EBML mix, truncated-source rejection, destination-race/timeout cleanup and the OS file cap. See `target/c03-long-export-evidence.json`. A separate 1080p60 queue test admits a 601 s range; this is not a 1080p encode measurement.
+
+### Fresh gates and remaining acceptance
+
+- Exit 0: `git diff --check`; `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings` (also with the external-tools feature set); `cargo test --workspace --locked` (**73 passed**); `cargo test --workspace --locked --features nle-media/external-tools,nle-bridge/external-tools,next-nle-desktop/external-tools -- --test-threads=1` (**91 passed**); `cargo build --release --workspace --locked`; `npm run contracts:validate` (**12 valid, 3 rejected, 5 schemas**); `npm run tauri --workspace @next-nle/desktop -- build --bundles app --ci --no-sign -- --locked` (one stock `.app`). Workspace logs `target/c03-gate-{default,external,release,tauri}.log`; isolated Cargo cache and target were present and reused.
+- **FAIL** (historical M2 verdict `PARTIAL_FAIL`, not rerun or replaced): a02 retains FFV1 16.2068 → 33.4015 fps with 60/60 hashes, H.264/HEVC RGB MAE failures and unmet HEVC-alpha speed/compression; benchmark exit 1. C03 does not change the accepted performance thresholds or evidence.
+- **UNVERIFIED**: complete native Agent B click-through (edit/undo/redo, preview/export/progress and revision events), production signing/notarization/DMG, one-hour soak, prolonged 1080p/large-media throughput and aggregate parent/child RSS. Agent C to review both commits, the raised defaults and bounded receipt semantics, and coordinate cross-branch front-end acceptance. No new independent blind review is claimed.
+
+## SYNC-20261209-A05 — C03 independent review follow-up
+
+- Agent: A; worktree `../next-nle-backend`; branch `feat/a-m2-engine-hardening`. Two read-only pi blind reviews (`step-5-working`, max) completed on the A04 desktop and media/bridge implementation ranges, without earlier findings. This is not Agent C approval.
+- `2f965c074500551d35c98e28984612743e909682` (desktop): retry staging-name collisions without removing another writer's file. Publish via macOS exclusive rename, retaining the atomic hard-link fallback where supported; fail closed if neither primitive is available. Test payload escaping without Node on the default gate, retain the JS origin test on the external gate, and explicitly deny WKWebView new windows.
+- `6a3578575e6bf870e7fd420d98957163710122b8` (media/bridge): share the 4,096-interval, audio-clip-ID and positive-range voice checks before output creation. Quantize both clipped audio endpoints on the programme sample grid; EBML preparation uses the same frame range as the mixer. Dispatch job notifications through one bounded 64-event mailbox per queue so a stalled observer cannot hold workers, a pool permit or staging. Events are best effort under saturation; `job_status` is authoritative. The direct Rust progress hook must remain nonblocking.
+- Behavioral Red exits were 101 for each of: fractional clip endpoint losing the second sample, invalid voice reaching the media process, and a blocked observer keeping a timed-out job `RUNNING`. All three pass after the changes. The blocked-observer regression reaches `FAILED/TIMEOUT` and removes staging before the observer is released. The queue-cap test now stalls the encoder instead of the observer; the cap and reservation assertions are unchanged.
+
+### Fresh verification
+
+- Exit 0: `git diff --check`; `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings` (also with the external-tools feature set); `cargo test --workspace --locked` (**78 passed**); `cargo test --workspace --locked --features nle-media/external-tools,nle-bridge/external-tools,next-nle-desktop/external-tools -- --test-threads=1` (**96 passed**); `cargo build --release --workspace --locked`; `npm run contracts:validate` (**12 valid, 3 rejected, 5 schemas**). Both workspace test runs had 0 failed/ignored. Logs: `target/c03-review-{default,external,release,contracts}.log`.
+- Real 601 s FFV1/MKV repeat: AAC and EBML inputs both give 6,010 frames, final PTS 600,900,000 µs, exact seam PCM and zero stereo tail RMS, offset and count delta. AAC: 21 direct reads. EBML: one 230,784,000-byte preparation and 21 chunk reads. Both retain 4,096 reference hashes plus the full sequence digest. Evidence: `target/c03-review-long-export-evidence.json`.
+- `npm run tauri --workspace @next-nle/desktop -- build --bundles app --ci --no-sign -- --locked` exit 0. Stock app process alive, schema `1.1.0` default project created, native window ID 35210. Packaged probe build and run both exit 0; default, conflicting CLI/env and env-only startup passed. Each mode denied a loopback cross-origin popup and top-level navigation (no HTTP requests reached the listener), then completed native project read/save. CLI screenshot shows overlay traffic lights and hidden title: `target/c03-wkwebview-i4d0ci32/cli-window.png`. Local-only artifacts: `target/c03-review-{tauri,stock-launch,probe-build,probe-run}.log`.
+
+### Remaining acceptance
+
+- **PASS** for these scoped Agent A gates. **UNVERIFIED** on exFAT/network volumes without hard links, arbitrary WebView redirect paths, direct callbacks that block, and pipe-holding descendants that leave the encoder process group. The encoder watchdog is not a whole-job deadline. Agent C should review the two follow-up commits and notification delivery semantics together with A04 before coordinating Agent B's actual native edit/undo/redo/preview/export/progress/revision click-through. Signing/notarization/DMG, one-hour soak, prolonged 1080p throughput, aggregate RSS and abrupt-termination cleanup remain **UNVERIFIED**.
+- Historical M2 verdict `PARTIAL_FAIL` is unchanged; no thresholds, contract, frontend, CI, benchmark code or main changes. No merge, rebase or push.

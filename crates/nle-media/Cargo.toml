@@ -12,6 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 nle-core = { path = "../nle-core" }
 sha2 = "0.11"
+libc = "0.2"
 
 [features]
 external-tools = []

@@ -1914,6 +1914,7 @@ dependencies = [
 name = "next-nle-desktop"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "next-nle-contracts",
  "nle-bridge",
  "nle-core",
@@ -1951,6 +1952,7 @@ dependencies = [
 name = "nle-media"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "next-nle-contracts",
  "nle-core",
  "serde",

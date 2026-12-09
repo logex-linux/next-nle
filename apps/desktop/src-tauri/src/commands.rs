@@ -85,7 +85,7 @@ async fn blocking<T: Send + 'static>(
         .await
         .map_err(|_| NativeError::new("INTERNAL", "native worker failed", "/job"))?
 }
-fn jobs(app: AppHandle) -> nle_bridge::exports::JobObserver {
+pub(crate) fn jobs(app: AppHandle) -> nle_bridge::exports::JobObserver {
     Arc::new(move |event| {
         if let Err(error) = app.emit("nle://job-progress", event) {
             eprintln!("job event delivery failed: {error}");
@@ -333,6 +333,40 @@ pub async fn job_status(input: Value, state: State<'_, ManagedBackend>) -> Resul
                 &session.service,
                 "media.export.status",
                 json!({"jobId":input.job_id}),
+            )
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn capture_motion_window(
+    input: Value,
+    state: State<'_, ManagedBackend>,
+) -> Result<Value> {
+    let input: nle_media::capture::CaptureOptions = parse_input(input)?;
+    let backend = state.inner().clone();
+    blocking(move || {
+        backend.with_session(|session| {
+            backend::rpc(
+                &session.service,
+                "motion.preview.window",
+                serde_json::to_value(input)?,
+            )
+        })
+    })
+    .await
+}
+#[tauri::command]
+pub async fn quality_audit(input: Value, state: State<'_, ManagedBackend>) -> Result<Value> {
+    let input: nle_media::quality::QualityOptions = parse_input(input)?;
+    let backend = state.inner().clone();
+    blocking(move || {
+        backend.with_session(|session| {
+            backend::rpc(
+                &session.service,
+                "motion.audit.run",
+                serde_json::to_value(input)?,
             )
         })
     })

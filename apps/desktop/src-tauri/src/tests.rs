@@ -224,6 +224,87 @@ fn active_session_lease_prevents_replacement_from_losing_a_concurrent_edit() {
         "keep concurrent edit"
     );
 }
+#[test]
+fn native_motion_dtos_preserve_defaults_and_reject_unknown_or_numeric_time_fields() {
+    use crate::commands::parse_input;
+    use nle_media::{capture::CaptureOptions, quality::QualityOptions};
+    let capture: CaptureOptions =
+        parse_input(json!({"startMicros":"0","endMicros":"100000"})).unwrap();
+    let wire = serde_json::to_value(capture).unwrap();
+    assert!(wire.get("variantId").is_none());
+    assert_eq!(wire["sampleCount"], 12);
+    for value in [json!({"startMicros":0}), json!({"unexpected":true})] {
+        assert_eq!(
+            parse_input::<CaptureOptions>(value).unwrap_err().code,
+            "VALIDATION_FAILED"
+        );
+    }
+    assert!(parse_input::<QualityOptions>(json!({"capture":{"timesMicros":[0]}})).is_err());
+    assert!(parse_input::<QualityOptions>(json!({"exportProfile":"vp9"})).is_err());
+    let profile: nle_bridge::exports::ExportSpec = parse_input(json!({"locator":"exports/delivery.mp4","startMicros":"0","endMicros":"100000","profile":"h264"})).unwrap();
+    assert_eq!(profile.profile, nle_media::export::ExportProfile::H264);
+}
+#[test]
+fn managed_motion_capture_audit_and_revision_errors_use_the_native_rpc_envelope() {
+    let scratch = Scratch::new();
+    let backend = ManagedBackend::default();
+    let mut project = fixture();
+    for key in [
+        "assets",
+        "tracks",
+        "semanticAnchors",
+        "cueToSfx",
+        "variants",
+    ] {
+        project[key] = json!([]);
+    }
+    project["canvases"] = json!([project["canvases"][0].clone()]);
+    project["canvases"][0]["width"] = 96.into();
+    project["canvases"][0]["height"] = 54.into();
+    backend
+        .activate(scratch.root(), Some(project), None, None)
+        .unwrap();
+    let input: nle_media::capture::CaptureOptions = crate::commands::parse_input(
+        json!({"startMicros":"0","endMicros":"100000","expectedRevision":3,"thumbnailWidth":96}),
+    )
+    .unwrap();
+    let wire = serde_json::to_value(input).unwrap();
+    let captured = backend
+        .with_session(|s| rpc(&s.service, "motion.preview.window", wire.clone()))
+        .unwrap();
+    assert_eq!(captured["revision"], 3);
+    assert!(scratch
+        .0
+        .join(captured["contactSheets"][0]["path"].as_str().unwrap())
+        .is_file());
+    let hit = backend
+        .with_session(|s| rpc(&s.service, "motion.preview.window", wire.clone()))
+        .unwrap();
+    assert_eq!(hit["cacheHit"], true);
+    let audited = backend
+        .with_session(|s| rpc(&s.service, "motion.audit.run", json!({"capture":wire})))
+        .unwrap();
+    nle_core::schema::contract(nle_core::schema::Contract::Audit)
+        .validate(&audited["audit"])
+        .unwrap();
+    assert_eq!(audited["audit"]["status"], "fail");
+    let stale = backend
+        .with_session(|s| {
+            rpc(
+                &s.service,
+                "motion.preview.window",
+                json!({"startMicros":"0","endMicros":"100000","expectedRevision":999}),
+            )
+        })
+        .unwrap_err();
+    assert_eq!(stale.code, "REVISION_CONFLICT");
+    assert_eq!(
+        backend
+            .with_session(|s| Ok(s.service.project_snapshot(None)?["revision"].clone()))
+            .unwrap(),
+        3
+    );
+}
 #[cfg(feature = "external-tools")]
 #[test]
 fn actual_media_import_appends_a_hashed_asset_and_advances_revision_once() {

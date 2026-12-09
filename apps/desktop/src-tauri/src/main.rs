@@ -3,6 +3,10 @@ compile_error!("next-nle desktop supports macOS only");
 
 mod backend;
 mod commands;
+mod startup;
+use tauri::Manager;
+#[cfg(test)]
+mod startup_tests;
 #[cfg(test)]
 mod tests;
 
@@ -22,8 +26,66 @@ fn main() {
             commands::media_import_probe,
             commands::render_frame,
             commands::start_exports,
-            commands::job_status
+            commands::job_status,
+            commands::capture_motion_window,
+            commands::quality_audit
         ])
+        .setup(|app| {
+            let startup_error = |error: backend::NativeError| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("{}: {}", error.code, error.message),
+                )
+            };
+            let target = startup::resolve(
+                std::env::args_os().skip(1),
+                |name| std::env::var_os(name),
+                &app.path().app_data_dir()?,
+            )
+            .map_err(startup_error)?;
+            startup::bootstrap(
+                &target,
+                &app.state::<backend::ManagedBackend>(),
+                Some(commands::jobs(app.handle().clone())),
+            )
+            .map_err(startup_error)?;
+            let dev_origin = if tauri::is_dev() {
+                app.config()
+                    .build
+                    .dev_url
+                    .as_ref()
+                    .map(|url| url.origin().ascii_serialization())
+            } else {
+                None
+            };
+            let script = startup::initialization_script(&target, dev_origin.as_deref())
+                .map_err(startup_error)?;
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "main window configuration missing",
+                    )
+                })?;
+            tauri::WebviewWindowBuilder::from_config(app, config)?
+                .on_navigation(move |url| match dev_origin.as_deref() {
+                    Some(origin) => url.origin().ascii_serialization() == origin,
+                    None => {
+                        url.scheme() == "tauri"
+                            && url.host_str() == Some("localhost")
+                            && url.port().is_none()
+                    }
+                })
+                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                .initialization_script(script)
+                .build()?;
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("failed to run next-nle desktop shell");
 }

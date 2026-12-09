@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+custom-protocol = ["tauri/custom-protocol"]
 external-tools = []
 
 [build-dependencies]
@@ -20,3 +21,4 @@ next-nle-contracts = { path = "../../../packages/contracts/rust" }
 serde.workspace = true
 serde_json.workspace = true
 tauri.workspace = true
+libc = "0.2"

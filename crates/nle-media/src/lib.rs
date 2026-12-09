@@ -6,9 +6,16 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 pub mod analysis;
 pub mod audio;
+mod audio_export;
 pub mod cache;
+pub mod capture;
+pub mod consistency;
+pub mod export;
+mod export_limits;
+pub use export_limits::ExportLimits;
 pub mod ffmpeg;
 pub mod mg;
+pub mod quality;
 pub mod render;
 pub mod stream;
 pub use ffmpeg::{Ffmpeg, MediaConfig};
@@ -55,6 +62,24 @@ fn hex(bytes: &[u8]) -> String {
 }
 pub fn digest(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
+}
+pub(crate) fn canonical_json(value: &serde_json::Value) -> Result<Vec<u8>> {
+    fn sort(value: &serde_json::Value) -> serde_json::Value {
+        match value {
+            serde_json::Value::Object(map) => serde_json::Value::Object(
+                map.iter()
+                    .map(|(k, v)| (k.clone(), sort(v)))
+                    .collect::<std::collections::BTreeMap<_, _>>()
+                    .into_iter()
+                    .collect(),
+            ),
+            serde_json::Value::Array(items) => {
+                serde_json::Value::Array(items.iter().map(sort).collect())
+            }
+            _ => value.clone(),
+        }
+    }
+    Ok(serde_json::to_vec(&sort(value))?)
 }
 pub fn hash_file(path: &Path) -> Result<String> {
     use std::io::Read;
