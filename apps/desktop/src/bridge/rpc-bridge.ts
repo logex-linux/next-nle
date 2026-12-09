@@ -1,7 +1,7 @@
 /**
  * JSON-RPC 2.0 bridge to Agent A's backend (rpc-mcp.schema.json methods), over
- * a pluggable transport: Tauri IPC (`invoke`) inside the desktop shell, or the
- * loopback HTTP bridge during development. Results are parsed defensively since
+ * a pluggable transport (loopback HTTP during development). Inside the desktop
+ * shell the native command bridge in `tauri-bridge.ts` is used instead. Results are parsed defensively since
  * v1 declares `result: object`; required shapes are registered in docs/SYNC.md.
  */
 import { CONTRACT_VERSION, type CommandError, type EditorCommand, type Project, type RpcMethod, type RpcRequest } from '@next-nle/contracts';
@@ -11,17 +11,6 @@ import { NO_CAPABILITIES } from './types';
 export interface RpcTransport {
   readonly kind: Exclude<BridgeKind, 'mock'>;
   send(request: RpcRequest): Promise<unknown>;
-}
-
-/** Tauri command expected from Agent A: `nle_rpc(request: RpcRequest) -> RpcResponse | RpcError`. */
-export function tauriTransport(command = 'nle_rpc'): RpcTransport {
-  return {
-    kind: 'tauri',
-    async send(request) {
-      const { invoke } = await import('@tauri-apps/api/core');
-      return invoke(command, { request });
-    },
-  };
 }
 
 /** Loopback HTTP transport (Bridge/MCP port 17420 per SYNC registry). Token is supplied by the host, never persisted. */

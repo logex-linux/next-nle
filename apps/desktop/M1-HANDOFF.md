@@ -48,6 +48,14 @@ Notable fixes found while wiring the workbench:
 - `MockBridge` handles every v1.1 `CommandBody` exhaustively (`never` guard): `timeline.ripple_insert/remove/trim` via `src/bridge/ripple.ts`, a port of `crates/nle-core/src/ripple.rs`, plus `checkpoints.upsert/remove`.
 - The demo project uses `schemaVersion: "1.1.0"`; `tests/v11-commands.test.ts` mirrors the kernel's `v11.rs` cases (gap closing, linked/anchor/checkpoint shifts, source in-point, invalid trims, atomic rollback, exact undo).
 
+## Native Tauri bridge
+
+- `src/bridge/tauri-bridge.ts` binds the desktop shell to Agent A's 13 registered commands (SYNC-20261208-A02) via `invoke(name, { input })`. The earlier `nle_rpc` single-command transport did not exist on `main`, so the desktop app would have silently fallen back to the mock.
+- Boot: `get_snapshot`; on `NOT_FOUND` it opens (`locator`) or creates (demo seed) a project under `projectRoot` from `?projectRoot=` / `window.__NLE_PROJECT__` / `VITE_NLE_PROJECT_ROOT`; otherwise it reports offline and the session falls back to the mock with a notice.
+- Mutations: `dispatch {command}`, `undo`/`redo {commandId, expectedRevision}`, then `get_snapshot`; native rejections map to contract `CommandError` (non-contract codes → `INTERNAL` + `data.nativeCode`). `nle://revision` refreshes on other writers' revisions only; `nle://job-progress` drives the jobs rail.
+- Export: one FFV1 `.mkv` reference export of the whole programme on the matching canvas; programmes over 300 s fail visibly instead of being truncated.
+- Evidence: `tests/tauri-bridge.test.ts` (10 cases) against a strict double that rejects unknown DTO keys and numeric times; the real kernel (`nle-ctl --embedded core.project.open`) accepts both the demo and 196-clip stress projects. Not yet exercised inside a running WKWebView window.
+
 ## Open items
 
 - Agent A: Tauri overlay titlebar config (`titleBarStyle`, `hiddenTitle`, `trafficLightPosition`) + `__NLE_TITLEBAR__` handshake; not present on `main` yet, so the 78 px inset only activates with `?titlebar=overlay`.

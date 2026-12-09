@@ -4,7 +4,8 @@
  */
 import type { CommandBody, Project } from '@next-nle/contracts';
 import { command } from '../bridge/commands';
-import { JsonRpcBridge, httpTransport, tauriTransport } from '../bridge/rpc-bridge';
+import { JsonRpcBridge, httpTransport } from '../bridge/rpc-bridge';
+import { TauriNativeBridge, nativeTarget } from '../bridge/tauri-bridge';
 import { MockBridge } from '../bridge/mock-bridge';
 import type { ApplyResult, EditorBridge, ExportPreset, Job } from '../bridge/types';
 import { buildDemoProject, buildStressProject } from '../mock/demo-project';
@@ -26,14 +27,23 @@ function mockFor(params: URLSearchParams): MockBridge {
 }
 
 /**
- * Bridge selection: `?bridge=mock|tauri|http`; default is Tauri IPC inside the
+ * Bridge selection: `?bridge=mock|tauri|http`; default is the native Tauri
+ * commands (SYNC-20261208-A02) inside the
  * desktop shell and the mock elsewhere. If the real backend is unreachable the
  * session falls back to the mock and says so in the status lamp.
  */
 export async function startSession(search = typeof location !== 'undefined' ? location.search : ''): Promise<EditorBridge> {
   const params = new URLSearchParams(search);
   const requested = params.get('bridge') ?? (isTauri() ? 'tauri' : 'mock');
-  let candidate: EditorBridge = requested === 'tauri' ? new JsonRpcBridge(tauriTransport()) : requested === 'http' ? new JsonRpcBridge(httpTransport(params.get('rpc') ?? undefined)) : mockFor(params);
+  let candidate: EditorBridge =
+    requested === 'tauri'
+      ? new TauriNativeBridge({
+          target: nativeTarget(params, (globalThis as { __NLE_PROJECT__?: { projectRoot?: string; locator?: string } }).__NLE_PROJECT__, import.meta.env?.VITE_NLE_PROJECT_ROOT),
+          seed: () => (params.get('project') === 'stress' ? buildStressProject() : buildDemoProject()),
+        })
+      : requested === 'http'
+        ? new JsonRpcBridge(httpTransport(params.get('rpc') ?? undefined))
+        : mockFor(params);
   let status = await candidate.connect();
   if (candidate.kind !== 'mock' && status.state !== 'connected') {
     const reason = status.message ?? status.state;

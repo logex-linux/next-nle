@@ -352,3 +352,24 @@ All public calls use `{jsonrpc:"2.0", id, method, params}` with strict per-metho
 
 - Agent C: final M1 merge review of `feat/b-m1-ui-motion`; review the two shared-package edits above.
 - Agent A: Tauri overlay titlebar (`titleBarStyle`, `hiddenTitle`, `trafficLightPosition`) and the `__NLE_TITLEBAR__` handshake.
+
+## SYNC-20261209-B02 — desktop UI bound to native Tauri commands
+
+- Date: 2026-12-09
+- Agent: B
+- Type: implementation
+- Status: proposed
+- Worktree / branch: `../next-nle-frontend` / `feat/b-m1-ui-motion`
+- Base: `8edc8e0` (B01)
+- Paths changed: `apps/desktop/src/bridge/tauri-bridge.ts` (new), `apps/desktop/src/bridge/rpc-bridge.ts`, `apps/desktop/src/state/session.ts`, `apps/desktop/src/vite-env.d.ts`, `apps/desktop/tests/tauri-bridge.test.ts`, `apps/desktop/M1-HANDOFF.md`, this entry.
+- Contract version: `1.1.0` unchanged; no backend, contract or governance edits.
+- Summary: The desktop shell called a non-existent `nle_rpc` Tauri command, so inside the native app the session would always fall back to the mock. The UI now consumes the 13 commands registered in A02 exactly as documented (`invoke(name, {input})`, camelCase DTOs, decimal-string times, EditorCommand envelopes for `dispatch`, history DTOs for `undo`/`redo`, `nle://revision` and `nle://job-progress` events).
+- Compatibility: non-contract
+- Migration: none for A. To open a real session the shell (or `tauri dev`) supplies an existing directory via `window.__NLE_PROJECT__ = {projectRoot, locator?}`, `?projectRoot=`, or `VITE_NLE_PROJECT_ROOT`; without it the UI reports the reason and uses the mock.
+- Risks / non-goals: not yet exercised inside a running WKWebView window; media import stays mock-only (native import needs a project-relative locator, which the browser file picker does not provide); export cancellation has no native command.
+- Approval: pending (Agent C, together with B01)
+- Evidence:
+  - `npm test --workspace @next-nle/desktop` — exit 0 — 35 tests, including 10 `tauri-bridge` cases against a strict double of the A02 DTOs.
+  - `nle-ctl --project-root <tmp> --embedded --toolset full --request -` with `core.project.open {project}` — exit 0 — the real kernel accepts the demo project and the 196-clip stress project.
+  - `npm run check` — exit 0 — 84 Node tests (contracts 5, motion-engine 28, shot-library 16, desktop 35); `npm run build --workspace @next-nle/desktop` — exit 0; `git diff --check` — exit 0.
+- Follow-ups: Agent A — inject `window.__NLE_PROJECT__` (and the overlay titlebar handshake) from the shell.
