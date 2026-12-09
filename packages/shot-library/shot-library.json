@@ -1354,6 +1354,297 @@
       }
     },
     {
+      "shotId": "split-screen-compare",
+      "version": "1.0.0",
+      "title": "Split-Screen Compare / 分屏对比",
+      "category": "data",
+      "narrativeRole": "action",
+      "semanticTags": [
+        "comparison",
+        "before-after",
+        "split-screen",
+        "proof",
+        "workflow",
+        "paired-panes"
+      ],
+      "description": "Two panes on one continuous stage: the prior state is struck through while the new state checks in, and a carried indicator crosses the seam so the eye tracks one object instead of a hard cut.",
+      "propsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "before",
+          "after"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 40,
+            "default": "",
+            "title": "Title"
+          },
+          "beforeLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "title": "Left label"
+          },
+          "afterLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "title": "Right label"
+          },
+          "before": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 34
+            },
+            "title": "Before items"
+          },
+          "after": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 34
+            },
+            "title": "After items"
+          },
+          "palette": {
+            "type": "string",
+            "enum": [
+              "ink",
+              "paper",
+              "aurora",
+              "ember"
+            ],
+            "title": "Palette",
+            "description": "Coordinated MG color theme",
+            "default": "ink"
+          }
+        }
+      },
+      "handoffSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "focusX",
+          "focusY",
+          "momentum"
+        ],
+        "properties": {
+          "focusX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus X"
+          },
+          "focusY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus Y"
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Momentum"
+          },
+          "focusW": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus width"
+          },
+          "focusH": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus height"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "title": "Focus radius"
+          },
+          "heading": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "title": "Heading (deg)"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "title": "Camera zoom"
+          },
+          "stageX": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift X"
+          },
+          "stageY": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift Y"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Focus color"
+          },
+          "paletteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Palette"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 48,
+            "title": "Persistent label"
+          },
+          "focusFill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus fill opacity"
+          },
+          "focusStroke": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "title": "Focus stroke width"
+          },
+          "glowX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light X"
+          },
+          "glowY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light Y"
+          },
+          "glowStrength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "title": "Light strength"
+          },
+          "outgoing": {
+            "type": "object",
+            "title": "Outgoing clip",
+            "additionalProperties": false,
+            "required": [
+              "shotId",
+              "props",
+              "seed",
+              "durationInFrames",
+              "fpsNumerator",
+              "fpsDenominator"
+            ],
+            "properties": {
+              "shotId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "props": {
+                "type": "object"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "durationInFrames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "fpsNumerator": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fpsDenominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "supportedOrientations": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultProps": {
+        "title": "手工粗剪 vs 确定性工作流",
+        "beforeLabel": "BEFORE · 手工",
+        "afterLabel": "AFTER · next-nle",
+        "before": [
+          "时间线靠记忆对齐",
+          "修改无法复现",
+          "交接靠导出文件"
+        ],
+        "after": [
+          "命令式编辑，随时回放",
+          "每帧可审计",
+          "工程文件即事实来源"
+        ],
+        "palette": "ink"
+      },
+      "defaultHandoff": {
+        "focusX": 0.28,
+        "focusY": 0.5,
+        "momentum": 0.5,
+        "focusW": 0.06,
+        "focusH": 0.008,
+        "radius": 0.004,
+        "heading": 0,
+        "zoom": 1,
+        "stageX": 0,
+        "stageY": 0
+      },
+      "continuity": {
+        "resetPolicy": "continuous",
+        "acceptsHandoff": true,
+        "producesHandoff": true,
+        "notes": "The indicator arrives as the incoming focus and settles in the right pane; the stage drift carries through."
+      },
+      "renderHints": {
+        "defaultDurationMicros": "4600000",
+        "renderer": "react-svg",
+        "motionStyle": "spring",
+        "camera": "pan",
+        "palette": [
+          "#111522",
+          "#F3F5FA",
+          "#5B8CFF"
+        ]
+      },
+      "qualityRequirements": {
+        "representativeFrames": 3,
+        "motionWindows": 1,
+        "contactSheet": true,
+        "finalFreezeFrame": true
+      }
+    },
+    {
       "shotId": "metric-evolution-card",
       "version": "1.0.0",
       "title": "Metric Evolution Card / 数据演进卡",
@@ -1700,6 +1991,586 @@
           "#161C2B",
           "#5B8CFF",
           "#43D69B"
+        ]
+      },
+      "qualityRequirements": {
+        "representativeFrames": 3,
+        "motionWindows": 1,
+        "contactSheet": true,
+        "finalFreezeFrame": true
+      }
+    },
+    {
+      "shotId": "key-data-checklist",
+      "version": "1.0.0",
+      "title": "Key Data Checklist / 关键数据清单",
+      "category": "data",
+      "narrativeRole": "callout",
+      "semanticTags": [
+        "checklist",
+        "metrics",
+        "kpi",
+        "proof-points",
+        "count-up",
+        "readable-freeze"
+      ],
+      "description": "A stacked KPI checklist: each figure counts up to its settled value in reading order while its rule draws on and a check lands, so the final freeze is a complete, legible list.",
+      "propsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 44,
+            "default": "",
+            "title": "Title"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "title": "Rows",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "label"
+              ],
+              "properties": {
+                "value": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 14
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 34
+                }
+              }
+            }
+          },
+          "footnote": {
+            "type": "string",
+            "maxLength": 60,
+            "default": "",
+            "title": "Footnote"
+          },
+          "palette": {
+            "type": "string",
+            "enum": [
+              "ink",
+              "paper",
+              "aurora",
+              "ember"
+            ],
+            "title": "Palette",
+            "description": "Coordinated MG color theme",
+            "default": "ink"
+          }
+        }
+      },
+      "handoffSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "focusX",
+          "focusY",
+          "momentum"
+        ],
+        "properties": {
+          "focusX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus X"
+          },
+          "focusY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus Y"
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Momentum"
+          },
+          "focusW": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus width"
+          },
+          "focusH": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus height"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "title": "Focus radius"
+          },
+          "heading": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "title": "Heading (deg)"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "title": "Camera zoom"
+          },
+          "stageX": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift X"
+          },
+          "stageY": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift Y"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Focus color"
+          },
+          "paletteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Palette"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 48,
+            "title": "Persistent label"
+          },
+          "focusFill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus fill opacity"
+          },
+          "focusStroke": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "title": "Focus stroke width"
+          },
+          "glowX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light X"
+          },
+          "glowY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light Y"
+          },
+          "glowStrength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "title": "Light strength"
+          },
+          "outgoing": {
+            "type": "object",
+            "title": "Outgoing clip",
+            "additionalProperties": false,
+            "required": [
+              "shotId",
+              "props",
+              "seed",
+              "durationInFrames",
+              "fpsNumerator",
+              "fpsDenominator"
+            ],
+            "properties": {
+              "shotId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "props": {
+                "type": "object"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "durationInFrames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "fpsNumerator": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fpsDenominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "supportedOrientations": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultProps": {
+        "title": "这次发布，确定性带来的四个硬指标",
+        "items": [
+          {
+            "value": "60",
+            "label": "镜头 × 画幅 × 语言配置全部通过质量门禁"
+          },
+          {
+            "value": "0.000%",
+            "label": "预览与导出逐帧差异（超 16 级灰阶像素占比）"
+          },
+          {
+            "value": "16.7 ms",
+            "label": "196 片段时间线拖拽帧时间 p95"
+          },
+          {
+            "value": "4×",
+            "label": "同一工程在四台机器上渲染结果完全一致"
+          }
+        ],
+        "footnote": "EVIDENCE · 全部由 npm run evidence:shots 生成，可复现",
+        "palette": "ink"
+      },
+      "defaultHandoff": {
+        "focusX": 0.08,
+        "focusY": 0.3,
+        "momentum": 0.35,
+        "focusW": 0.06,
+        "focusH": 0.008,
+        "radius": 0.004,
+        "heading": 0,
+        "zoom": 1,
+        "stageX": 0,
+        "stageY": 0
+      },
+      "continuity": {
+        "resetPolicy": "continuous",
+        "acceptsHandoff": true,
+        "producesHandoff": true,
+        "notes": "The incoming focus becomes the row selector, stepping down the list; momentum stays low so the numbers stay readable."
+      },
+      "renderHints": {
+        "defaultDurationMicros": "5200000",
+        "renderer": "react-svg",
+        "motionStyle": "spring",
+        "camera": "static",
+        "palette": [
+          "#111522",
+          "#F3F5FA",
+          "#5B8CFF"
+        ]
+      },
+      "qualityRequirements": {
+        "representativeFrames": 3,
+        "motionWindows": 1,
+        "contactSheet": true,
+        "finalFreezeFrame": true
+      }
+    },
+    {
+      "shotId": "chapter-transition-band",
+      "version": "1.0.0",
+      "title": "Chapter Transition Band / 章节转场带",
+      "category": "transition",
+      "narrativeRole": "handoff",
+      "semanticTags": [
+        "chapter",
+        "section-break",
+        "band",
+        "progress-rail",
+        "continuity",
+        "wayfinding"
+      ],
+      "description": "A band sweeps across the continuous stage carrying the chapter index, title and a section rail; its leading edge is the handed-off focus, so the next shot continues the motion instead of starting over.",
+      "propsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "chapter",
+          "title"
+        ],
+        "properties": {
+          "chapter": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 6,
+            "title": "Chapter index"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 36,
+            "title": "Title"
+          },
+          "subtitle": {
+            "type": "string",
+            "maxLength": 48,
+            "default": "",
+            "title": "Subtitle"
+          },
+          "sections": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 12,
+            "default": 4,
+            "title": "Sections"
+          },
+          "activeSection": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 11,
+            "default": 0,
+            "title": "Active section"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right"
+            ],
+            "default": "right",
+            "title": "Travel direction"
+          },
+          "palette": {
+            "type": "string",
+            "enum": [
+              "ink",
+              "paper",
+              "aurora",
+              "ember"
+            ],
+            "title": "Palette",
+            "description": "Coordinated MG color theme",
+            "default": "ink"
+          }
+        }
+      },
+      "handoffSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "focusX",
+          "focusY",
+          "momentum"
+        ],
+        "properties": {
+          "focusX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus X"
+          },
+          "focusY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus Y"
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Momentum"
+          },
+          "focusW": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus width"
+          },
+          "focusH": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus height"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "title": "Focus radius"
+          },
+          "heading": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "title": "Heading (deg)"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "title": "Camera zoom"
+          },
+          "stageX": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift X"
+          },
+          "stageY": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift Y"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Focus color"
+          },
+          "paletteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Palette"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 48,
+            "title": "Persistent label"
+          },
+          "focusFill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus fill opacity"
+          },
+          "focusStroke": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "title": "Focus stroke width"
+          },
+          "glowX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light X"
+          },
+          "glowY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light Y"
+          },
+          "glowStrength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "title": "Light strength"
+          },
+          "outgoing": {
+            "type": "object",
+            "title": "Outgoing clip",
+            "additionalProperties": false,
+            "required": [
+              "shotId",
+              "props",
+              "seed",
+              "durationInFrames",
+              "fpsNumerator",
+              "fpsDenominator"
+            ],
+            "properties": {
+              "shotId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "props": {
+                "type": "object"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "durationInFrames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "fpsNumerator": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fpsDenominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "supportedOrientations": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultProps": {
+        "chapter": "02",
+        "title": "把剪辑决定变成可回放的命令",
+        "subtitle": "COMMANDS · 每一次修改都有来源",
+        "sections": 4,
+        "activeSection": 1,
+        "direction": "right",
+        "palette": "ink"
+      },
+      "defaultHandoff": {
+        "focusX": 0.06,
+        "focusY": 0.5,
+        "momentum": 0.8,
+        "focusW": 0.06,
+        "focusH": 0.008,
+        "radius": 0.004,
+        "heading": 0,
+        "zoom": 1,
+        "stageX": 0,
+        "stageY": 0
+      },
+      "continuity": {
+        "resetPolicy": "continuous",
+        "acceptsHandoff": true,
+        "producesHandoff": true,
+        "notes": "High momentum along the travel heading; the band edge is the focus the next shot picks up."
+      },
+      "renderHints": {
+        "defaultDurationMicros": "3000000",
+        "renderer": "react-svg",
+        "motionStyle": "kinetic",
+        "camera": "pan",
+        "palette": [
+          "#111522",
+          "#F3F5FA",
+          "#5B8CFF"
         ]
       },
       "qualityRequirements": {

@@ -11,7 +11,55 @@
 import { CONTRACT_VERSION, parseI64Micros, type CommandBody, type CommandError, type EditorCommand, type Project } from '@next-nle/contracts';
 import { applyPatch, PatchError, type PatchOp } from './json-patch';
 import { applyRipple, RippleConflict } from './ripple';
-import type { ApplyResult, BridgeEvent, BridgeStatus, EditorBridge, ExportPreset, Job, MediaImportRequest } from './types';
+import { SAFE_LOCATOR } from './types';
+import type {
+  ApplyResult,
+  AssetImportReceipt,
+  AssetImportRequest,
+  BridgeEvent,
+  BridgeStatus,
+  EditorBridge,
+  ExportPreset,
+  ExportProfile,
+  Job,
+  MediaProbeReceipt,
+  ProxyProgress,
+} from './types';
+
+type Probe = MediaProbeReceipt['probe'];
+
+/** A file on the mock's virtual project volume. */
+export interface MockMediaFile {
+  contentHash: string;
+  probe: Probe;
+}
+
+const hashOf = (seed: string) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i += 1) h = Math.imul(h ^ seed.charCodeAt(i), 0x01000193);
+  const word = (h >>> 0).toString(16).padStart(8, '0');
+  return `sha256:${word.repeat(8)}`;
+};
+
+/** Drop-in files that exist on the mock volume but are not yet in the demo project. */
+export const MOCK_INBOX: Record<string, MockMediaFile> = {
+  'media/inbox/launch-keynote.mov': {
+    contentHash: hashOf('launch-keynote'),
+    probe: { container: 'mov,mp4,m4a,3gp,3g2,mj2', durationMicros: '64000000', streams: [{ index: 0, kind: 'video', codec: 'hevc', width: 3840, height: 2160 }, { index: 1, kind: 'audio', codec: 'aac', sampleRate: 48000, channels: 2 }] },
+  },
+  'media/inbox/screen-capture.mkv': {
+    contentHash: hashOf('screen-capture'),
+    probe: { container: 'matroska,webm', durationMicros: '42000000', streams: [{ index: 0, kind: 'video', codec: 'vp9', width: 2560, height: 1440 }] },
+  },
+  'media/inbox/room-tone.wav': {
+    contentHash: hashOf('room-tone'),
+    probe: { container: 'wav', durationMicros: '30000000', streams: [{ index: 0, kind: 'audio', codec: 'pcm_s24le', sampleRate: 48000, channels: 2 }] },
+  },
+  'media/inbox/cover-still.png': {
+    contentHash: hashOf('cover-still'),
+    probe: { container: 'png_pipe', durationMicros: '40000', streams: [{ index: 0, kind: 'video', codec: 'png', width: 2400, height: 1350 }] },
+  },
+} as unknown as Record<string, MockMediaFile>;
 
 class CommandFailure extends Error {
   constructor(readonly error: CommandError) {
@@ -214,6 +262,8 @@ export interface MockBridgeOptions {
   /** Called for ids of simulated jobs/assets; defaults to crypto.randomUUID. */
   newId?: () => string;
   historyLimit?: number;
+  /** Virtual project volume (locator → file). Defaults to the project's own assets plus `MOCK_INBOX`. */
+  volume?: Record<string, MockMediaFile>;
 }
 
 export class MockBridge implements EditorBridge {
@@ -233,7 +283,56 @@ export class MockBridge implements EditorBridge {
     this.project = structuredClone(initial);
     this.newId = options.newId ?? (() => crypto.randomUUID());
     this.historyLimit = options.historyLimit ?? 200;
+    this.volume = options.volume ?? {
+      ...Object.fromEntries(initial.assets.filter((a) => a.probe).map((a) => [a.relativePath, { contentHash: a.contentHash, probe: a.probe! }])),
+      ...MOCK_INBOX,
+    };
   }
+
+  private volume: Record<string, MockMediaFile>;
+
+  /** Test hook: remove or replace a file on the virtual volume. */
+  setVolumeFile(locator: string, file: MockMediaFile | null) {
+    if (file) this.volume[locator] = file;
+    else delete this.volume[locator];
+  }
+
+  volumeLocators(): string[] {
+    return Object.keys(this.volume).sort();
+  }
+
+  async probeMedia(locator: string): Promise<MediaProbeReceipt> {
+    if (!SAFE_LOCATOR.test(locator)) throw { code: 'VALIDATION_FAILED', message: 'locator must be project-relative POSIX', data: { path: '/locator' } };
+    const file = this.volume[locator];
+    if (!file) throw { code: 'IO_ERROR', message: 'No such file or directory (os error 2)', data: { path: '/file' } };
+    return { relativePath: locator, contentHash: file.contentHash, probe: structuredClone(file.probe), probeBackend: 'mock' };
+  }
+
+  /** Mirrors native `media_import_probe`: probe + one atomic asset append through an EditorCommand. */
+  async importAsset(request: AssetImportRequest): Promise<AssetImportReceipt> {
+    const receipt = await this.probeMedia(request.locator);
+    if (this.project.assets.some((a) => a.relativePath === receipt.relativePath)) {
+      throw { code: 'VALIDATION_FAILED', message: 'asset path already imported', data: { path: '/assets' } };
+    }
+    const asset = { id: request.assetId, kind: request.kind, relativePath: receipt.relativePath, contentHash: receipt.contentHash, probe: receipt.probe };
+    const result = this.applySync({
+      commandId: request.commandId,
+      expectedRevision: request.expectedRevision,
+      body: { type: 'project.patch', patch: { operations: [{ op: 'add', path: '/assets/-', value: asset }] } },
+    });
+    if (!result.ok) throw { code: result.error.code, message: result.error.message, data: result.error.data ?? {} };
+    return { asset: structuredClone(asset) as AssetImportReceipt['asset'], probeBackend: receipt.probeBackend, revision: result.revision, project: result.project };
+  }
+
+  /** Simulated two-phase proxy (transcode → proxy) advanced by `tick`. */
+  prepareProxy(locator: string, onProgress: (p: ProxyProgress) => void): Promise<{ relativePath: string }> {
+    if (!this.volume[locator]) return Promise.reject({ code: 'IO_ERROR', message: 'No such file or directory (os error 2)', data: {} });
+    return new Promise((resolve) => {
+      this.proxies.push({ locator, step: 0, onProgress, resolve });
+    });
+  }
+
+  private proxies: Array<{ locator: string; step: number; onProgress: (p: ProxyProgress) => void; resolve: (v: { relativePath: string }) => void }> = [];
 
   status(): BridgeStatus {
     return {
@@ -243,7 +342,7 @@ export class MockBridge implements EditorBridge {
       serverVersion: 'mock-0.2.0',
       revision: this.project.revision,
       message: 'In-process mock backend (contract semantics, no media I/O)',
-      capabilities: { mediaImport: true, jobs: true, motionPreview: false },
+      capabilities: { mediaImport: true, proxyPrepare: true, jobs: true, renderFrame: false, motionCapture: false, qualityAudit: false, projectFiles: false },
       applied: this.applied,
     };
   }
@@ -346,31 +445,15 @@ export class MockBridge implements EditorBridge {
     return this.redoStack.length > 0;
   }
 
-  /** Mock probe: registers assets through a project.patch EditorCommand (never a side table). */
-  async importMedia(files: MediaImportRequest[], expectedRevision: number): Promise<ApplyResult> {
-    const ops = files.map((f) => {
-      const kind = f.mime.startsWith('audio/') ? 'audio' : f.mime.startsWith('image/') ? 'image' : 'footage';
-      const safeName = f.name.normalize('NFC').replace(/[\\/:*?"<>|]+/g, '_').replace(/^\.+/, '_');
-      return { op: 'add' as const, path: '/assets/-', value: { id: this.newId(), kind, relativePath: `media/${safeName}`, contentHash: `sha256:${'0'.repeat(64 - 8)}${(f.sizeBytes >>> 0).toString(16).padStart(8, '0')}` } };
-    });
-    if (!ops.length) return { ok: false, error: { code: 'VALIDATION_FAILED', message: 'no files' } };
-    const result = this.applySync({ commandId: this.newId(), expectedRevision, body: { type: 'project.patch', patch: { operations: ops as [PatchOp, ...PatchOp[]] } } });
-    if (result.ok) {
-      for (const f of files) {
-        this.jobList.push({ id: this.newId(), kind: 'transcode', label: f.name, detail: 'Proxy · ProRes 422 Proxy 1/2', state: 'queued', progress: 0, done: 0, total: Math.max(1, Math.round(f.sizeBytes / 65536)) });
-      }
-      this.emit({ type: 'jobs', jobs: this.jobs() });
-    }
-    return result;
-  }
-
   jobs(): Job[] {
     return this.jobList.map((j) => ({ ...j }));
   }
 
-  startExport(preset: ExportPreset): Job {
+  startExport(preset: ExportPreset, options: { profile?: ExportProfile } = {}): Job {
     const frames = Math.max(1, Math.round(this.durationMicros() / 33366));
-    const job: Job = { id: this.newId(), kind: 'export', label: `${this.project.name} · ${preset.label}`, detail: `${preset.codec} · ${preset.width}×${preset.height}`, state: 'queued', progress: 0, done: 0, total: frames };
+    const profile = options.profile ?? 'ffv1';
+    const label = profile === 'ffv1' ? 'FFV1 母版 · 无损 RGBA' : profile === 'h264' ? 'H.264 交付' : 'HEVC 交付';
+    const job: Job = { id: this.newId(), kind: 'export', label: `${this.project.name} · ${preset.label}`, detail: `${label} · ${preset.width}×${preset.height} · 模拟`, state: 'queued', progress: 0, done: 0, total: frames, message: '排队' };
     this.jobList.unshift(job);
     this.emit({ type: 'jobs', jobs: this.jobs() });
     return { ...job };
@@ -386,15 +469,28 @@ export class MockBridge implements EditorBridge {
 
   /** Deterministic simulated progress: one running job at a time, advanced per display frame. */
   tick(frames: number) {
+    const proxy = this.proxies[0];
+    if (proxy) {
+      proxy.step += frames;
+      const STEPS = 24;
+      const phase = proxy.step < STEPS / 2 ? 'transcoding' : 'proxying';
+      proxy.onProgress({ phase, progress: Math.min(1, proxy.step / STEPS) });
+      if (proxy.step >= STEPS) {
+        this.proxies.shift();
+        proxy.resolve({ relativePath: `.proxies/${proxy.locator.replace(/\.[^.]+$/, '')}.proxy.mov` });
+      }
+    }
     const active = this.jobList.find((j) => j.state === 'running') ?? this.jobList.find((j) => j.state === 'queued');
     if (!active) return;
+    active.message = active.kind === 'export' ? (active.done < active.total * 0.85 ? '渲染帧' : '编码') : '代理构建';
     active.state = 'running';
     const rate = active.kind === 'export' ? 6 : Math.max(1, Math.round(active.total / 90));
     active.done = Math.min(active.total, active.done + rate * frames);
     active.progress = active.done / active.total;
     if (active.done >= active.total) {
       active.state = 'done';
-      active.message = active.kind === 'export' ? 'Rendered through the shared preview/export entry' : 'Proxy ready';
+      active.message = '完成';
+      if (active.kind === 'export') active.result = { relativePath: `exports/${active.id.slice(0, 8)}.mkv`, frameCount: active.total };
     }
     this.emit({ type: 'jobs', jobs: this.jobs() });
   }

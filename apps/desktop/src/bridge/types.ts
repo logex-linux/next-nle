@@ -1,20 +1,30 @@
 /**
  * The UI ↔ backend seam. The workbench depends only on this interface, typed by
- * @next-nle/contracts, so swapping the mock for Agent A's Tauri/JSON-RPC
- * backend requires no UI change.
+ * @next-nle/contracts, so the in-process mock and Agent A's native Tauri
+ * commands are interchangeable. Every project mutation still goes through
+ * `apply(EditorCommand)`; the optional methods below are read-only media/render
+ * services or native project-file operations.
  */
 import type { CommandError, EditorCommand, Project } from '@next-nle/contracts';
 
-export type BridgeKind = 'mock' | 'tauri' | 'http';
+export type BridgeKind = 'mock' | 'tauri';
 export type ConnectionState = 'connecting' | 'connected' | 'syncing' | 'offline' | 'error';
 
 export interface BridgeCapabilities {
-  /** Probe/import of media files (not in contract v1; mock only until A exposes it). */
+  /** Project-relative probe + atomic asset append (`media_probe` / `media_import_probe`). */
   mediaImport: boolean;
-  /** Transcode/export jobs (not in contract v1). */
+  /** Proxy/transcode preparation. Native exposes it only over RPC today, so the desktop reports it as unavailable. */
+  proxyPrepare: boolean;
+  /** Export jobs with progress events. */
   jobs: boolean;
-  /** Backend `motion.preview.frame` (else the in-process shared render entry is used). */
-  motionPreview: boolean;
+  /** Backend single-frame render through the shared preview/frame/export pipeline (`render_frame`). */
+  renderFrame: boolean;
+  /** Motion-window capture with contact sheets (`capture_motion_window`). */
+  motionCapture: boolean;
+  /** Schema-validated quality audit (`quality_audit`). */
+  qualityAudit: boolean;
+  /** Open / create / save project files under a native project root. */
+  projectFiles: boolean;
 }
 
 export interface BridgeStatus {
@@ -31,10 +41,45 @@ export interface BridgeStatus {
 
 export type ApplyResult = { ok: true; revision: number; project: Project } | { ok: false; error: CommandError };
 
-export interface MediaImportRequest {
-  name: string;
-  sizeBytes: number;
-  mime: string;
+export type AssetKind = 'footage' | 'audio' | 'image';
+
+export interface MediaProbeReceipt {
+  relativePath: string;
+  contentHash: string;
+  probe: NonNullable<Project['assets'][number]['probe']>;
+  /** `ffprobe`, or `ffmpeg-diagnostic-degraded` when only ffmpeg diagnostics were available. */
+  probeBackend: string;
+}
+
+export interface AssetImportRequest {
+  locator: string;
+  assetId: string;
+  kind: AssetKind;
+  commandId: string;
+  expectedRevision: number;
+}
+
+export interface AssetImportReceipt {
+  asset: Project['assets'][number];
+  probeBackend: string;
+  revision: number;
+  project: Project;
+}
+
+export interface ProxyProgress {
+  phase: 'transcoding' | 'proxying';
+  progress: number;
+}
+
+export interface FrameReceipt {
+  revision: number;
+  timeMicros: string;
+  width: number;
+  height: number;
+  rgbaHash: string;
+  /** Straight RGBA8, row-major. */
+  rgbaBase64: string;
+  pipeline: string;
 }
 
 export type JobKind = 'transcode' | 'export';
@@ -50,8 +95,17 @@ export interface Job {
   /** Frames processed / total (for export) or bytes for transcode. */
   done: number;
   total: number;
+  /** Backend phase (`queued`, `render`, `mixAudio`, `encode`, …) or a short status line. */
   message?: string;
+  /** Structured failure exactly as reported by the backend. */
+  error?: { code: string; message: string };
+  /** Export output receipt (project-relative path and content hash). */
+  result?: { relativePath?: string; contentHash?: string; frameCount?: number };
+  /** False when the backend cannot cancel this job. */
+  cancelable?: boolean;
 }
+
+export type ExportProfile = 'ffv1' | 'h264' | 'hevc';
 
 export interface ExportPreset {
   id: string;
@@ -62,7 +116,28 @@ export interface ExportPreset {
   height: number;
 }
 
-export type BridgeEvent = { type: 'status'; status: BridgeStatus } | { type: 'project'; project: Project } | { type: 'jobs'; jobs: Job[] };
+/** Native project file identity (absent for the in-process mock). */
+export interface ProjectFileInfo {
+  projectRoot: string;
+  locator: string | null;
+  /** Revision and content hash last written to / read from `locator`. */
+  savedRevision: number | null;
+  contentHash: string | null;
+}
+
+export interface ProjectTarget {
+  /** Existing native directory confining every project/media/export path. */
+  projectRoot: string;
+  /** Project-relative project file. */
+  locator?: string;
+}
+
+export type BridgeEvent =
+  | { type: 'status'; status: BridgeStatus }
+  /** `origin: 'external'` marks a revision committed by another writer (agent, CLI, second window). */
+  | { type: 'project'; project: Project; origin?: 'local' | 'external' }
+  | { type: 'jobs'; jobs: Job[] }
+  | { type: 'file'; file: ProjectFileInfo | null };
 
 export interface EditorBridge {
   readonly kind: BridgeKind;
@@ -72,12 +147,35 @@ export interface EditorBridge {
   getProject(): Promise<Project>;
   /** The only mutation entry point. */
   apply(command: EditorCommand): Promise<ApplyResult>;
-  importMedia?(files: MediaImportRequest[], expectedRevision: number): Promise<ApplyResult>;
+
+  probeMedia?(locator: string): Promise<MediaProbeReceipt>;
+  importAsset?(request: AssetImportRequest): Promise<AssetImportReceipt>;
+  prepareProxy?(locator: string, onProgress: (p: ProxyProgress) => void): Promise<{ relativePath: string }>;
+  renderFrame?(timeMicros: string, options?: { canvasId?: string; variantId?: string }): Promise<FrameReceipt>;
+
   jobs?(): Job[];
-  startExport?(preset: ExportPreset): Job;
+  startExport?(preset: ExportPreset, options?: { profile?: ExportProfile }): Job;
   cancelJob?(id: string): void;
+  /** Re-query active jobs when progress events may have been missed. */
+  refreshJobs?(): Promise<void>;
   /** Advance simulated work by n display frames (mock only; real jobs report progress). */
   tick?(frames: number): void;
+
+  fileInfo?(): ProjectFileInfo | null;
+  saveProject?(locator?: string): Promise<ProjectFileInfo>;
+  openProject?(target: Required<ProjectTarget>): Promise<Project>;
+  createProject?(target: Required<ProjectTarget>, project: Project): Promise<Project>;
 }
 
-export const NO_CAPABILITIES: BridgeCapabilities = { mediaImport: false, jobs: false, motionPreview: false };
+export const NO_CAPABILITIES: BridgeCapabilities = {
+  mediaImport: false,
+  proxyPrepare: false,
+  jobs: false,
+  renderFrame: false,
+  motionCapture: false,
+  qualityAudit: false,
+  projectFiles: false,
+};
+
+/** Project-relative POSIX locator, same rule as the contract's `relativePath`. */
+export const SAFE_LOCATOR = /^(?!\/)(?!.*[A-Za-z]:)(?!.*\\)(?!.*(?:^|\/)\.\.(?:\/|$))(?!.*\/\/)(?!.*[\u0000-\u001f]).+$/;

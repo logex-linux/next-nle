@@ -24,6 +24,8 @@ export * from './stage/continuous-stage';
 export * from './handoff/protocol';
 export * from './runtime/shot';
 export * from './runtime/render';
+export * from './runtime/determinant';
+export * from './runtime/rgba';
 export * from './qc/analyze';
 export * from './qc/contact-sheet';
 export * from './qc/run';

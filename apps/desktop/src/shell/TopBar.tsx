@@ -1,9 +1,11 @@
-/** Top bar: project identity, viewing format, history, connection truth and export. */
+/** Top bar: project identity and file state, viewing format, history, connection truth and export. Doubles as the macOS overlay titlebar. */
+import { useEffect, useRef, useState } from 'react';
 import { Button, IconButton, Segmented, Select, StatusLamp, type StatusTone } from '../design-system/components';
 import { Icon } from '../design-system/Icon';
 import { persistUi, useStore } from '../state/store';
 import { app, type Aspect } from '../state/store';
-import { redo, startExport, undo } from '../state/session';
+import { redo, saveProject, startExport, undo } from '../state/session';
+import { ProjectDialog } from './ProjectDialog';
 
 export function TopBar() {
   const project = useStore(app, (s) => s.project);
@@ -13,6 +15,24 @@ export function TopBar() {
   const theme = useStore(app, (s) => s.theme);
   const snap = useStore(app, (s) => s.view.snap);
   const pending = useStore(app, (s) => s.pendingCommands);
+  const file = useStore(app, (s) => s.file);
+  const native = useStore(app, (s) => s.native);
+  const [switcher, setSwitcher] = useState(false);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!switcher) return;
+    const close = (e: MouseEvent) => {
+      if (popRef.current && !popRef.current.contains(e.target as Node)) setSwitcher(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setSwitcher(false);
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', esc);
+    };
+  }, [switcher]);
 
   let tone: StatusTone = 'idle';
   let lamp = '未连接';
@@ -21,7 +41,7 @@ export function TopBar() {
     lamp = '同步中';
   } else if (status?.state === 'connected') {
     tone = 'ok';
-    lamp = status.kind === 'mock' ? 'Mock 后端' : '已连接';
+    lamp = status.kind === 'mock' ? 'Mock 离线' : '原生内核';
   } else if (status?.state === 'connecting' || status?.state === 'syncing') {
     tone = 'busy';
     lamp = '连接中';
@@ -30,6 +50,7 @@ export function TopBar() {
     lamp = '离线';
   }
 
+  const dirty = !!file && !!project && file.savedRevision !== project.revision;
   const setAspect = (v: Aspect) => {
     app.set((s) => ({ ...s, aspect: v }));
     persistUi();
@@ -37,21 +58,40 @@ export function TopBar() {
 
   return (
     <header className="topbar" data-tauri-drag-region>
-      <div className="topbar-left">
-        <span className="brand">
+      <div className="topbar-left" data-tauri-drag-region>
+        <span className="brand" data-tauri-drag-region>
           <span className="brand-mark">n</span>
           next-nle
         </span>
         <span className="topbar-sep" />
-        <div className="project-chip" title={project ? `${project.name} · revision ${project.revision}` : '未加载项目'}>
-          <Icon name="film" size={14} />
-          <span className="project-name">{project?.name ?? '未加载项目'}</span>
-          {project && <span className="rev-chip">r{project.revision}</span>}
-          {pending > 0 && <span className="unsaved-dot" title="命令在途" />}
+        <div className="project-switch" ref={popRef}>
+          <button
+            type="button"
+            className="project-chip"
+            aria-haspopup="dialog"
+            aria-expanded={switcher}
+            disabled={!native}
+            title={file ? `${file.projectRoot}/${file.locator ?? '（未保存）'} · r${project?.revision ?? 0}` : project ? `${project.name} · Mock（不写入磁盘）` : '未加载项目'}
+            onClick={() => setSwitcher((v) => !v)}
+          >
+            <Icon name="film" size={14} />
+            <span className="project-name">{project?.name ?? '未加载项目'}</span>
+            {project && <span className="rev-chip">r{project.revision}</span>}
+            {dirty && <span className="unsaved-dot" title="有未保存的修改（⌘S）" />}
+            {native && <Icon name="chevronDown" size={12} />}
+          </button>
+          {switcher && (
+            <div className="popover" role="dialog" aria-label="切换工程">
+              <ProjectDialog compact onDone={() => setSwitcher(false)} />
+            </div>
+          )}
         </div>
+        {file && (
+          <IconButton icon="save" label={file.locator ? `保存 ${file.locator}` : '保存'} shortcut="⌘S" disabled={!dirty || pending > 0} onClick={() => void saveProject()} />
+        )}
       </div>
 
-      <div className="topbar-center">
+      <div className="topbar-center" data-tauri-drag-region>
         <Segmented<Aspect>
           label="画幅"
           value={aspect}

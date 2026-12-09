@@ -9,6 +9,7 @@ import '../../../packages/motion-engine/fonts/fonts.css';
 import App from './App';
 import { resolveTheme, themeStylesheet } from './design-system/tokens';
 import { app, loadPersistedUi } from './state/store';
+import { applyTitlebar, readNativeEnv } from './shell/native-env';
 
 // Design tokens are generated once (the Canvas timeline cannot read CSS per frame).
 const tokens = document.createElement('style');
@@ -16,10 +17,9 @@ tokens.setAttribute('data-nle-tokens', '');
 tokens.textContent = themeStylesheet();
 document.head.prepend(tokens);
 
-// macOS-only (DECISION-MACOS-ONLY): overlay titlebar is negotiated with the shell.
+// macOS-only (DECISION-MACOS-ONLY): the shell injects the overlay-titlebar handshake before page scripts run.
 document.documentElement.dataset.platform = 'macos';
-const titlebar = new URLSearchParams(location.search).get('titlebar') ?? (window as unknown as { __NLE_TITLEBAR__?: string }).__NLE_TITLEBAR__;
-document.documentElement.dataset.titlebar = titlebar === 'overlay' ? 'overlay' : 'native';
+applyTitlebar(document.documentElement, readNativeEnv().titlebar);
 
 loadPersistedUi();
 document.documentElement.dataset.theme = resolveTheme(app.get().theme, matchMedia('(prefers-color-scheme: dark)').matches);

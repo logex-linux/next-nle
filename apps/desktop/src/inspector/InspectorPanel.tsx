@@ -25,6 +25,7 @@ import {
 } from './clip-model';
 import { ControlField } from './ControlField';
 import { HandoffDebugger } from './HandoffDebugger';
+import { DirectorQcPanel } from '../qc/DirectorQcPanel';
 import { fieldsFor } from './schema-controls';
 
 const EMPTY_DRAFT: Record<string, unknown> = {};
@@ -287,6 +288,8 @@ function MgSections({ project, clip }: { project: Project; clip: MgClip }) {
       <Section title="Handoff" tail={out.handoff ? 'outgoing ready' : 'outgoing missing'}>
         <HandoffDebugger clip={clip} />
       </Section>
+
+      <DirectorQcPanel project={project} clip={clip} />
     </>
   );
 }

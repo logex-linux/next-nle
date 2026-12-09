@@ -3,7 +3,13 @@
  * Graphite console: one accent, hairline separators, no glass or gradient chrome.
  * The top bar reserves the traffic-light inset only inside an overlay-titlebar
  * shell (html[data-titlebar='overlay']), so the browser preview stays flush.
+ * Inset and bar height come from window.__NLE_TITLEBAR__ (see shell/native-env.ts).
  */
+:root {
+  --topbar-h: 44px;
+  --titlebar-inset: 0px;
+}
+
 .app {
   display: grid;
   grid-template-columns: var(--left-w) 5px minmax(0, 1fr) 5px var(--right-w);
@@ -32,9 +38,28 @@
   user-select: none;
 }
 
-/* Overlay titlebar: make room for the macOS traffic lights and drag the bar. */
+/* Overlay titlebar: clear the traffic-light cluster and keep the bar draggable.
+   Interactive children opt out of dragging; empty space and labels drag the window. */
 html[data-titlebar='overlay'] .topbar {
-  padding-left: 78px;
+  padding-left: var(--titlebar-inset);
+  -webkit-app-region: drag;
+}
+
+html[data-titlebar='overlay'] .topbar :is(button, input, select, textarea, a, [role='dialog'], .segmented) {
+  -webkit-app-region: no-drag;
+}
+
+/* A window narrower than the bar's content hides the variant picker before anything overlaps the lights. */
+@media (max-width: 1240px) {
+  .topbar .select {
+    display: none;
+  }
+}
+
+@media (max-width: 1040px) {
+  .topbar .brand {
+    display: none;
+  }
 }
 
 .topbar-left,
@@ -457,7 +482,14 @@ html[data-titlebar='overlay'] .topbar {
   color: var(--text-3);
 }
 
+.asset-row > span:nth-child(2) {
+  display: grid;
+  min-width: 0;
+}
+
 .asset-name {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -465,6 +497,8 @@ html[data-titlebar='overlay'] .topbar {
 }
 
 .asset-sub {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   color: var(--text-3);
   font-family: var(--font-mono);
@@ -692,4 +726,237 @@ html[data-titlebar='overlay'] .topbar {
   font-family: var(--font-display);
   font-size: 20px;
   font-weight: 700;
+}
+
+/* Project switcher ---------------------------------------------------------- */
+.project-switch {
+  position: relative;
+  min-width: 0;
+}
+
+.project-chip:disabled {
+  cursor: default;
+}
+
+.project-chip:disabled:hover {
+  background: transparent;
+  border-color: transparent;
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: 360px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-1);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+}
+
+.project-dialog {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+}
+
+.project-dialog .field {
+  display: grid;
+  gap: 4px;
+}
+
+.project-dialog-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.project-dialog-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  font-size: 10px;
+}
+
+.boot-card .project-dialog {
+  width: 380px;
+}
+
+.boot-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+/* Sync banner (revision conflict / external change) ------------------------- */
+.sync-banner {
+  grid-area: center;
+  align-self: start;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 40px 12px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface-1);
+  color: var(--text-1);
+  font-size: var(--fs-ui);
+  line-height: 1.4;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.sync-banner > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.sync-banner.is-conflict {
+  border-color: color-mix(in srgb, var(--warning) 55%, var(--line));
+}
+
+.sync-banner.is-conflict > svg {
+  color: var(--warning);
+}
+
+.sync-banner.is-external > svg {
+  color: var(--accent);
+}
+
+/* Media import --------------------------------------------------------------- */
+.import-form {
+  display: flex;
+  gap: 6px;
+  padding: 0 10px 6px;
+}
+
+.import-form .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.import-error {
+  padding: 0 10px 6px;
+}
+
+.input.is-invalid {
+  border-color: var(--danger);
+}
+
+.inbox {
+  display: grid;
+  gap: 2px;
+  margin: 0 10px 8px;
+  padding: 6px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-control);
+  font-size: 10px;
+}
+
+.inbox-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inbox-row:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text-1);
+}
+
+.inbox-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.asset-tasks {
+  display: grid;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+
+.asset-task {
+  display: grid;
+  gap: 4px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface-0);
+}
+
+.asset-task.is-missing,
+.asset-task.is-failed {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+}
+
+.asset-task.is-needs-proxy {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--line));
+}
+
+.job-state.is-probing,
+.job-state.is-importing,
+.job-state.is-transcoding,
+.job-state.is-proxying {
+  color: var(--accent);
+}
+
+.job-state.is-ready {
+  color: var(--success);
+}
+
+.job-state.is-missing,
+.job-state.is-failed {
+  color: var(--danger);
+}
+
+.job-state.is-needs-proxy {
+  color: var(--warning);
+}
+
+.asset-item.is-offline .asset-row {
+  color: var(--danger);
+}
+
+.asset-item.is-offline .asset-sub {
+  color: color-mix(in srgb, var(--danger) 75%, var(--text-3));
+}
+
+.reconnect {
+  display: flex;
+  gap: 6px;
+  padding: 2px 10px 6px 34px;
+}
+
+.reconnect .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.job-error {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--text-1);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.job-error .mono {
+  color: var(--danger);
+  font-weight: 600;
 }

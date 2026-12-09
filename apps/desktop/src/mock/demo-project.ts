@@ -199,3 +199,32 @@ export function buildStressProject(): Project {
   }
   return { ...p, name: 'Stress · 180+ clips', tracks: [...p.tracks, ...extra] };
 }
+
+/**
+ * A new, empty v1.1 project with the three launch canvases and the standard
+ * track stack. Ids and timestamps are supplied by the caller, so this stays a
+ * pure function.
+ */
+export function buildEmptyProject(options: { id: string; name: string; now: string; canvasIds: [string, string, string]; trackIds?: string[] }): Project {
+  const trackIds = options.trackIds ?? [];
+  const track = (i: number, kind: Project['tracks'][number]['kind'], name: string) => ({ id: trackIds[i] ?? `${options.id.slice(0, 24)}${(0x100 + i).toString(16).padStart(12, '0')}`, kind, name, muted: false, locked: false, clips: [] });
+  return {
+    schemaVersion: '1.1.0',
+    id: options.id,
+    name: options.name,
+    revision: 0,
+    createdAt: options.now,
+    updatedAt: options.now,
+    timebase: { unit: 'microsecond', fps: { ...DEMO_FPS } },
+    canvases: [
+      { id: options.canvasIds[0], aspectRatio: '16:9', width: 1920, height: 1080, safeArea: { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 } },
+      { id: options.canvasIds[1], aspectRatio: '9:16', width: 1080, height: 1920, safeArea: { top: 0.12, right: 0.08, bottom: 0.16, left: 0.08 } },
+      { id: options.canvasIds[2], aspectRatio: '1:1', width: 1080, height: 1080, safeArea: { top: 0.08, right: 0.08, bottom: 0.08, left: 0.08 } },
+    ],
+    assets: [],
+    tracks: [track(0, 'mg', 'MG 动效 Motion'), track(1, 'video', 'V1 A-roll'), track(2, 'subtitle', '字幕 Captions'), track(3, 'audio', 'A1 旁白 VO'), track(4, 'audio', 'A2 音乐 Music')],
+    semanticAnchors: [],
+    cueToSfx: [],
+    variants: [],
+  };
+}

@@ -3,10 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Project } from '@next-nle/contracts';
 import { safeRect, type Orientation } from '@next-nle/motion-engine';
 import { IconButton } from '../design-system/components';
-import { app, playhead, useStore } from '../state/store';
+import { app, persistUi, playhead, useStore } from '../state/store';
 import { frameAt, frameStart, snapToFrame, timecode } from '../timeline/geometry';
 import { compose, previewVariant, projectDuration } from './composition';
 import { MotionFrame } from './MotionFrame';
+import { TransitionStrip } from './TransitionStrip';
 
 /** Advance the playhead from rAF timestamps (no wall-clock reads in the app). */
 export function usePlayback(project: Project | null) {
@@ -93,6 +94,7 @@ export function PreviewPanel() {
   const drafts = useStore(app, (s) => s.drafts);
   const view = useStore(app, (s) => s.view);
   const selection = useStore(app, (s) => s.selection);
+  const qcHighlight = useStore(app, (s) => s.qcHighlight);
   const micros = useStore(playhead, (p) => p.micros);
   const playing = useStore(playhead, (p) => p.playing);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -137,6 +139,15 @@ export function PreviewPanel() {
         <span className="viewer-spacer" />
         <IconButton icon="safe" label="Safe area" active={view.safeArea} onClick={() => app.set((s) => ({ ...s, view: { ...s.view, safeArea: !s.view.safeArea } }))} />
         <IconButton icon="grid" label="Thirds grid" active={view.grid} onClick={() => app.set((s) => ({ ...s, view: { ...s.view, grid: !s.view.grid } }))} />
+        <IconButton
+          icon="link"
+          label="Handoff 过渡"
+          active={view.transition}
+          onClick={() => {
+            app.set((s) => ({ ...s, view: { ...s.view, transition: !s.view.transition } }));
+            persistUi();
+          }}
+        />
       </div>
       <div ref={stageRef} className="viewer-stage">
         <div className="frame" style={{ width: fw, height: fh }}>
@@ -157,8 +168,27 @@ export function PreviewPanel() {
             <div className="guide-safe" style={{ left: `${(safe.x / cw) * 100}%`, top: `${(safe.y / ch) * 100}%`, width: `${(safe.width / cw) * 100}%`, height: `${(safe.height / ch) * 100}%` }} />
           )}
           {view.grid && <div className="guide-grid" />}
+          {qcHighlight && qcHighlight.clipId === selection && (
+            <>
+              {qcHighlight.showSafe && (
+                <div className="guide-safe is-qc" style={{ left: `${(safe.x / cw) * 100}%`, top: `${(safe.y / ch) * 100}%`, width: `${(safe.width / cw) * 100}%`, height: `${(safe.height / ch) * 100}%` }} />
+              )}
+              {qcHighlight.rect && (
+                <div
+                  className="qc-box"
+                  style={{
+                    left: `${(qcHighlight.rect.x / cw) * 100}%`,
+                    top: `${(qcHighlight.rect.y / ch) * 100}%`,
+                    width: `${(qcHighlight.rect.width / cw) * 100}%`,
+                    height: `${(qcHighlight.rect.height / ch) * 100}%`,
+                  }}
+                />
+              )}
+            </>
+          )}
         </div>
       </div>
+      {view.transition && <TransitionStrip />}
       <Transport project={project} micros={micros} duration={duration} playing={playing} />
     </section>
   );
