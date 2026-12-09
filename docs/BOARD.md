@@ -136,6 +136,48 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 - Fix the five Clippy findings without weakening or allow-listing the lints.
 - Rerun `cargo clippy --workspace --all-targets --locked -- -D warnings` and the full M1 gate on a clean commit.
 
+### Agent C combined A/B M1 acceptance — 2026-12-08
+
+**Overall verdict:** Agent A M1 functional gates pass; Agent B M1 UI/runtime gates pass on its working tree, but B is not merge-ready. M1 remains `blocked`; no merge or `v0.2.0-m1-backend` tag was created.
+
+#### Agent A — functional acceptance: PASS
+
+- Reviewed clean M1 commit `aba4313` from a separate archive; active backend worktree is on `feat/a-m2-engine-hardening` with 15 uncommitted M2 entries, which were not included in M1 acceptance.
+- Boundary check: 0 changes under `apps/desktop/src/`, `packages/motion-engine/`, or `packages/shot-library/`; 0 shared-contract edits.
+- macOS-only cleanup present: no owned `windows-sys`, Named Pipe, Windows identity helper, Windows cfg, or Windows packaging target; Tauri bundle targets are `app` / `dmg`.
+- `cargo fmt --all -- --check` — exit 0.
+- `cargo test --workspace --locked` — exit 0 — 49 default Rust tests passed.
+- Debug and Release `external-tools` workspace suites — exit 0 — 54 tests each, including real FFmpeg probe/proxy/cache/frame/export parity and Tauri native command tests.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` — exit 0; previous five Clippy blockers are resolved.
+- `npm run contracts:check` / `npm run contracts:validate` — exit 0 — 12 valid fixtures, 3 invalid fixtures rejected.
+- Fresh `bench_perf` — exit 0 on macOS aarch64 release:
+  - core batch100 p50 `4.900833 ms`, p95 `5.430542 ms`, p99 `5.710208 ms`;
+  - resident RPC p95 `0.066042 ms`; IPC batch100 p95 `7.073166 ms`;
+  - 1080p60 MG frame p95 `11.484125 ms`, p99 `12.537625 ms`;
+  - 60-frame 1080p FFV1 bake `2756.386459 ms`, raw/encoded `7.901922×`;
+  - export `3.504947584 s` / `17.118658 fps`, `60/60` decoded hashes equal;
+  - parent peak RSS `148,881,408 B`, sampled FD peak `12`.
+- Integration note: `feat/a-m1-core-media` is 2 commits ahead and 3 commits behind `main`; it must sync with `main` before final merge.
+
+#### Agent B — functional UI/runtime acceptance: PASS on working tree; merge readiness: BLOCKED
+
+- Working tree contains the M1 implementation but has **0 commits ahead of `main`**, **48 dirty/untracked entries**, and is **4 commits behind `main`**.
+- No A-owned or shared-contract changes; one C-owned script change (`scripts/check-utf8.mjs`) adds font binary extensions and requires formal C review/recording.
+- On the delivered working tree: `npm run check` — exit 0 — 9 v1 fixtures + 3 rejected, 216 UTF-8 files, 75 determinism files, 4 workspaces typechecked, **67 Node tests passed**.
+- `npm run build --workspace @next-nle/desktop` — exit 0; Vite production build completed with bundled fonts.
+- Headless Chromium capture — exit 0 — 9 screenshots across 16:9, 9:16, light/dark, inspector, handoff, jobs, shot library, and undo; visual smoke review found no blocking layout failure.
+- Mock interaction check: insert/undo clip count `36 -> 37 -> 36`.
+- Integration with current `main` v1.1 contracts fails:
+  - `apps/desktop/src/bridge/mock-bridge.ts:108` — `mutate()` switch is non-exhaustive for approved v1.1 `CommandBody` variants, causing TS2366.
+  - `apps/desktop/tests/shell.test.ts:7` — still expects contract `1.0.0`; current shared contract is `1.1.0`.
+- B must commit, sync with `main`, resolve v1.1 integration, and record the handoff before merge review.
+
+#### Current decision
+
+- **Agent A:** M1 functionality accepted; pending branch sync and final merge review.
+- **Agent B:** M1 UI/runtime functionality accepted on the working tree; merge blocked by uncommitted delivery, stale base, and v1.1 integration failures.
+- **M1 overall:** remains `blocked`; no A/B merge has been performed.
+
 ### Agent A — precise acceptance gates
 
 1. **Project round-trip:** load and save `project.schema.json` fixtures without losing fields, integer-microsecond precision, orientation, safe areas, tracks, anchors, cue-to-SFX, or variants.
