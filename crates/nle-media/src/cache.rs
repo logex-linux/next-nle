@@ -109,6 +109,27 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     result
 }
+/// Bounded cache metadata with a separate content checksum; this is integrity checking, not signing.
+pub(crate) fn read_receipt(path: &Path) -> Result<serde_json::Value> {
+    let corrupt = || MediaError::new("CACHE_CORRUPT", "invalid cache receipt or checksum");
+    let checksum = path.with_extension("json.sha256");
+    if std::fs::metadata(path)?.len() > 4 * 1024 * 1024
+        || std::fs::metadata(&checksum).map_err(|_| corrupt())?.len() > 80
+    {
+        return Err(corrupt());
+    }
+    let expected = std::fs::read_to_string(checksum).map_err(|_| corrupt())?;
+    if crate::hash_file(path)? != expected {
+        return Err(corrupt());
+    }
+    serde_json::from_slice(&std::fs::read(path)?).map_err(|_| corrupt())
+}
+pub(crate) fn write_receipt(path: &Path, value: &serde_json::Value) -> Result<()> {
+    let bytes = serde_json::to_vec(value)?;
+    let checksum = format!("sha256:{}", crate::digest(&bytes));
+    atomic_write(&path.with_extension("json.sha256"), checksum.as_bytes())?;
+    atomic_write(path, &bytes)
+}
 /// Only remove regular content-addressed cache files; never follow a symlink.
 pub fn prune(root: &ProjectRoot, namespace: &str, budget: u64) -> Result<u64> {
     if !matches!(

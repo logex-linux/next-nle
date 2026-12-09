@@ -154,46 +154,215 @@ impl Service {
         let media_error = |e: nle_media::MediaError| EditError::new(&e.code, e.message, "/media");
         let time = || nle_core::timeline::micros(&params["timeMicros"]);
         match method {
-            "core.health"=>{let mut h=crate::health(self.toolset);h["mediaInitialized"]=self.media.lock().unwrap().is_some().into();Ok(h)},
-            "full.session.capabilities"=>Ok(json!({"schemaVersion":"1.1.0","supportedSchemaVersions":["1.0.0","1.1.0"],"methods":catalog::methods(self.toolset),"transports":["resident-local-ipc","token-framed-tcp"],"nonLoopbackPolicy":{"enabledByDefault":false,"explicitOptIn":"--allow-remote","tokenRequired":true,"wildcardBindAllowed":false,"encryption":"use SSH/TLS tunnel on untrusted networks"},"maxRpcBytes":MAX_RPC_BYTES,"timeWire":"canonical-i64-decimal-string","projectLocator":"relative-posix","nativeExport":"bounded-async-ffv1-reference","mediaInitialized":self.media.lock().unwrap().is_some()})),
-            "core.project.open"=>{
-                let p=if let Some(locator)=params["locator"].as_str(){read_json(&self.root,locator)?}else{params["project"].clone()};let editor=Editor::new(p)?;
-                let mut state=self.editor.write().unwrap();if state.is_some(){return Err(EditError::new("TRANSACTION_CONFLICT","project-scoped session already open; use get or restart after save","/project"));}*state=Some(editor);Ok(json!({"project":state.as_ref().unwrap().project()}))
-            },
-            "core.project.get"=>Ok(json!({"project":self.project_snapshot(None)?.as_ref()})),
-            "core.command.apply"|"core.command.undo"|"core.command.redo"=>{
-                let mut state=self.editor.write().unwrap();let editor=state.as_mut().ok_or_else(||EditError::new("NOT_FOUND","no project open","/project"))?;
-                let command=if method=="core.command.apply"{
+            "core.health" => {
+                let mut h = crate::health(self.toolset);
+                h["mediaInitialized"] = self.media.lock().unwrap().is_some().into();
+                Ok(h)
+            }
+            "full.session.capabilities" => Ok(
+                json!({"schemaVersion":"1.1.0","supportedSchemaVersions":["1.0.0","1.1.0"],"methods":catalog::methods(self.toolset),"transports":["resident-local-ipc","token-framed-tcp"],"nonLoopbackPolicy":{"enabledByDefault":false,"explicitOptIn":"--allow-remote","tokenRequired":true,"wildcardBindAllowed":false,"encryption":"use SSH/TLS tunnel on untrusted networks"},"maxRpcBytes":MAX_RPC_BYTES,"timeWire":"canonical-i64-decimal-string","projectLocator":"relative-posix","nativeExport":"bounded-async-ffv1-reference","mediaInitialized":self.media.lock().unwrap().is_some()}),
+            ),
+            "core.project.open" => {
+                let p = if let Some(locator) = params["locator"].as_str() {
+                    read_json(&self.root, locator)?
+                } else {
+                    params["project"].clone()
+                };
+                let editor = Editor::new(p)?;
+                let mut state = self.editor.write().unwrap();
+                if state.is_some() {
+                    return Err(EditError::new(
+                        "TRANSACTION_CONFLICT",
+                        "project-scoped session already open; use get or restart after save",
+                        "/project",
+                    ));
+                }
+                *state = Some(editor);
+                Ok(json!({"project":state.as_ref().unwrap().project()}))
+            }
+            "core.project.get" => Ok(json!({"project":self.project_snapshot(None)?.as_ref()})),
+            "core.command.apply" | "core.command.undo" | "core.command.redo" => {
+                let mut state = self.editor.write().unwrap();
+                let editor = state
+                    .as_mut()
+                    .ok_or_else(|| EditError::new("NOT_FOUND", "no project open", "/project"))?;
+                let command = if method == "core.command.apply" {
                     params["command"].clone()
-                }else{json!({"commandId":params["commandId"],"expectedRevision":params["expectedRevision"],"body":{"type":if method.ends_with("undo"){ "history.undo" }else{"history.redo"}}})};
-                let event=editor.apply(command)?;Ok(json!({"event":event,"revision":editor.revision()}))
-            },
-            "core.timeline.inspect"=>Ok(nle_core::timeline::inspect(self.project_snapshot(None)?.as_ref(),time()?)),
-            "motion.composite.compile"=>{let p=self.revision_snapshot(params["expectedRevision"].as_u64().unwrap(),None)?;let command=crate::composite::compile(p.as_ref(),params)?;Ok(json!({"command":command,"revision":p["revision"],"executed":false}))},
-            "media.probe"=>{
-                let locator=params["locator"].as_str().unwrap();let path=self.root.resolve(locator).map_err(media_error)?;let hash=nle_media::hash_file(&path).map_err(media_error)?;
-                let engine=self.engine().map_err(media_error)?;let probe=engine.ffmpeg.probe(&self.root,locator).map_err(media_error)?;
-                if nle_media::hash_file(&path).map_err(media_error)?!=hash{return Err(EditError::new("SOURCE_CHANGED","source changed during probe","/locator"));}
-                contract(Contract::Project).definition("MediaProbe",&probe)?;
-                Ok(json!({"relativePath":locator,"contentHash":hash,"probe":probe,"probeBackend":if engine.ffmpeg.ffprobe.is_some(){"ffprobe"}else{"ffmpeg-diagnostic-degraded"}}))
-            },
-            "media.proxy.prepare"=>self.engine().map_err(media_error)?.ffmpeg.prepare(&self.root,params["locator"].as_str().unwrap(),params["maxWidth"].as_u64().map(u32::try_from).transpose().map_err(|e|EditError::new("VALIDATION_FAILED",e.to_string(),"/maxWidth"))?).map_err(media_error),
-            "media.cache.ingest"=>self.bake_motion(params["clipId"].as_str().unwrap(),serde_json::from_value(params["key"].clone()).map_err(|e|EditError::new("VALIDATION_FAILED",e.to_string(),"/key"))?,params["locator"].as_str().unwrap(),params["variantId"].as_str(),params["video"]==true,params["expectedRevision"].as_u64().unwrap()).map_err(media_error),
-            "media.export.start"=>{let expected=params["expectedRevision"].as_u64().unwrap();self.revision_snapshot(expected,None)?;let specs=serde_json::from_value(params["exports"].clone()).map_err(|e|EditError::new("VALIDATION_FAILED",e.to_string(),"/exports"))?;Ok(json!({"jobIds":self.start_exports(expected,specs).map_err(media_error)?,"revision":expected}))},
-            "media.export.status"=>self.export_status(params["jobId"].as_str().unwrap()).map_err(media_error),
-            "motion.shots.list"=>Ok(json!({"shots":library()["shots"]})),
-            "motion.shots.get"=>{let shot=library()["shots"].as_array().unwrap().iter().find(|s|s["shotId"]==params["shotId"]).ok_or_else(||EditError::new("NOT_FOUND","shot missing","/shotId"))?;Ok(json!({"shot":shot}))},
-            "perception.anchors.list"=>Ok(json!({"anchors":self.project_snapshot(None)?["semanticAnchors"]})),
-            "perception.variants.evaluate"=>Ok(json!({"project":self.project_snapshot(params["variantId"].as_str())?.as_ref()})),
-            "motion.preview.frame"|"perception.analyze.frame"=>{
-                let engine=self.engine().map_err(media_error)?;let snapshot=engine.snapshot(self.project_snapshot(params["variantId"].as_str())?,params["canvasId"].as_str()).map_err(media_error)?;
-                if method=="perception.analyze.frame"{return engine.analyze_composite(&snapshot,time()?).map_err(media_error);}
-                self.frame_artifact(&engine,&snapshot,time()?,params["inline"]==true).map_err(media_error)
-            },
-            "motion.preview.window"=>{let engine=self.engine().map_err(media_error)?;let snapshot=engine.snapshot(self.project_snapshot(params["variantId"].as_str())?,params["canvasId"].as_str()).map_err(media_error)?;
-                let mut frames=Vec::new();for time in params["timesMicros"].as_array().unwrap(){frames.push(self.frame_artifact(&engine,&snapshot,nle_core::timeline::micros(time)?,false).map_err(media_error)?);}Ok(json!({"frames":frames,"revision":snapshot.project["revision"]}))},
-            "motion.audit.run"=>Err(EditError::new("UNSUPPORTED","Agent B QC runtime/evidence is required; backend does not fabricate a passing audit","/audit")),
-            _=>Err(EditError::new("UNSUPPORTED","method unavailable","/method"))
+                } else {
+                    json!({"commandId":params["commandId"],"expectedRevision":params["expectedRevision"],"body":{"type":if method.ends_with("undo"){ "history.undo" }else{"history.redo"}}})
+                };
+                let event = editor.apply(command)?;
+                Ok(json!({"event":event,"revision":editor.revision()}))
+            }
+            "core.timeline.inspect" => Ok(nle_core::timeline::inspect(
+                self.project_snapshot(None)?.as_ref(),
+                time()?,
+            )),
+            "motion.composite.compile" => {
+                let p =
+                    self.revision_snapshot(params["expectedRevision"].as_u64().unwrap(), None)?;
+                let command = crate::composite::compile(p.as_ref(), params)?;
+                Ok(json!({"command":command,"revision":p["revision"],"executed":false}))
+            }
+            "media.probe" => {
+                let locator = params["locator"].as_str().unwrap();
+                let path = self.root.resolve(locator).map_err(media_error)?;
+                let hash = nle_media::hash_file(&path).map_err(media_error)?;
+                let engine = self.engine().map_err(media_error)?;
+                let probe = engine
+                    .ffmpeg
+                    .probe(&self.root, locator)
+                    .map_err(media_error)?;
+                if nle_media::hash_file(&path).map_err(media_error)? != hash {
+                    return Err(EditError::new(
+                        "SOURCE_CHANGED",
+                        "source changed during probe",
+                        "/locator",
+                    ));
+                }
+                contract(Contract::Project).definition("MediaProbe", &probe)?;
+                Ok(
+                    json!({"relativePath":locator,"contentHash":hash,"probe":probe,"probeBackend":if engine.ffmpeg.ffprobe.is_some(){"ffprobe"}else{"ffmpeg-diagnostic-degraded"}}),
+                )
+            }
+            "media.proxy.prepare" => self
+                .engine()
+                .map_err(media_error)?
+                .ffmpeg
+                .prepare(
+                    &self.root,
+                    params["locator"].as_str().unwrap(),
+                    params["maxWidth"]
+                        .as_u64()
+                        .map(u32::try_from)
+                        .transpose()
+                        .map_err(|e| {
+                            EditError::new("VALIDATION_FAILED", e.to_string(), "/maxWidth")
+                        })?,
+                )
+                .map_err(media_error),
+            "media.cache.ingest" => self
+                .bake_motion(
+                    params["clipId"].as_str().unwrap(),
+                    serde_json::from_value(params["key"].clone())
+                        .map_err(|e| EditError::new("VALIDATION_FAILED", e.to_string(), "/key"))?,
+                    params["locator"].as_str().unwrap(),
+                    params["variantId"].as_str(),
+                    params["video"] == true,
+                    params["expectedRevision"].as_u64().unwrap(),
+                )
+                .map_err(media_error),
+            "media.export.start" => {
+                let expected = params["expectedRevision"].as_u64().unwrap();
+                self.revision_snapshot(expected, None)?;
+                let specs = serde_json::from_value(params["exports"].clone())
+                    .map_err(|e| EditError::new("VALIDATION_FAILED", e.to_string(), "/exports"))?;
+                Ok(
+                    json!({"jobIds":self.start_exports(expected,specs).map_err(media_error)?,"revision":expected}),
+                )
+            }
+            "media.export.status" => self
+                .export_status(params["jobId"].as_str().unwrap())
+                .map_err(media_error),
+            "motion.shots.list" => Ok(json!({"shots":library()["shots"]})),
+            "motion.shots.get" => {
+                let shot = library()["shots"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|s| s["shotId"] == params["shotId"])
+                    .ok_or_else(|| EditError::new("NOT_FOUND", "shot missing", "/shotId"))?;
+                Ok(json!({"shot":shot}))
+            }
+            "perception.anchors.list" => {
+                Ok(json!({"anchors":self.project_snapshot(None)?["semanticAnchors"]}))
+            }
+            "perception.variants.evaluate" => {
+                Ok(json!({"project":self.project_snapshot(params["variantId"].as_str())?.as_ref()}))
+            }
+            "motion.preview.frame" | "perception.analyze.frame" => {
+                let engine = self.engine().map_err(media_error)?;
+                let snapshot = engine
+                    .snapshot(
+                        self.project_snapshot(params["variantId"].as_str())?,
+                        params["canvasId"].as_str(),
+                    )
+                    .map_err(media_error)?;
+                if method == "perception.analyze.frame" {
+                    return engine
+                        .analyze_composite(&snapshot, time()?)
+                        .map_err(media_error);
+                }
+                self.frame_artifact(&engine, &snapshot, time()?, params["inline"] == true)
+                    .map_err(media_error)
+            }
+            "motion.preview.window" => {
+                let engine = self.engine().map_err(media_error)?;
+                let snapshot = engine
+                    .snapshot(
+                        self.project_snapshot(params["variantId"].as_str())?,
+                        params["canvasId"].as_str(),
+                    )
+                    .map_err(media_error)?;
+                let legacy = params.get("timesMicros").is_some()
+                    && ![
+                        "autoMg",
+                        "sampleCount",
+                        "columns",
+                        "thumbnailWidth",
+                        "clipId",
+                        "startMicros",
+                        "endMicros",
+                        "expectedRevision",
+                    ]
+                    .iter()
+                    .any(|k| params.get(*k).is_some());
+                if legacy {
+                    let mut frames = Vec::new();
+                    for time in params["timesMicros"].as_array().unwrap() {
+                        frames.push(
+                            self.frame_artifact(
+                                &engine,
+                                &snapshot,
+                                nle_core::timeline::micros(time)?,
+                                false,
+                            )
+                            .map_err(media_error)?,
+                        );
+                    }
+                    return Ok(json!({"frames":frames,"revision":snapshot.project["revision"]}));
+                }
+                let options =
+                    serde_json::from_value::<nle_media::capture::CaptureOptions>(params.clone())
+                        .map_err(|e| {
+                            EditError::new("INVALID_ARGUMENTS", e.to_string(), "/params")
+                        })?;
+                engine
+                    .capture_window(&snapshot, &options)
+                    .map_err(media_error)
+            }
+            "motion.audit.run" => {
+                let options =
+                    serde_json::from_value::<nle_media::quality::QualityOptions>(params.clone())
+                        .map_err(|e| {
+                            EditError::new("INVALID_ARGUMENTS", e.to_string(), "/params")
+                        })?;
+                let engine = self.engine().map_err(media_error)?;
+                let snapshot = engine
+                    .snapshot(
+                        self.project_snapshot(options.capture.variant_id.as_deref())?,
+                        options.capture.canvas_id.as_deref(),
+                    )
+                    .map_err(media_error)?;
+                engine
+                    .quality_audit(&snapshot, &options)
+                    .map_err(media_error)
+            }
+            _ => Err(EditError::new(
+                "UNSUPPORTED",
+                "method unavailable",
+                "/method",
+            )),
         }
     }
     pub fn start_exports(
@@ -318,7 +487,7 @@ impl Service {
     pub fn bake_motion(
         &self,
         clip_id: &str,
-        key: nle_media::mg::MgKey,
+        mut key: nle_media::mg::MgKey,
         locator: &str,
         variant: Option<&str>,
         video: bool,
@@ -354,12 +523,18 @@ impl Service {
                 .get("handoffOut")
                 .is_some_and(|h| h != &key.handoff_out)
             || key.fps != p["timebase"]["fps"]
+            || key.duration_micros.as_ref().is_some_and(|d| {
+                d.as_i64() != nle_core::timeline::micros(&clip["durationMicros"]).unwrap()
+            })
         {
             return Err(nle_media::MediaError::new(
                 "MG_CACHE_STALE",
                 "provider determinants do not match project clip",
             ));
         }
+        key.duration_micros = Some(next_nle_contracts::I64Micros::from_i64(
+            nle_core::timeline::micros(&clip["durationMicros"])?,
+        ));
         let (width, height) = nle_media::render::dimensions(canvas)?;
         let cache = if video {
             nle_media::mg::bake_video(&self.root, &engine.ffmpeg, key, locator)?

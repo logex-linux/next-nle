@@ -17,6 +17,8 @@ pub struct ExportSpec {
     pub canvas_id: Option<String>,
     #[serde(default)]
     pub voice_intervals: Vec<nle_media::audio::VoiceInterval>,
+    #[serde(default)]
+    pub profile: nle_media::export::ExportProfile,
 }
 struct Job {
     id: String,
@@ -70,12 +72,15 @@ impl ExportQueue {
                     };
                     notify(&observer, running);
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        engine.export_with_progress(
-                            &job.snapshot,
-                            &job.spec.locator,
-                            job.spec.start_micros.as_i64(),
-                            job.spec.end_micros.as_i64(),
-                            &job.spec.voice_intervals,
+                        engine.export_profile(
+                            nle_media::export::ExportRequest {
+                                snapshot: &job.snapshot,
+                                locator: &job.spec.locator,
+                                start_us: job.spec.start_micros.as_i64(),
+                                end_us: job.spec.end_micros.as_i64(),
+                                voice: &job.spec.voice_intervals,
+                                profile: job.spec.profile,
+                            },
                             |phase, done, total| {
                                 let event = {
                                     let mut state = state.lock().unwrap();
@@ -143,8 +148,12 @@ impl ExportQueue {
             let path = engine.root.output(&spec.locator)?;
             let start = spec.start_micros.as_i64();
             let end = spec.end_micros.as_i64();
-            if !spec.locator.ends_with(".mkv")
-                || start < 0
+            let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !(if spec.profile == nle_media::export::ExportProfile::Ffv1 {
+                extension == "mkv"
+            } else {
+                ["mkv", "mp4", "mov"].contains(&extension)
+            }) || start < 0
                 || end <= start
                 || end - start > 300_000_000
                 || path.exists()

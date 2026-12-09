@@ -60,8 +60,11 @@ pub fn input_schema(method: &str) -> Value {
             json!({"type":"object","required":["timeMicros"],"properties":{"timeMicros":{"type":"string","pattern":"^-?(0|[1-9][0-9]*)$"},"variantId":{"type":"string","format":"uuid"},"canvasId":{"type":"string","format":"uuid"},"inline":{"type":"boolean"}},"additionalProperties":false})
         }
         "motion.preview.window" => {
-            json!({"type":"object","required":["timesMicros"],"properties":{"timesMicros":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","pattern":"^-?(0|[1-9][0-9]*)$"}},"variantId":{"type":"string","format":"uuid"},"canvasId":{"type":"string","format":"uuid"}},"additionalProperties":false})
+            let mut schema = capture_schema();
+            schema["properties"]["timesMicros"]["maxItems"] = 64.into();
+            schema
         }
+        "motion.audit.run" => quality_schema(),
         "motion.shots.get" => {
             json!({"type":"object","required":["shotId"],"properties":{"shotId":{"type":"string"}},"additionalProperties":false})
         }
@@ -107,10 +110,26 @@ fn project_schema() -> &'static Value {
 fn locator() -> Value {
     project_schema()["definitions"]["Asset"]["properties"]["relativePath"].clone()
 }
+fn capture_schema() -> Value {
+    object(
+        &[],
+        json!({"clipId":uuid(),"startMicros":time(),"endMicros":time(),"timesMicros":{"type":"array","minItems":1,"maxItems":24,"items":time()},"autoMg":{"type":"boolean"},"sampleCount":{"type":"integer","minimum":1,"maximum":24},"columns":{"type":"integer","minimum":1,"maximum":8},"thumbnailWidth":{"type":"integer","minimum":96,"maximum":640},"variantId":uuid(),"canvasId":uuid(),"expectedRevision":{"type":"integer","minimum":0}}),
+    )
+}
+fn quality_schema() -> Value {
+    let rect = object(
+        &["x", "y", "width", "height"],
+        json!({"x":{"type":"number","minimum":0,"maximum":1},"y":{"type":"number","minimum":0,"maximum":1},"width":{"type":"number","exclusiveMinimum":0,"maximum":1},"height":{"type":"number","exclusiveMinimum":0,"maximum":1}}),
+    );
+    object(
+        &[],
+        json!({"capture":capture_schema(),"exportLocator":locator(),"exportProfile":{"enum":["ffv1","h264","hevc"]},"exportStartMicros":time(),"exportAudioEndMicros":time(),"exportTimesMicros":{"type":"array","minItems":1,"maxItems":32,"items":time()},"subjectBox":rect,"maxLayoutJump":{"type":"number","minimum":0,"maximum":1},"maxSubjectOverlap":{"type":"number","minimum":0,"maximum":1}}),
+    )
+}
 fn export_schema() -> Value {
     object(
         &["locator", "startMicros", "endMicros"],
-        json!({"locator":locator(),"startMicros":time(),"endMicros":time(),"variantId":uuid(),"canvasId":uuid(),"voiceIntervals":{"type":"array","maxItems":4096,"items":object(&["clipId","startMicros","endMicros"],json!({"clipId":uuid(),"startMicros":time(),"endMicros":time()}))}}),
+        json!({"locator":locator(),"startMicros":time(),"endMicros":time(),"variantId":uuid(),"canvasId":uuid(),"profile":{"enum":["ffv1","h264","hevc"]},"voiceIntervals":{"type":"array","maxItems":4096,"items":object(&["clipId","startMicros","endMicros"],json!({"clipId":uuid(),"startMicros":time(),"endMicros":time()}))}}),
     )
 }
 fn ingest_schema() -> Value {

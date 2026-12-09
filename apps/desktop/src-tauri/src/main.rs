@@ -22,7 +22,9 @@ fn main() {
             commands::media_import_probe,
             commands::render_frame,
             commands::start_exports,
-            commands::job_status
+            commands::job_status,
+            commands::capture_motion_window,
+            commands::quality_audit
         ])
         .run(tauri::generate_context!())
         .expect("failed to run next-nle desktop shell");

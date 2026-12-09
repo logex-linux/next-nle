@@ -3,6 +3,8 @@
 compile_error!("nle-bridge supports macOS only");
 pub use next_nle_contracts::{McpToolsetCatalog, RpcMethod, RpcRequest, RpcResponse, ToolTier};
 use serde_json::{json, Value};
+#[cfg(test)]
+mod capture_tests;
 pub mod catalog;
 pub mod cli;
 pub mod composite;
