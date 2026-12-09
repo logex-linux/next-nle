@@ -332,6 +332,7 @@ fn relevant_windows(
     start_us: i64,
     end_us: i64,
 ) -> Result<Vec<WindowSpec>> {
+    let programme = start_us..end_us;
     let mut windows = BTreeSet::new();
     for track in snapshot.project["tracks"]
         .as_array()
@@ -350,17 +351,11 @@ fn relevant_windows(
             let clip_end = at
                 .checked_add(duration)
                 .ok_or_else(|| MediaError::new("INVALID_TIME", "audio clip time overflow"))?;
-            if at >= end_us || clip_end <= start_us {
+            let Some((timeline_start, frames)) = audio::programme_samples(&programme, at, clip_end)
+            else {
                 continue;
-            }
-            let offset = (start_us - at).max(0);
-            let timeline_start = at
-                .checked_add(offset)
-                .ok_or_else(|| MediaError::new("INVALID_TIME", "audio clip time overflow"))?;
-            let length = clip_end.min(end_us) - timeline_start;
-            if length <= 0 {
-                continue;
-            }
+            };
+            let offset = timeline_start - at;
             let source_us = nle_core::timeline::micros(&clip["sourceInMicros"])?
                 .checked_add(offset)
                 .ok_or_else(|| MediaError::new("INVALID_TIME", "audio source time overflow"))?;
@@ -374,24 +369,19 @@ fn relevant_windows(
                 locator: asset["relativePath"].as_str().unwrap().to_owned(),
                 source_hash: asset["contentHash"].as_str().unwrap().to_owned(),
                 source_us,
-                duration_us: length,
+                duration_us: audio::micros_at(frames.len()),
                 allow_eof: false,
             });
         }
     }
     for cue in snapshot.cue_sfx.iter() {
         let at = nle_core::timeline::micros(&cue["atMicros"])?;
-        if at >= end_us {
+        let Some((timeline_start, frames)) = audio::programme_samples(&programme, at, end_us)
+        else {
             continue;
-        }
-        let offset = (start_us - at).max(0);
-        let timeline_start = at
-            .checked_add(offset)
-            .ok_or_else(|| MediaError::new("INVALID_TIME", "cue time overflow"))?;
-        let length = end_us - timeline_start;
-        if length <= 0 {
-            continue;
-        }
+        };
+        let offset = timeline_start - at;
+        let length = audio::micros_at(frames.len());
         let asset = snapshot.project["assets"]
             .as_array()
             .unwrap()

@@ -83,6 +83,8 @@ pub fn opaque_black(frame: &Frame) -> Result<Frame> {
     Frame::new(frame.width, frame.height, bytes)
 }
 impl RenderEngine {
+    /// Direct callers must provide a nonblocking progress hook. The queue isolates
+    /// application observers from this hook and from the encoder deadline.
     pub fn export_profile(
         &self,
         request: ExportRequest<'_>,
@@ -118,6 +120,7 @@ impl RenderEngine {
         let n = fps["numerator"].as_i64().unwrap();
         let d = fps["denominator"].as_i64().unwrap();
         let (width, height) = crate::render::dimensions(&snapshot.canvas)?;
+        crate::audio::validate_export_voice(snapshot, voice)?;
         let output = self.root.output(locator)?;
         if output.exists() {
             return Err(MediaError::new(

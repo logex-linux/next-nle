@@ -138,6 +138,40 @@ fn long_hd_jobs_use_shared_policy_before_queue_admission() {
 }
 
 #[test]
+fn direct_export_and_queue_reject_invalid_voice_before_creating_directories() {
+    let scratch = Scratch::new();
+    let (engine, snapshot) = setup(&scratch);
+    let queue = ExportQueue::new(engine.clone(), None).unwrap();
+    let voice = serde_json::from_value::<nle_media::audio::VoiceInterval>(json!({
+        "clipId":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "startMicros":"0", "endMicros":"1000"
+    }))
+    .unwrap();
+    for (voices, code) in [
+        (vec![voice.clone()], "INVALID_EXPORT"),
+        (vec![voice; 4097], "RESOURCE_LIMIT"),
+    ] {
+        let (mut spec, snapshot) = job("rejected/voice.mkv", &snapshot);
+        spec.voice_intervals = voices;
+        for error in [
+            engine
+                .export_with_progress(
+                    &snapshot,
+                    &spec.locator,
+                    0,
+                    1000,
+                    &spec.voice_intervals,
+                    |_, _, _| {},
+                )
+                .unwrap_err(),
+            queue.submit(&engine, vec![(spec, snapshot)]).unwrap_err(),
+        ] {
+            assert_eq!(error.code, code);
+        }
+        assert!(!scratch.0.join("rejected").exists());
+    }
+}
+
+#[test]
 fn queued_notifications_are_reentrant_and_observer_panics_do_not_lose_failure_status() {
     let scratch = Scratch::new();
     let (engine, snapshot) = setup(&scratch);
@@ -181,18 +215,26 @@ fn queued_notifications_are_reentrant_and_observer_panics_do_not_lose_failure_st
 #[test]
 fn queue_reserves_destinations_and_caps_pending_jobs_at_sixteen() {
     let scratch = Scratch::new();
-    let (engine, snapshot) = setup(&scratch);
-    let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
-    let waiting = gate.clone();
+    let (_, snapshot) = setup(&scratch);
+    // Hold the actual process, not the observer: events no longer block workers.
+    use std::os::unix::fs::PermissionsExt;
+    let tool = scratch.0.join("gated-encoder");
+    std::fs::write(&tool, b"#!/bin/sh\ni=0\nwhile [ ! -e \"${0%/*}/release\" ] && [ \"$i\" -lt 250 ]; do /bin/sleep 0.03; i=$((i+1)); done\nexit 1\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let ffmpeg = Ffmpeg::discover(MediaConfig {
+        ffmpeg: Some(tool),
+        ..MediaConfig::default()
+    })
+    .unwrap();
+    let engine = Arc::new(RenderEngine::new(
+        ProjectRoot::new(&scratch.0).unwrap(),
+        ffmpeg,
+        1024,
+    ));
     let (tx, rx) = mpsc::channel();
     let observer: JobObserver = Arc::new(move |event| {
         if event["state"] == "RUNNING" && event["phase"] == "starting" {
             tx.send("running").unwrap();
-            let (lock, cv) = waiting.as_ref();
-            let mut released = lock.lock().unwrap();
-            while !*released {
-                released = cv.wait(released).unwrap();
-            }
         }
         if event["state"] == "FAILED" {
             tx.send("failed").unwrap();
@@ -221,9 +263,7 @@ fn queue_reserves_destinations_and_caps_pending_jobs_at_sixteen() {
             .code,
         "RESOURCE_LIMIT"
     );
-    let (lock, cv) = gate.as_ref();
-    *lock.lock().unwrap() = true;
-    cv.notify_all();
+    std::fs::File::create(scratch.0.join("release")).unwrap();
     let mut failed = 0;
     while failed < 16 {
         if rx.recv_timeout(Duration::from_secs(10)).unwrap() == "failed" {
@@ -231,6 +271,67 @@ fn queue_reserves_destinations_and_caps_pending_jobs_at_sixteen() {
         }
     }
 }
+#[test]
+fn blocked_observer_cannot_hold_export_worker_or_staging_after_timeout() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
+    let scratch = Scratch::new();
+    let (_, snapshot) = setup(&scratch);
+    let tool = scratch.0.join("stalled-encoder");
+    std::fs::write(&tool, b"#!/bin/sh\nfor arg; do [ \"$arg\" != -encoders ] || { echo 'V ffv1'; exit 0; }; done\nprintf partial > \"$arg\"\nexec /bin/sleep 30\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let ffmpeg = Ffmpeg::discover(MediaConfig {
+        ffmpeg: Some(tool),
+        export_limits: Some(nle_media::ExportLimits {
+            encoder_timeout_seconds: Some(1),
+            ..nle_media::ExportLimits::default()
+        }),
+        ..MediaConfig::default()
+    })
+    .unwrap();
+    let engine = Arc::new(RenderEngine::new(
+        ProjectRoot::new(&scratch.0).unwrap(),
+        ffmpeg,
+        1024,
+    ));
+    let (entered, waiting) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let released = Mutex::new(released);
+    let queue = ExportQueue::new(
+        engine.clone(),
+        Some(Arc::new(move |event| {
+            if event["phase"] == "render" && event["completedFrames"] == 0 {
+                entered.send(()).unwrap();
+                released
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(8))
+                    .unwrap();
+            }
+        })),
+    )
+    .unwrap();
+    let ids = queue
+        .submit(&engine, vec![job("timeout.mkv", &snapshot)])
+        .unwrap();
+    waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+    let end = Instant::now() + Duration::from_secs(4);
+    let observed = loop {
+        let status = queue.status(&ids[0]).unwrap();
+        if status["state"] == "FAILED" || Instant::now() >= end {
+            break status;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    release.send(()).unwrap();
+    assert_eq!(
+        observed["state"], "FAILED",
+        "terminal status must precede observer release"
+    );
+    assert_eq!(observed["error"]["code"], "TIMEOUT");
+    assert_eq!(std::fs::read_dir(&scratch.0).unwrap().count(), 1);
+}
+
 #[test]
 fn terminal_status_retention_is_bounded_and_expiry_is_explicit() {
     let scratch = Scratch::new();

@@ -33,17 +33,43 @@ struct QueueState {
 pub struct ExportQueue {
     sender: mpsc::SyncSender<Job>,
     state: Arc<Mutex<QueueState>>,
-    observer: Option<JobObserver>,
+    notifications: Option<mpsc::SyncSender<Value>>,
 }
-fn notify(observer: &Option<JobObserver>, event: Value) {
-    if let Some(observer) = observer {
-        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| observer(event))).is_err() {
-            eprintln!("export notification observer panicked; status remains queryable");
+
+fn notify(sender: &Option<mpsc::SyncSender<Value>>, event: Value) {
+    if let Some(sender) = sender {
+        if let Err(mpsc::TrySendError::Full(event)) = sender.try_send(event) {
+            if matches!(event["state"].as_str(), Some("SUCCEEDED" | "FAILED")) {
+                eprintln!("export notification queue full; terminal status remains queryable");
+            }
         }
     }
 }
 impl ExportQueue {
     pub fn new(engine: Arc<RenderEngine>, observer: Option<JobObserver>) -> Result<Self> {
+        // A slow or blocked client cannot hold an encoder or a queue worker.
+        // Notifications are best effort when saturated; job_status is authoritative.
+        let notifications = if let Some(observer) = observer {
+            let (send, receive) = mpsc::sync_channel::<Value>(64);
+            std::thread::Builder::new()
+                .name("nle-export-notify".into())
+                .spawn(move || {
+                    for event in receive {
+                        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            observer(event)
+                        }))
+                        .is_err()
+                        {
+                            eprintln!(
+                                "export notification observer panicked; status remains queryable"
+                            );
+                        }
+                    }
+                })?;
+            Some(send)
+        } else {
+            None
+        };
         let (sender, receiver) = mpsc::sync_channel::<Job>(16);
         let receiver = Arc::new(Mutex::new(receiver));
         let state = Arc::new(Mutex::new(QueueState {
@@ -55,7 +81,7 @@ impl ExportQueue {
             let engine = engine.clone();
             let receiver = receiver.clone();
             let state = state.clone();
-            let observer = observer.clone();
+            let notifications = notifications.clone();
             std::thread::Builder::new()
                 .name(format!("nle-export-{i}"))
                 .spawn(move || loop {
@@ -70,7 +96,7 @@ impl ExportQueue {
                         item["phase"] = "starting".into();
                         item.clone()
                     };
-                    notify(&observer, running);
+                    notify(&notifications, running);
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         engine.export_profile(
                             nle_media::export::ExportRequest {
@@ -95,7 +121,7 @@ impl ExportQueue {
                                     });
                                     item.clone()
                                 };
-                                notify(&observer, event);
+                                notify(&notifications, event);
                             },
                         )
                     }))
@@ -123,13 +149,13 @@ impl ExportQueue {
                         }
                         item.clone()
                     };
-                    notify(&observer, event);
+                    notify(&notifications, event);
                 })?;
         }
         Ok(Self {
             sender,
             state,
-            observer,
+            notifications,
         })
     }
     pub fn submit(
@@ -153,6 +179,7 @@ impl ExportQueue {
                 &snapshot.project["timebase"]["fps"],
             )?;
             nle_media::render::dimensions(&snapshot.canvas)?;
+            nle_media::audio::validate_export_voice(snapshot, &spec.voice_intervals)?;
             let extension = std::path::Path::new(&spec.locator)
                 .extension()
                 .and_then(|e| e.to_str())
@@ -168,29 +195,6 @@ impl ExportQueue {
                     "INVALID_EXPORT",
                     "invalid, existing or colliding matrix output/range",
                 ));
-            }
-            if spec.voice_intervals.len() > 4096 {
-                return Err(MediaError::new(
-                    "RESOURCE_LIMIT",
-                    "too many voice intervals",
-                ));
-            }
-            for voice in &spec.voice_intervals {
-                let exists = snapshot.project["tracks"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .flat_map(|t| t["clips"].as_array().unwrap())
-                    .any(|c| c["id"] == voice.clip_id && c["type"] == "audio");
-                if !exists
-                    || voice.start_micros.as_i64() < 0
-                    || voice.end_micros.as_i64() <= voice.start_micros.as_i64()
-                {
-                    return Err(MediaError::new(
-                        "INVALID_EXPORT",
-                        "voice interval must reference an audio clip and a positive range",
-                    ));
-                }
             }
         }
         let mut state = self.state.lock().unwrap();
@@ -242,7 +246,7 @@ impl ExportQueue {
         }
         drop(state);
         for event in &events {
-            notify(&self.observer, event.clone());
+            notify(&self.notifications, event.clone());
         }
         let mut ids = Vec::new();
         for (index, job) in pending.into_iter().enumerate() {
@@ -273,7 +277,7 @@ impl ExportQueue {
                         .collect::<Vec<_>>()
                 };
                 for event in failed {
-                    notify(&self.observer, event);
+                    notify(&self.notifications, event);
                 }
                 return Err(error);
             }

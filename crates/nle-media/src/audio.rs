@@ -6,6 +6,10 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
+#[cfg(test)]
+#[path = "audio_tests.rs"]
+mod tests;
+
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const EXPORT_CHUNK_MICROS: i64 = 30_000_000;
 
@@ -269,6 +273,52 @@ pub(crate) fn micros_at(samples: usize) -> i64 {
     ((samples as u128 * 1_000_000).div_ceil(u128::from(SAMPLE_RATE))) as i64
 }
 
+pub(crate) fn programme_samples(
+    programme: &std::ops::Range<i64>,
+    start: i64,
+    end: i64,
+) -> Option<(i64, std::ops::Range<usize>)> {
+    let start = start.max(programme.start);
+    let end = end.min(programme.end);
+    if end <= start {
+        return None;
+    }
+    // Quantize both endpoints against the same sample clock, not the interval length.
+    let frames = sample_at(start - programme.start)..sample_at(end - programme.start);
+    (!frames.is_empty()).then_some((start, frames))
+}
+
+pub fn validate_export_voice(snapshot: &RenderSnapshot, voice: &[VoiceInterval]) -> Result<()> {
+    if voice.len() > 4096 {
+        return Err(MediaError::new(
+            "RESOURCE_LIMIT",
+            "too many voice intervals",
+        ));
+    }
+    if voice.is_empty() {
+        return Ok(());
+    }
+    let audio_ids: BTreeSet<_> = snapshot.project["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|track| track["clips"].as_array().unwrap())
+        .filter(|clip| clip["type"] == "audio")
+        .filter_map(|clip| clip["id"].as_str())
+        .collect();
+    if voice.iter().any(|interval| {
+        !audio_ids.contains(interval.clip_id.as_str())
+            || interval.start_micros.as_i64() < 0
+            || interval.end_micros.as_i64() <= interval.start_micros.as_i64()
+    }) {
+        return Err(MediaError::new(
+            "INVALID_EXPORT",
+            "voice interval must reference an audio clip and a positive range",
+        ));
+    }
+    Ok(())
+}
+
 fn mix_project_using(
     snapshot: &RenderSnapshot,
     programme: std::ops::Range<i64>,
@@ -290,22 +340,18 @@ fn mix_project_using(
                         source: i64,
                         allow_eof: bool|
      -> Result<Option<(usize, AudioSlice, usize)>> {
-        let start = at.max(programme.start);
-        let end = end.min(programme.end);
-        if end <= start {
+        let Some((start, frames)) = programme_samples(&programme, at, end) else {
             return Ok(None);
-        }
-        let first = sample_at(start - programme.start);
-        let last = first + sample_at(end - start);
-        let from = first.max(lo);
-        let to = last.min(hi);
+        };
+        let from = frames.start.max(lo);
+        let to = frames.end.min(hi);
         if to <= from {
             return Ok(None);
         }
         let overflow = || MediaError::new("INVALID_TIME", "audio source time overflow");
         let anchor_us = source.checked_add(start - at).ok_or_else(overflow)?;
         let source_us = anchor_us
-            .checked_add(micros_at(from - first))
+            .checked_add(micros_at(from - frames.start))
             .ok_or_else(overflow)?;
         let duration_us = micros_at(to - from);
         Ok(Some((
