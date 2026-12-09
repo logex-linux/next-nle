@@ -6,11 +6,11 @@
   },
   "reason": "Fail-closed fidelity/audit gate; do not claim hardware-alpha speed or lossy RGB certification",
   "referenceRevision": "0f4d6e2bdd830970a6c7e994be8a261e01450754",
-  "candidateHeadAtMeasurement": "cdc761dfe8799f7d2b4d00a3a43c14c11b47db32",
+  "candidateHeadAtMeasurement": "a7faf90f90aea7e077183121abf8ca5a61e1409a",
   "candidateWasUncommitted": true,
   "sourceReports": {
-    "m1": "/tmp/next-nle-m1-paired-20261208-a01/performance.json",
-    "m2": "/tmp/next-nle-m2-paired-20261208-a01/performance.json"
+    "m1": "/tmp/next-nle-m1-paired-20261208-a02/performance.json",
+    "m2": "/tmp/next-nle-m2-paired-20261208-a02/performance.json"
   },
   "hardware": {
     "cpu": "Apple M2",
@@ -19,7 +19,7 @@
     "osVersion": "14.5"
   },
   "profile": "release",
-  "samplePolicy": "one paired same-machine run; identical 60x1920x1080 RGBA sequence at60fps; adjacent exports, OS caches not flushed",
+  "samplePolicy": "two serial same-machine paired runs; final a02 reported here; previous a01 receipts retained outside repository; identical60x1920x1080 RGBA60fps; OS caches not flushed; not statistical significance",
   "m1": {
     "mgBake": {
       "codec": "ffv1",
@@ -29,63 +29,63 @@
       ],
       "encodedBytes": 64889551,
       "frames": 60,
-      "milliseconds": 2735.2341669999996,
+      "milliseconds": 2835.190333,
       "rawBytes": 497664000,
       "rawToEncodedRatio": 7.669401195271023
     },
     "export": {
       "frames": 60,
-      "framesPerSecond": 16.63771357884914,
+      "framesPerSecond": 16.206758805917072,
       "pixelParity": "60/60 hashes equal decoded FFV1",
-      "seconds": 3.6062647500000002
+      "seconds": 3.702159125
     },
     "renderFrame1080p60": {
-      "max": 11.8845,
-      "p50": 10.007874999999999,
-      "p95": 10.680250000000001,
-      "p99": 11.597166000000001,
+      "max": 11.638292,
+      "p50": 10.189250000000001,
+      "p95": 10.639249999999999,
+      "p99": 11.032584,
       "quantile": "nearest-rank",
       "samples": 120,
       "unit": "ms"
     },
     "bridge": {
       "batch100Rpc": {
-        "max": 6.597916,
-        "p50": 6.254333,
-        "p95": 6.479,
-        "p99": 6.585083,
+        "max": 6.5715840000000005,
+        "p50": 6.312833,
+        "p95": 6.505666000000001,
+        "p99": 6.555083,
         "quantile": "nearest-rank",
         "samples": 100,
         "unit": "ms"
       },
       "cliCold": {
         "definition": "new CLI process: spawn, embedded core.health RPC response, successful exit",
-        "max": 260.401458,
+        "max": 12.209042,
         "osCache": "not flushed; process-cold, not machine-cold",
-        "p50": 1.786208,
-        "p95": 7.731458,
-        "p99": 260.401458,
+        "p50": 1.8164170000000002,
+        "p95": 2.017458,
+        "p99": 12.209042,
         "quantile": "nearest-rank",
         "samples": 30,
         "unit": "ms"
       },
       "mcpCold": {
         "definition": "new MCP process: spawn, initialize response, stdin EOF, successful exit",
-        "max": 256.37241700000004,
+        "max": 13.431208,
         "osCache": "not flushed; process-cold, not machine-cold",
-        "p50": 2.1190409999999997,
-        "p95": 2.475208,
-        "p99": 256.37241700000004,
+        "p50": 2.1265419999999997,
+        "p95": 2.3868750000000003,
+        "p99": 13.431208,
         "quantile": "nearest-rank",
         "samples": 30,
         "unit": "ms"
       },
       "rpcDefinition": "resident core.health; framing, UTF-8 JSON, schema validation and IPC round trip included; media remains lazy",
       "singleResidentRpc": {
-        "max": 0.11375,
-        "p50": 0.037375,
-        "p95": 0.066458,
-        "p99": 0.084083,
+        "max": 0.07525,
+        "p50": 0.029084000000000002,
+        "p95": 0.051,
+        "p99": 0.07120900000000001,
         "quantile": "nearest-rank",
         "samples": 200,
         "unit": "ms"
@@ -102,9 +102,9 @@
         "osVersion": "14.5"
       },
       "longDurationSoak": "not_run",
-      "measurementSeconds": 16.690271875,
+      "measurementSeconds": 16.487820125,
       "parentFdPeakSampled": 12,
-      "parentPeakRssBytes": 141049856,
+      "parentPeakRssBytes": 140869632,
       "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
       "scope": "parent process only; sampled FD peak may miss transients; not an aggregate child-process or long-duration soak measurement"
     }
@@ -118,63 +118,63 @@
       ],
       "encodedBytes": 64889551,
       "frames": 60,
-      "milliseconds": 2782.2505,
+      "milliseconds": 2909.5380830000004,
       "rawBytes": 497664000,
       "rawToEncodedRatio": 7.669401195271023
     },
     "export": {
       "frames": 60,
-      "framesPerSecond": 39.18948950954517,
+      "framesPerSecond": 33.40154360902723,
       "pixelParity": "60/60 hashes equal decoded FFV1",
-      "seconds": 1.53102275
+      "seconds": 1.7963241669999999
     },
     "renderFrame1080p60": {
-      "max": 7.837749999999999,
-      "p50": 7.045208,
-      "p95": 7.239416,
-      "p99": 7.792333,
+      "max": 15.0915,
+      "p50": 7.142416000000001,
+      "p95": 8.419125,
+      "p99": 11.992417,
       "quantile": "nearest-rank",
       "samples": 120,
       "unit": "ms"
     },
     "bridge": {
       "batch100Rpc": {
-        "max": 6.623875000000001,
-        "p50": 6.237,
-        "p95": 6.476458,
-        "p99": 6.531124999999999,
+        "max": 7.014791000000001,
+        "p50": 6.289708,
+        "p95": 6.617999999999999,
+        "p99": 6.933667,
         "quantile": "nearest-rank",
         "samples": 100,
         "unit": "ms"
       },
       "cliCold": {
         "definition": "new CLI process: spawn, embedded core.health RPC response, successful exit",
-        "max": 249.953375,
+        "max": 443.693625,
         "osCache": "not flushed; process-cold, not machine-cold",
-        "p50": 1.8157500000000002,
-        "p95": 2.207625,
-        "p99": 249.953375,
+        "p50": 1.869666,
+        "p95": 2.590583,
+        "p99": 443.693625,
         "quantile": "nearest-rank",
         "samples": 30,
         "unit": "ms"
       },
       "mcpCold": {
         "definition": "new MCP process: spawn, initialize response, stdin EOF, successful exit",
-        "max": 269.923583,
+        "max": 277.93425,
         "osCache": "not flushed; process-cold, not machine-cold",
-        "p50": 2.1325,
-        "p95": 2.316,
-        "p99": 269.923583,
+        "p50": 2.1736250000000004,
+        "p95": 2.596041,
+        "p99": 277.93425,
         "quantile": "nearest-rank",
         "samples": 30,
         "unit": "ms"
       },
       "rpcDefinition": "resident core.health; framing, UTF-8 JSON, schema validation and IPC round trip included; media remains lazy",
       "singleResidentRpc": {
-        "max": 0.095417,
-        "p50": 0.036625000000000005,
-        "p95": 0.059125000000000004,
-        "p99": 0.074,
+        "max": 0.105209,
+        "p50": 0.029709,
+        "p95": 0.061042000000000006,
+        "p99": 0.077333,
         "quantile": "nearest-rank",
         "samples": 200,
         "unit": "ms"
@@ -191,9 +191,9 @@
         "osVersion": "14.5"
       },
       "longDurationSoak": "not_run",
-      "measurementSeconds": 14.167756333,
+      "measurementSeconds": 15.34542375,
       "parentFdPeakSampled": 12,
-      "parentPeakRssBytes": 120750080,
+      "parentPeakRssBytes": 129810432,
       "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
       "scope": "parent process only; sampled FD peak may miss transients; not an aggregate child-process or long-duration soak measurement"
     },
@@ -206,9 +206,9 @@
         "osVersion": "14.5"
       },
       "longDurationSoak": "not_run",
-      "measurementSeconds": 132.833084083,
-      "parentFdPeakSampled": 10,
-      "parentPeakRssBytes": 235749376,
+      "measurementSeconds": 163.144882833,
+      "parentFdPeakSampled": 11,
+      "parentPeakRssBytes": 243597312,
       "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
       "scope": "parent process only; sampled FD peak may miss transients; not an aggregate child-process or long-duration soak measurement"
     }
@@ -220,14 +220,14 @@
       "bake": {
         "includesEncodingAndAnyRequestedAlphaValidation": true,
         "includesFixtureFrameRegeneration": true,
-        "milliseconds": 2782.2505,
+        "milliseconds": 2909.5380830000004,
         "status": "PASS"
       },
       "reuse": {
         "cacheKey": "f84a730d6912cc2903a3bd15ecb8259350a629350dbf61d99b6c3d083df321c7",
         "frameCount": 60,
         "includesFixtureFrameRegeneration": true,
-        "milliseconds": 405.896375,
+        "milliseconds": 431.476459,
         "status": "PASS",
         "validatedFrameHashes": true
       },
@@ -242,7 +242,7 @@
         "raw": {
           "cacheEpoch": 3,
           "codec": "ffv1",
-          "encodedSha256": "sha256:50970892ed655b4ea0efc2fd4be7f15a06b263e190aede8272b6824769fda6d7",
+          "encodedSha256": "sha256:6d7a35a7c4d442a127208d7c808e8662b846039f0dffb8539e9238dad4a7295c",
           "method": "lossless-codec-reference",
           "roundtrip": "covered-by-external-tools-regression"
         },
@@ -255,14 +255,14 @@
       "bake": {
         "includesEncodingAndAnyRequestedAlphaValidation": true,
         "includesFixtureFrameRegeneration": true,
-        "milliseconds": 54110.32070800001,
+        "milliseconds": 66531.761125,
         "status": "PASS"
       },
       "reuse": {
         "cacheKey": "6f48063da772b5115e62734c13ac33a9fc57ca6f5b70f27f0f4c1c4cac729002",
         "frameCount": 60,
         "includesFixtureFrameRegeneration": true,
-        "milliseconds": 459.01829100000003,
+        "milliseconds": 449.44374999999997,
         "status": "PASS",
         "validatedFrameHashes": true
       },
@@ -341,14 +341,14 @@
       "bake": {
         "includesEncodingAndAnyRequestedAlphaValidation": true,
         "includesFixtureFrameRegeneration": true,
-        "milliseconds": 6287.744958,
+        "milliseconds": 6610.303583,
         "status": "PASS"
       },
       "reuse": {
         "cacheKey": "8eeca9fbad8af8acd9054898242b8e798bcc479e85d9a97fc0d8a1608e8e0afd",
         "frameCount": 60,
         "includesFixtureFrameRegeneration": true,
-        "milliseconds": 460.77975,
+        "milliseconds": 467.71875,
         "status": "PASS",
         "validatedFrameHashes": true
       },
@@ -427,14 +427,14 @@
       "bake": {
         "includesEncodingAndAnyRequestedAlphaValidation": true,
         "includesFixtureFrameRegeneration": true,
-        "milliseconds": 6192.200875,
+        "milliseconds": 6972.054166999999,
         "status": "PASS"
       },
       "reuse": {
         "cacheKey": "2b3ca519e0ec53c7bdfceea8d7a7314524a9cf6d8cf9047877ee901dfa1a4880",
         "frameCount": 60,
         "includesFixtureFrameRegeneration": true,
-        "milliseconds": 463.109459,
+        "milliseconds": 446.611417,
         "status": "PASS",
         "validatedFrameHashes": true
       },
@@ -511,7 +511,7 @@
   "exportProfiles": {
     "h264Delivery": {
       "status": "FAIL",
-      "framesPerSecond": 54.810523619073244,
+      "framesPerSecond": 48.20574694855111,
       "actualAcceleration": "hardware",
       "reportedAcceleration": "hardware-required",
       "alphaPolicy": "opaque-black",
@@ -522,7 +522,7 @@
         "spooled": false,
         "writerBufferBytes": 262144
       },
-      "seconds": 1.094680292,
+      "seconds": 1.244664875,
       "losslessParityPassed": null,
       "parity": {
         "status": "FAIL",
@@ -582,7 +582,7 @@
     },
     "hevcDelivery": {
       "status": "FAIL",
-      "framesPerSecond": 3.2261569492825406,
+      "framesPerSecond": 2.209643895953338,
       "actualAcceleration": "unverified-hardware-or-software",
       "reportedAcceleration": "software-allowed",
       "alphaPolicy": "opaque-black",
@@ -593,7 +593,7 @@
         "spooled": false,
         "writerBufferBytes": 262144
       },
-      "seconds": 18.59797925,
+      "seconds": 27.153696625,
       "losslessParityPassed": null,
       "parity": {
         "status": "FAIL",
@@ -653,7 +653,7 @@
     },
     "referenceSpooled": {
       "status": "PASS",
-      "framesPerSecond": 17.134559937821972,
+      "framesPerSecond": 15.267296001571513,
       "actualAcceleration": "software",
       "reportedAcceleration": "not-reported",
       "alphaPolicy": "straight-rgba",
@@ -668,7 +668,7 @@
         "writerBufferBytes": null,
         "writerBufferBytesReported": false
       },
-      "seconds": 3.501694833,
+      "seconds": 3.9299690000000003,
       "losslessParityPassed": true,
       "parity": {
         "status": "PASS",
@@ -728,7 +728,7 @@
     },
     "streamingFfv1": {
       "status": "PASS",
-      "framesPerSecond": 39.22291987819168,
+      "framesPerSecond": 35.714885384218405,
       "actualAcceleration": "software",
       "reportedAcceleration": "software",
       "alphaPolicy": "straight-rgba",
@@ -739,7 +739,7 @@
         "spooled": false,
         "writerBufferBytes": 262144
       },
-      "seconds": 1.5297178329999999,
+      "seconds": 1.679971792,
       "losslessParityPassed": true,
       "parity": {
         "status": "PASS",
@@ -810,7 +810,7 @@
         "sheetId": "sheet-0",
         "windowId": "window-0-timeline"
       },
-      "milliseconds": 247.29795900000002,
+      "milliseconds": 283.85062500000004,
       "relativePath": ".analysis/2309c0e15c8f0fbfb1a8f34f15ee07498d4e15055ddd9842d48d902752e5ea49/ffdf378e6216cb7764f1b1aa62662c5f823f1e48a69383be36136af122b9aeb9/capture.json",
       "status": "PASS",
       "thumbnailWidth": 320
@@ -826,7 +826,7 @@
         "windowId": "window-0-timeline"
       },
       "includesArtifactHashVerification": true,
-      "milliseconds": 4.031042,
+      "milliseconds": 5.041,
       "receiptAndContactSheetHashStable": true,
       "status": "PASS"
     }
@@ -834,7 +834,7 @@
   "qualityAudit": {
     "status": "FAIL",
     "auditStatus": "fail",
-    "milliseconds": 9077.816042,
+    "milliseconds": 11387.914458000001,
     "schemaValidation": {
       "jsonSchema": "quality-audit.schema.json",
       "schemaError": null,
@@ -926,6 +926,11 @@
     "tests/benchmarks/fixtures.rs": "673e8c5e0172ee3461bb1ed9a22765a1ecd910a975c0cb620e5aa27a8139ba6f",
     "tests/benchmarks/m2_perf.rs": "24e295f7471cbe1c81f3facd93ea2cc75415e7368d673937409db6560cf16925",
     "tests/benchmarks/resources.rs": "90928aeb45df81eecd75dc2c81c3e0cc680567ecf4e00f5052cbe97cd3486c41",
-    "tests/benchmarks/bench_perf.rs": "2b43e8bcf3039eff03d865eaf438244a190a4403da896625a6440231df5a213f"
-  }
+    "tests/benchmarks/bench_perf.rs": "b892d082ab49174298d98d1cdffc3fca33c576847fb22bb98ffa40bbd29ccfe6"
+  },
+  "previousPairSourceReports": {
+    "m1": "/tmp/next-nle-m1-paired-20261208-a01/performance.json",
+    "m2": "/tmp/next-nle-m2-paired-20261208-a01/performance.json"
+  },
+  "finalRemeasurement": "a02 after removing two dead-code suppressions; fixture modules public only in benchmark/test binaries; workloads and thresholds unchanged"
 }

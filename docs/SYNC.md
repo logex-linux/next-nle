@@ -467,7 +467,7 @@ Native audit example: `invoke('quality_audit', {input:{capture:{autoMg:true,samp
 
 ### Fresh paired Release measurements — performance acceptance PARTIAL_FAIL
 
-Same Apple M2/8 logical CPUs/16GiB, macOS14.5, Rust1.100.1. Immutable M1 source `0f4d6e2` and current M2 were built independently, then timed serially. Both use the identical60-frame1920x1080 RGBA sequence at60fps. This is one paired run, not a statistical speed guarantee; OS caches were not flushed.
+Same Apple M2/8 logical CPUs/16GiB, macOS14.5, Rust1.100.1. Immutable M1 source `0f4d6e2` and current M2 were built independently, then timed serially. Both use the identical60-frame1920x1080 RGBA sequence at60fps. The table below is first pair **a01**; final source-current pair **a02** is appended below. These two paired runs are not a statistical speed guarantee; OS caches were not flushed.
 
 | Metric | Fresh M1 | Fresh M2 | Assessment |
 |---|---:|---:|---|
@@ -517,3 +517,22 @@ Gate logs: `/tmp/next-nle-m2-final-{fmt,clippy,default,external,release,schema}.
 - Hardware HEVC-alpha speed/compression and lossy delivery RGB targets are **not accepted** on this machine; do not advertise M2 as a fully passing performance release. Agent C must retain these failures when assessing the branch.
 - This batch does not implement or claim C03 project-root startup injection/overlay-titlebar handshake, packaged WKWebView live click-through, signing/bundling, hour-long soak or aggregate child-process RSS. Those are explicit live-integration follow-ups, not evidence supplied by unit tests or a release backend build.
 - The300s cap is retained, not raised or configurable; the stricter logical-work budget is disclosed above. Native Tauri remains supported; deprecated port17420 bridge is not revived.
+
+### Final source-current pair a02 — no lint suppressions, acceptance still PARTIAL_FAIL
+
+Final diff review found two newly introduced `allow(dead_code)` fixture annotations. They were removed rather than excused: fixture modules are public only inside benchmark/test binaries, with no production API/workload/threshold changes. All six gates were rerun sequentially: exit0, default62/external75 tests. A second fresh serial M1/M2 pair was measured from the final source; do not use a01 as the final run.
+
+| Metric | Final M1 a02 | Final M2 a02 |
+|---|---:|---:|
+| FFV1 MG bake |2835.190ms|2909.538ms|
+| FFV1 compression |7.6694x|7.6694x|
+| Same-API FFV1 export |16.2068fps|33.4015fps|
+| Render p95 |10.639250ms|8.419125ms|
+| Resident RPC p95 |0.051000ms|0.061042ms|
+| Parent peak RSS |140869632B|129810432B|
+| Contact generation/cache |not available|283.851ms /5.041ms|
+
+- Adjacent same-snapshot spooled reference15.2673fps versus streaming FFV135.7149fps; sampled RGB/alpha0, full baseline60/60 FFV1 hashes equal. Final native H26448.2057fps still fails RGB mean7.3999/max7.9800; HEVC2.2096fps still fails RGB mean6.8616/max7.3832, hardware/software execution unverified. Never compare lossy opaque delivery as a lossless speedup.
+- MG final bake/reuse: FFV12909.538/431.476ms; preferred6610.304/467.719ms admits ProRes3.0796x; HEVC-alpha attempt/fallback66531.761ms; explicit ProRes6972.054ms. Hardware-alpha target remains unmet. Final audio offset0/count delta0/channel normalized RMS0.003659; audit/fidelity failures remain unchanged.
+- Final M1 exit0 / M2 exit1. Source-current reports: `/tmp/next-nle-m1-paired-20261208-a02/performance.json`, `/tmp/next-nle-m2-paired-20261208-a02/performance.json`, matching logs. The committed receipt now uses a02/source hashes and preserves a01 report references. Two runs expose timing variation (including RPC regression in a02), not statistical significance.
+- No new lint suppressions remain in the M2 diff. Final correction is committed separately without amending prior commits. Same-model blind review was unavailable; post-fix behavioral regression/gates are evidence, not a second same-model blind approval.

@@ -1,8 +1,7 @@
 #![cfg(feature = "external-tools")]
 
-#[allow(dead_code)]
 #[path = "../../../tests/benchmarks/fixtures.rs"]
-mod fixtures;
+pub mod fixtures;
 
 use next_nle_contracts::I64Micros;
 use nle_media::capture::CaptureOptions;

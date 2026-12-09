@@ -1,9 +1,7 @@
 #[path = "bridge_perf.rs"]
 mod bridge_perf;
 #[path = "fixtures.rs"]
-#[allow(dead_code)]
-// Shared Vec helper is retained for other benchmark consumers; M2 uses iterators.
-mod fixtures;
+pub mod fixtures;
 #[path = "m2_perf.rs"]
 mod m2_perf;
 #[path = "resources.rs"]
