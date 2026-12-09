@@ -64,6 +64,80 @@ fn job(locator: &str, snapshot: &RenderSnapshot) -> (ExportSpec, RenderSnapshot)
     )
 }
 #[test]
+fn long_hd_jobs_use_shared_policy_before_queue_admission() {
+    let scratch = Scratch::new();
+    let ffmpeg = Ffmpeg::discover(MediaConfig {
+        ffmpeg: Some(std::env::current_exe().unwrap()),
+        export_limits: Some(nle_media::ExportLimits {
+            max_duration_seconds: 900,
+            max_frames: 36060,
+            encoder_timeout_seconds: None,
+        }),
+        ..MediaConfig::default()
+    })
+    .unwrap();
+    let engine = Arc::new(RenderEngine::new(
+        ProjectRoot::new(&scratch.0).unwrap(),
+        ffmpeg,
+        1024,
+    ));
+    let mut p = blank();
+    p["canvases"][0]["width"] = 1920.into();
+    p["canvases"][0]["height"] = 1080.into();
+    p["timebase"]["fps"] = json!({"numerator":60,"denominator":1});
+    let editor = nle_core::Editor::new(p).unwrap();
+    let snapshot = engine.snapshot(editor.snapshot(), None).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let queue = ExportQueue::new(
+        engine.clone(),
+        Some(Arc::new(move |event| {
+            tx.send(event).unwrap();
+        })),
+    )
+    .unwrap();
+    let spec = |locator: &str, end: &str| {
+        serde_json::from_value(json!({"locator":locator,"startMicros":"0","endMicros":end}))
+            .unwrap()
+    };
+    let ids = queue
+        .submit(
+            &engine,
+            vec![(spec("long.mkv", "601000000"), snapshot.clone())],
+        )
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+    loop {
+        let event = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        if event["state"] == "FAILED" {
+            assert_ne!(event["error"]["code"], "RESOURCE_LIMIT");
+            assert_ne!(event["error"]["code"], "INVALID_EXPORT");
+            break;
+        }
+    }
+    assert_eq!(
+        queue
+            .submit(
+                &engine,
+                vec![(spec("rejected/duration.mkv", "901000000"), snapshot.clone())]
+            )
+            .unwrap_err()
+            .code,
+        "RESOURCE_LIMIT"
+    );
+    assert_eq!(
+        queue
+            .submit(
+                &engine,
+                vec![(spec("rejected/frames.mkv", "602000000"), snapshot)]
+            )
+            .unwrap_err()
+            .code,
+        "RESOURCE_LIMIT"
+    );
+    assert!(!scratch.0.join("rejected").exists());
+}
+
+#[test]
 fn queued_notifications_are_reentrant_and_observer_panics_do_not_lose_failure_status() {
     let scratch = Scratch::new();
     let (engine, snapshot) = setup(&scratch);

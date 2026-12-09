@@ -145,18 +145,23 @@ impl ExportQueue {
         }
         let mut outputs = BTreeSet::new();
         for (spec, snapshot) in &jobs {
-            let path = engine.root.output(&spec.locator)?;
             let start = spec.start_micros.as_i64();
             let end = spec.end_micros.as_i64();
-            let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            engine.ffmpeg.export_limits().frame_count(
+                start,
+                end,
+                &snapshot.project["timebase"]["fps"],
+            )?;
+            nle_media::render::dimensions(&snapshot.canvas)?;
+            let extension = std::path::Path::new(&spec.locator)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("");
             if !(if spec.profile == nle_media::export::ExportProfile::Ffv1 {
                 extension == "mkv"
             } else {
                 ["mkv", "mp4", "mov"].contains(&extension)
-            }) || start < 0
-                || end <= start
-                || end - start > 300_000_000
-                || path.exists()
+            }) || engine.root.output(&spec.locator)?.exists()
                 || !outputs.insert(spec.locator.to_lowercase())
             {
                 return Err(MediaError::new(

@@ -2,11 +2,16 @@ use crate::{cache, hash_file, parse_seconds, MediaError, ProjectRoot, Result};
 use serde_json::{json, Value};
 use std::ffi::OsString;
 use std::io::{Read, Write};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+#[cfg(test)]
+#[path = "ffmpeg_limits_tests.rs"]
+mod limits_tests;
+
 struct ChildGuard(std::process::Child);
 impl std::ops::Deref for ChildGuard {
     type Target = std::process::Child;
@@ -19,10 +24,16 @@ impl std::ops::DerefMut for ChildGuard {
         &mut self.0
     }
 }
+impl ChildGuard {
+    fn kill_group(&self) {
+        // Every child is launched in its own group; kill descendants that could keep pipes open.
+        unsafe { libc::kill(-(self.id() as libc::pid_t), libc::SIGKILL) };
+    }
+}
 impl Drop for ChildGuard {
     fn drop(&mut self) {
         if !matches!(self.0.try_wait(), Ok(Some(_))) {
-            let _ = self.0.kill();
+            self.kill_group();
             let _ = self.0.wait();
         }
     }
@@ -34,6 +45,7 @@ pub struct MediaConfig {
     pub ffprobe: Option<PathBuf>,
     pub max_processes: usize,
     pub timeout: Duration,
+    pub export_limits: Option<crate::ExportLimits>,
 }
 impl Default for MediaConfig {
     fn default() -> Self {
@@ -42,6 +54,7 @@ impl Default for MediaConfig {
             ffprobe: None,
             max_processes: 2,
             timeout: Duration::from_secs(120),
+            export_limits: None,
         }
     }
 }
@@ -82,14 +95,20 @@ impl Drop for Permit<'_> {
     }
 }
 impl Pool {
-    fn acquire(&self) -> Permit<'_> {
-        let mut n = self.active.lock().unwrap();
-        while *n >= self.max {
-            n = self.available.wait(n).unwrap();
+    fn acquire(&self, timeout: Duration) -> Result<Permit<'_>> {
+        let (mut n, _) = self
+            .available
+            .wait_timeout_while(self.active.lock().unwrap(), timeout, |n| *n >= self.max)
+            .unwrap();
+        if *n >= self.max {
+            return Err(MediaError::new(
+                "TIMEOUT",
+                "media process pool wait exceeded deadline",
+            ));
         }
         *n += 1;
         self.peak.fetch_max(*n, Ordering::Relaxed);
-        Permit(self)
+        Ok(Permit(self))
     }
 }
 #[derive(Clone)]
@@ -98,6 +117,7 @@ pub struct Ffmpeg {
     pub ffprobe: Option<PathBuf>,
     pool: Arc<Pool>,
     timeout: Duration,
+    export_limits: crate::ExportLimits,
     encoders: Arc<OnceLock<Vec<String>>>,
 }
 fn locate(name: &str, custom: Option<&Path>, sibling: Option<&Path>) -> Result<Option<PathBuf>> {
@@ -139,6 +159,11 @@ impl Ffmpeg {
                 "process pool must be 1..8",
             ));
         }
+        let export_limits = match config.export_limits {
+            Some(limits) => limits,
+            None => crate::ExportLimits::from_environment(|name| std::env::var_os(name))?,
+        };
+        export_limits.validate()?;
         let executable = locate("ffmpeg", config.ffmpeg.as_deref(), None)?.ok_or_else(|| {
             MediaError::new(
                 "TOOL_NOT_FOUND",
@@ -156,8 +181,20 @@ impl Ffmpeg {
                 peak: AtomicUsize::new(0),
             }),
             timeout: config.timeout,
+            export_limits,
             encoders: Arc::new(OnceLock::new()),
         })
+    }
+    pub(crate) fn process_timeout(&self) -> Duration {
+        self.timeout
+    }
+    pub fn export_limits(&self) -> &crate::ExportLimits {
+        &self.export_limits
+    }
+    pub(crate) fn with_timeout(&self, timeout: Duration) -> Self {
+        let mut scoped = self.clone();
+        scoped.timeout = timeout;
+        scoped
     }
     pub fn peak_processes(&self) -> usize {
         self.pool.peak.load(Ordering::Relaxed)
@@ -213,12 +250,29 @@ impl Ffmpeg {
                 }
             }),
             max_output,
+            None,
         )
+    }
+    pub(crate) fn run_file(
+        &self,
+        args: &[OsString],
+        file_limit: u64,
+        producer: impl FnOnce(&mut std::process::ChildStdin) -> Result<()> + Send,
+    ) -> Result<()> {
+        self.run_stream_with_limit(args, producer, Some(file_limit))
     }
     pub fn run_stream(
         &self,
         args: &[OsString],
         producer: impl FnOnce(&mut std::process::ChildStdin) -> Result<()> + Send,
+    ) -> Result<()> {
+        self.run_stream_with_limit(args, producer, None)
+    }
+    fn run_stream_with_limit(
+        &self,
+        args: &[OsString],
+        producer: impl FnOnce(&mut std::process::ChildStdin) -> Result<()> + Send,
+        file_limit: Option<u64>,
     ) -> Result<()> {
         let mut options: Vec<OsString> = [
             "-hide_banner",
@@ -234,7 +288,7 @@ impl Ffmpeg {
         .map(OsString::from)
         .collect();
         options.extend_from_slice(args);
-        self.run_with_writer(&self.executable, &options, Some(producer), 1024)
+        self.run_with_writer(&self.executable, &options, Some(producer), 1024, file_limit)
             .map(|_| ())
     }
     fn run_with_writer<F>(
@@ -243,12 +297,14 @@ impl Ffmpeg {
         args: &[OsString],
         input: Option<F>,
         max_output: usize,
+        file_limit: Option<u64>,
     ) -> Result<(Vec<u8>, String)>
     where
         F: FnOnce(&mut std::process::ChildStdin) -> Result<()> + Send,
     {
         std::thread::scope(|scope| {
-            let _permit = self.pool.acquire();
+            let start = Instant::now();
+            let _permit = self.pool.acquire(self.timeout)?;
             let mut command = Command::new(executable);
             command
                 .args(args)
@@ -259,6 +315,26 @@ impl Ffmpeg {
                 } else {
                     Stdio::null()
                 });
+            command.process_group(0);
+            if let Some(limit) = file_limit {
+                // SAFETY: the post-fork hook calls only async-signal-safe syscalls.
+                unsafe {
+                    command.pre_exec(move || {
+                        let mut current = libc::rlimit {
+                            rlim_cur: 0,
+                            rlim_max: 0,
+                        };
+                        if libc::getrlimit(libc::RLIMIT_FSIZE, &mut current) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        current.rlim_cur = current.rlim_cur.min(limit);
+                        if libc::setrlimit(libc::RLIMIT_FSIZE, &current) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
+            }
             let mut child = ChildGuard(command.spawn()?);
             let overflow = Arc::new(AtomicBool::new(false));
             fn reader(
@@ -292,15 +368,22 @@ impl Ffmpeg {
                 let mut stdin = child.stdin.take().unwrap();
                 scope.spawn(move || producer(&mut stdin))
             });
-            let start = Instant::now();
             let mut timed_out = false;
             let status = loop {
                 if let Some(status) = child.try_wait()? {
+                    while !out.is_finished() || !err.is_finished() {
+                        if start.elapsed() >= self.timeout {
+                            timed_out = true;
+                            child.kill_group();
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
                     break status;
                 }
-                if start.elapsed() > self.timeout || overflow.load(Ordering::Relaxed) {
+                if start.elapsed() >= self.timeout || overflow.load(Ordering::Relaxed) {
                     timed_out = true;
-                    child.kill()?;
+                    child.kill_group();
                     break child.wait()?;
                 }
                 std::thread::sleep(Duration::from_millis(2));
@@ -326,6 +409,12 @@ impl Ffmpeg {
                 return Err(MediaError::new(
                     "TIMEOUT",
                     "media process deadline exceeded",
+                ));
+            }
+            if status.signal() == Some(libc::SIGXFSZ) {
+                return Err(MediaError::new(
+                    "RESOURCE_LIMIT",
+                    "media file size cap exceeded",
                 ));
             }
             let diagnostic = String::from_utf8(stderr)
