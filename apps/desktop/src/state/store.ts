@@ -86,6 +86,8 @@ export interface AppState {
   jobs: Job[];
   notices: Notice[];
   contactSheetClipId: string | null;
+  /** QC highlight: the box a director finding points at, drawn on the preview. */
+  qcHighlight: { clipId: string; rect: { x: number; y: number; width: number; height: number } | null; showSafe: boolean; width: string } | null;
   pendingCommands: number;
 }
 
@@ -113,6 +115,7 @@ export const app = createStore<AppState>({
   jobs: [],
   notices: [],
   contactSheetClipId: null,
+  qcHighlight: null,
   pendingCommands: 0,
 });
 

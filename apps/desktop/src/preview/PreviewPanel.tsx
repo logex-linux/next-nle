@@ -94,6 +94,7 @@ export function PreviewPanel() {
   const drafts = useStore(app, (s) => s.drafts);
   const view = useStore(app, (s) => s.view);
   const selection = useStore(app, (s) => s.selection);
+  const qcHighlight = useStore(app, (s) => s.qcHighlight);
   const micros = useStore(playhead, (p) => p.micros);
   const playing = useStore(playhead, (p) => p.playing);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -167,6 +168,24 @@ export function PreviewPanel() {
             <div className="guide-safe" style={{ left: `${(safe.x / cw) * 100}%`, top: `${(safe.y / ch) * 100}%`, width: `${(safe.width / cw) * 100}%`, height: `${(safe.height / ch) * 100}%` }} />
           )}
           {view.grid && <div className="guide-grid" />}
+          {qcHighlight && qcHighlight.clipId === selection && (
+            <>
+              {qcHighlight.showSafe && (
+                <div className="guide-safe is-qc" style={{ left: `${(safe.x / cw) * 100}%`, top: `${(safe.y / ch) * 100}%`, width: `${(safe.width / cw) * 100}%`, height: `${(safe.height / ch) * 100}%` }} />
+              )}
+              {qcHighlight.rect && (
+                <div
+                  className="qc-box"
+                  style={{
+                    left: `${(qcHighlight.rect.x / cw) * 100}%`,
+                    top: `${(qcHighlight.rect.y / ch) * 100}%`,
+                    width: `${(qcHighlight.rect.width / cw) * 100}%`,
+                    height: `${(qcHighlight.rect.height / ch) * 100}%`,
+                  }}
+                />
+              )}
+            </>
+          )}
         </div>
       </div>
       {view.transition && <TransitionStrip />}
