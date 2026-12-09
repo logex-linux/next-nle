@@ -26,6 +26,12 @@ export type RpcMethod =
   | "motion.shots.list"
   | "motion.shots.get"
   | "motion.audit.run"
+  | "motion.composite.compile"
+  | "media.probe"
+  | "media.proxy.prepare"
+  | "media.cache.ingest"
+  | "media.export.start"
+  | "media.export.status"
   | "perception.analyze.frame"
   | "perception.anchors.list"
   | "perception.variants.evaluate"
@@ -59,7 +65,7 @@ export interface RpcError {
   };
 }
 export interface McpToolsetCatalog {
-  schemaVersion: "1.0.0";
+  schemaVersion: "1.0.0" | "1.1.0";
   serverName: "next-nle";
   serverVersion: string;
   tiers: TierPolicy;

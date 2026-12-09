@@ -15,7 +15,7 @@ export type I64Micros = string;
 export type Sha256 = string;
 
 export interface NextNleQualityAudit {
-  schemaVersion: "1.0.0";
+  schemaVersion: "1.0.0" | "1.1.0";
   auditId: string;
   projectId: string;
   revision: number;

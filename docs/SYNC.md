@@ -9,7 +9,7 @@ This log is the append-only handoff and approval record for Agents A, B, and C. 
 
 - Date: YYYY-MM-DD
 - Agent: A | B | C
-- Type: contract | implementation | quality | release | incident
+- Type: contract | architecture | implementation | quality | release | incident
 - Status: proposed | approved | rejected | merged | verified
 - Worktree / branch: <path> / <branch>
 - Base: <tag or SHA>
@@ -63,3 +63,245 @@ Ports are reservations for local development. Agents must not bind another agent
   - `cargo test --workspace` — exit 0 — 6 Rust tests passed across contracts and core; Tauri shell compiled.
   - `cargo clippy --offline --workspace --all-targets -- -D warnings` — exit 0 — no Clippy warnings.
 - Follow-ups: Agent A starts M1 in `feat/a-m1-core-media`; Agent B starts M1 in `feat/b-m1-ui-motion`; Agent C reviews both diffs and dual-platform CI before merge.
+
+## SYNC-20261208-C01 — A01 arbitration and v1.1 contract approval
+
+- Date: 2026-12-08
+- Agent: C
+- Type: contract
+- Status: approved
+- Worktree / branch: `/Users/jyxc-dz-0100191/非工作用途/1207vibemontage` / `main`
+- Base: `3aca0f2`
+- Contract version: `1.0.0` -> `1.1.0`
+- Summary: Arbitrate `SYNC-20261207-A01`; approve the backward-compatible v1.1 surface, reject silent `CommandClip` field loss, approve canonical lockfile integration, and conditionally approve non-loopback transport.
+
+### Decisions
+
+1. **approved — additive v1.1 fields, commands, and public RPC methods.**
+   - Project fields: `checkpoints`, clip `linkGroupId`, footage/audio `sourceOutMicros`, MG `anchorRefs`, and explicit MG `handoffIn` / `handoffOut`.
+   - Command bodies: `timeline.ripple_insert`, `timeline.ripple_remove`, `timeline.ripple_trim`, `checkpoints.upsert`, `checkpoints.remove`.
+   - Public RPC methods: `motion.composite.compile`, `media.probe`, `media.proxy.prepare`, `media.cache.ingest`, `media.export.start`, `media.export.status`.
+   - `schemaVersion` accepts `1.0.0` and `1.1.0`; all existing v1 positive and negative fixtures remain valid.
+2. **rejected — silent Rust `CommandClip` field loss; M1 rework required.**
+   - Rust `CommandClip` must map 1:1 to `command.schema.json`, preserve every schema-defined field and unknown extension fields, and omit absent optional fields instead of serializing `null`.
+   - The shared Rust contract on `main` now implements this requirement; Agent A must adopt it before M1 re-review.
+3. **approved — canonical root `Cargo.lock` integration.**
+   - Agent A may update the root `Cargo.lock` on its branch.
+   - Acceptance remains `cargo test --workspace --locked`; removing `--locked` is not permitted.
+4. **conditional — non-loopback transport.**
+   - Default listeners are loopback, Unix Socket, or Named Pipe only.
+   - Non-loopback listening requires explicit opt-in, is disabled by default, requires Token authentication, and must never default to `0.0.0.0`.
+
+### Compatibility and evidence
+
+- Breaking changes: none approved. Any future breaking field, command, method, or semantic change is rejected unless proposed as a new major contract version.
+- `npm run contracts:validate` — exit 0 — 5 schemas compiled; 12 valid fixtures passed; 3 invalid fixtures rejected; v1.0/v1.1 MCP coverage checks passed.
+- `npm run contracts:check` — exit 0 — generated TypeScript is fresh.
+- `npm run typecheck` — exit 0 — all TypeScript workspaces passed.
+- `npm test` — exit 0 — 11 Node tests passed.
+- `cargo fmt --all -- --check` — exit 0.
+- `cargo test --workspace --locked` — exit 0 — 8 Rust tests passed.
+- `cargo clippy --offline --workspace --all-targets -- -D warnings` — exit 0.
+
+### Follow-ups
+
+- Agent A adopts contract `1.1.0`, fixes `CommandClip` fidelity, integrates the root lockfile, implements the conditional transport policy, and reruns the full M1 gate.
+- Agent B may target the approved v1.1 fields and RPC methods; no frontend or motion-runtime changes are authorized by this arbitration entry.
+
+## DECISION-MACOS-ONLY — current platform scope
+
+- Date: 2026-12-08
+- Agent: C
+- Type: architecture
+- Status: approved
+- Worktree / branch: `/Users/jyxc-dz-0100191/非工作用途/1207vibemontage` / `main`
+- Base: `ad9ebc3`
+- Contract version: `1.1.0` unchanged
+- Summary: The current stage is macOS-only with Apple Silicon priority. Windows support and all Windows CI/build/test/packaging gates are paused until a future explicit migration decision supported by Windows real-hardware validation.
+
+### Binding decisions
+
+1. **Product and CI scope**
+   - The active desktop target is macOS with Tauri 2 and WKWebView.
+   - GitHub Actions retains one macOS job only; `windows-latest`, Windows build/test jobs, and Windows packaging gates are removed.
+   - Windows is not an acceptance target for M1–M4 in the current phase.
+2. **Preserved portability seams**
+   - `crates/nle-core` remains zero-UI and zero-OS-dependency.
+   - `packages/contracts/` remains pure data contract material with no macOS-specific types, so a future Windows port can reuse it without a contract fork.
+   - These preservation rules do not require Windows implementations, Named Pipe support, or cross-platform CI.
+3. **Agent A notification**
+   - Remove active Windows-specific code and dependencies from the macOS delivery, including Windows target configuration, `windows-sys`, Windows identity helpers, Named Pipe transport, Windows icons/packaging artifacts, and Windows-only tests.
+   - Keep macOS local IPC, Unix Socket/loopback transport, Tauri commands, and portable core/contract code.
+4. **Agent B notification**
+   - Focus on macOS desktop experience and WKWebView rendering behavior.
+   - Windows UI, Windows compatibility, and Windows-specific rendering work are out of scope.
+5. **Historical records**
+   - Earlier dual-platform and Named Pipe references in this log are preserved as history and are superseded by this decision for current work.
+
+### Evidence
+
+- `npm run contracts:validate` — exit 0 — 5 schemas compiled; 12 valid fixtures passed; 3 invalid fixtures rejected.
+- `npm run contracts:check` — exit 0 — generated TypeScript unchanged.
+- `npm run check:utf8` — exit 0 — 97 text files checked.
+- `npm run check:large-files` — exit 0 — no candidate file exceeded 10 MiB.
+- CI YAML parse — exit 0 — single `macos-latest` job, no matrix.
+- `git diff --check` — exit 0.
+
+### Follow-ups
+
+- Agent A applies the Windows removal to its active branch before the next M1 review.
+- Agent B continues macOS/WKWebView work without Windows compatibility tasks.
+- Agent C removes Windows acceptance gates from future reviews until a new architecture decision re-enables Windows.
+
+> Historical request below is preserved from the pre-arbitration worktree. Its pending decisions are superseded by the approved `SYNC-20261208-C01` above; it is not the current contract policy. The alternate-lockfile approach was unavailable and is superseded by canonical root lockfile integration.
+
+## SYNC-20261207-A01 — v1 gaps and Agent A implementation scope
+
+- Date: 2026-12-07
+- Agent: A
+- Type: contract
+- Status: proposed
+- Worktree / branch: `next-nle-backend` / `feat/a-m1-core-media`
+- Base: `88171e7` (`v0.1.0-contracts`)
+- Contract version: `1.0.0` -> unchanged pending C arbitration
+- Approval: pending Agent C; this entry does not approve a contract change.
+- Scope: core commands/transactions/history/variant evaluation; bounded FFmpeg/cache/composition/analysis; resident bridge, CLI/MCP and Tauri backend; benchmark and golden capture. No frontend, motion-runtime, shot defaults, shared-schema or governance-policy edits.
+- Invariants: UTF-8, project-relative POSIX paths, canonical i64 microsecond strings, deterministic core, one revision per outer command, no partial transactions, immutable shared preview/frame/export snapshot, explicit failures and measured evidence.
+- Requested arbitration:
+  1. `linkGroupId`, source-out interval, `AnchorRef`, anchor-bound MG, explicit `handoffIn/Out`, named checkpoints and ripple commands have no v1 fields/bodies. Do not invent persistent extensions; expose only compatible lower-level primitives until approval.
+  2. Rust `CommandClip` drops `playbackRate`, `gainDb`, `pan`, `transform`, subtitle `text/language/styleRef`, although insert-clip schema permits these properties. Rust optional fields serialize as null, violating schemas. Backend must preserve validated original JSON and consume approved definitions rather than silently lose fields.
+  3. Public RPC enum has no probe/proxy/cache-ingest/export/composite-tool methods. Native/backend Rust APIs may implement them; new public RPC names require C approval. An unsupported existing method must return an explicit error, never fabricated quality evidence.
+  4. Owned manifests need local crate dependency edges and an isolated benchmark target. Canonical root `Cargo.lock` belongs to C: A will generate an owned review lockfile using Cargo's alternate-lockfile option, leaving the root lock untouched. C must integrate this lockfile before locked CI/merge.
+  5. Cross-device raw TCP cannot safely carry bearer tokens without TLS. Only loopback token RPC over SSH/TLS tunnels will be offered; non-loopback plaintext binds are rejected.
+- Acceptance: fixture identity and rejection; transaction rollback/history/revision/patch/locked-track constraints; UTF-8/traversal/symlink confinement; exact frame selection and lossless RGBA cache/export parity; tool-tier/auth checks; Debug/Release and target-specific compilation; cold/warm p50/p95/p99, throughput and resource peaks.
+- Risks / non-goals: v1 does not encode linked/ripple dependencies or subtitle rasterization; no claim of 1080p60, HEVC-alpha, Whisper accuracy, native Windows boot or long-duration soak until exercised with fresh evidence.
+- Baseline: only contract smoke tests exist; toolchain and FFmpeg require explicit discovery. Offline Cargo default home lacks dependencies; bootstrap Cargo home will be checked next.
+- Follow-ups: C approves additive v1.1 fields/methods and shared lock; B supplies deterministic RGBA frames and render determinant digests; A records exact executable bindings and fresh evidence below.
+
+## SYNC-20261208-A02 — implemented M1 backend bindings (v1.1)
+
+- Agent: A; branch: `feat/a-m1-core-media`; arbitration: `SYNC-20261208-C01`.
+- Scope: backend-owned Rust, canonical root lockfile, tests and this integration record. No frontend, motion-runtime, shot-library or shared-contract edits.
+- Tauri v2 registers the commands below with `ManagedBackend`; every call uses `invoke(name, { input: DTO })`. DTO properties are camelCase; unknown properties are rejected. Time values are canonical **decimal strings**, never JSON numbers; revisions are nonnegative integers. `command` is the approved `EditorCommand` envelope, while batch `commands` are **CommandBody** objects, not envelopes.
+
+| Command | `input` DTO | Successful result |
+| --- | --- | --- |
+| `project_create` | `{projectRoot: string, project: Project}` | `{projectId, projectRoot, project, revision, saved: null, revisionEventEmitted}` |
+| `project_open` | `{projectRoot: string, locator: string}` | Same receipt, with `saved: {locator, contentHash}` |
+| `project_save` | `{locator, expectedRevision, expectedContentHash?: string}` | `{relativePath, contentHash, revision}` |
+| `get_snapshot` | `{variantId?: UUID}`; pass `{}` for base | `{project, revision, projectId, projectRoot}` |
+| `dispatch` | `{command: EditorCommand}` | `{commandResult: {event, revision}, revisionEventEmitted}` |
+| `dispatch_batch` | `{commandId: UUID, expectedRevision, commands: CommandBody[]}` | Same as dispatch; one all-or-nothing transaction/revision |
+| `undo` / `redo` | `{commandId: UUID, expectedRevision}` | Same as dispatch |
+| `media_probe` | `{locator}` | `{relativePath, contentHash, probe: MediaProbe, probeBackend}` |
+| `media_import_probe` | `{locator, assetId: UUID, kind: "footage"\|"audio"\|"image", commandId: UUID, expectedRevision}` | `{asset: Asset, probeBackend, commandResult, revisionEventEmitted}`; appends one asset atomically, does not insert a timeline clip |
+| `render_frame` | `{timeMicros: I64Micros, variantId?: UUID, canvasId?: UUID}` | `{revision, timeMicros, width, height, rgbaHash, rgbaLocator, rgbaBase64, colorSpace: "sRGB", alphaMode: "straight", pipeline: "preview-frame-export-shared"}` |
+| `start_exports` | `{expectedRevision, exports: ExportSpec[]}` | `{jobIds: string[], revision}` |
+| `job_status` | `{jobId}` | Job receipt described below |
+
+`ExportSpec = {locator, startMicros, endMicros, variantId?, canvasId?, voiceIntervals?: [{clipId, startMicros, endMicros}]}`. Export outputs must be confined `.mkv` locators; intervals must be positive, at most 300 seconds. Reference export is FFV1 + PCM, not a delivery-codec performance promise. `render_frame` returns straight RGBA8 in row-major order; base64 is bounded by the 16 MiB IPC budget. The hashed `.analysis/*.rgba` artifact is also retained locally.
+
+### State, persistence, errors and events
+
+- Native operations hold an active-session read lease until completion; project replacement cannot silently discard an in-flight edit. Creating/opening another project while the current project is unsaved is rejected. Save remembers the last persisted content hash; replacing a changed file requires the correct hash and fails with `SOURCE_CHANGED` otherwise. Opening another project creates a new project-scoped session; MG bindings/job-status/history are runtime state, not implicitly restored from disk. Wait for exports to finish before replacing a session.
+- Application/input failures reject with `{code: string, message: string, data: object, retryable: boolean}`. Revision conflicts preserve `data.expectedRevision`/`actualRevision`; failed transactions preserve `data.commandPath` and conflict coordinates. Missing outer `input` is a Tauri invocation/protocol error before the command runs. Event delivery failure never rolls back a committed mutation: inspect `revisionEventEmitted`, then resynchronize with `get_snapshot`.
+- `nle://revision`: `{projectId, revision, commandId: UUID|null, reason: "create"|"open"|"dispatch"|"import", event: {commandId, revision, commandType}|null}`. Listen before dispatch; identify the project and ignore stale revisions. Undo/Redo/outer batches emit one successful revision event; rejected mutations emit none.
+- `nle://job-progress`: `{jobId, projectId, revision, locator, state, phase, completedFrames, totalFrames, renderProgress, result?, error?}`. States: `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`; phases: `queued`, `starting`, `render`, `mixAudio`, `encode`, `complete`, `failed` (or `enqueue` on submission failure). Render counters count **actual rendered frames**; `renderProgress = completedFrames / totalFrames` is not encode/global completion. Query `job_status` after missed events. Result is the reference-export receipt; error is `{code,message}`. Two workers, maximum 16 pending jobs, maximum 64 retained receipts; expired/unknown jobs return `NOT_FOUND`. Observers run outside queue locks; observer panics are reported without destroying queryable status. Output reservations are case-folded and publication never overwrites an output that appeared concurrently.
+- Tool paths can be configured with `NLE_FFMPEG` / `NLE_FFPROBE`; otherwise discovery uses PATH and `/Applications/ffmpeg` on macOS. No media process starts for core-only health/edit/catalog operations. If ffprobe is unavailable, `probeBackend = "ffmpeg-diagnostic-degraded"`; this is explicitly degraded evidence, not ffprobe verification.
+
+### Approved public RPC additions and transport
+
+All public calls use `{jsonrpc:"2.0", id, method, params}` with strict per-method schemas from `nle-ctl --toolset full --catalog` / MCP `tools/list`:
+
+- `motion.composite.compile`: `{commandId, expectedRevision, recipe}` -> `{command, revision, executed:false}`. Recipes: `word_captions`, `arrange_beats`, `cut_pauses`, `instantiate_mg`; compilation is deterministic/read-only. Submit the returned command explicitly with `core.command.apply`.
+- `media.probe`: `{locator}`; `media.proxy.prepare`: `{locator, maxWidth?}` -> probe / proxy receipts.
+- `media.cache.ingest`: `{clipId, key, locator, expectedRevision, variantId?, video?}` -> `MgCache`. Key: `{shotId, sourceHash, props, viewport: CanvasSpec, seed, handoffIn, handoffOut, codec:"preferred"|"ffv1", fps}`. Raw input requires `.rgba` and full frame coverage; `video:true` decodes a transparent provider video. All clip/canvas/fps/handoff determinants and revision are checked before binding; a stale post-bake revision leaves an unbound artifact, not a stale active cache.
+- `media.export.start` / `media.export.status`: same params/results as their native counterparts.
+- Default transport is resident same-user Unix Socket / Windows Named Pipe, with bounded framed UTF-8 JSON. TCP requires a 32..128-character ASCII Token even on loopback. Non-loopback additionally requires `--allow-remote`; unspecified/wildcard/multicast addresses are always rejected. Raw TCP does **not** encrypt the Token: use an SSH/TLS tunnel on untrusted networks. Tokens are removed before dispatch and never returned by capability negotiation.
+
+### Fresh behavioral evidence (before final performance gates)
+
+- `cargo test --workspace --locked --features nle-media/external-tools,nle-bridge/external-tools,next-nle-desktop/external-tools -- --test-threads=1`: exit 0; contracts 6, native 7, bridge 13, core 19, media 8 = **53 tests**. Includes real hashed asset import, public probe/proxy/MG ingest/frame/export/status, rendered-frame progress, destination-race cleanup, lossless RGBA/FFV1 parity and exact PTS seek. Queue callback deadlock and native save/type bugs were reproduced with failing tests before repair.
+- Native Windows execution, Whisper accuracy, semantic detection, long-duration soak, hardware alpha codecs and 1080p60 playback are not established by these tests. Final measurements and target checks follow below.
+
+### Performance and platform receipt
+
+- Release `bench_perf` exited 0 on Apple M2 / 16 GiB / macOS 14.5. Full raw receipt: `tests/benchmarks/results/m1-macos-aarch64.json`; methodology and tail latency: `tests/benchmarks/results/README.md`; golden PNG: `tests/golden/m1-mg-frame.png`.
+- p95: CLI process-cold **3.718250 ms**, MCP process-cold **4.111917 ms**, resident Unix Socket RPC **0.048375 ms**, core batch100 **5.109583 ms**, IPC batch100 **6.652583 ms**, 1080p MG frame **10.882166 ms**. Cold p99/max remained **173.261750 / 176.261292 ms**; no outliers were dropped and OS caches were not flushed.
+- 60-frame 1080p FFV1 MG bake **2777.736833 ms**, **7.669401×** raw/encoded ratio. Export **3.59938775 s / 16.669502 fps** with **60/60 decoded hashes equal**; no 60 fps export claim. Parent peak RSS **151,781,376 B**, 20 ms sampled FD peak **12** over **16.604831 s**; not child-aggregate or soak evidence.
+- `cargo test --workspace --release --locked --features nle-media/external-tools,nle-bridge/external-tools,next-nle-desktop/external-tools -- --test-threads=1`: exit 0, **53 tests**. The initial bootstrap strip-debug warning was resolved for subsequent builds using the existing toolchain library path, not a source/profile workaround.
+- `cargo check --workspace --all-targets --target x86_64-pc-windows-gnu --locked`: exit 0, including native Tauri commands/tests and all CLI/benchmark targets. Fixed the Windows `OpenProcessToken` import to its actual `System::Threading` module. Added `icons/icon.ico` embedding the **unchanged existing** `icons/icon.png` pixels; no timeline, frontend or shot visual defaults changed. Installed the x64 GNU Rust target and MinGW resource/compiler tools locally to perform the check. This is cross-compilation, **not native Windows execution**.
+- `cargo build --workspace --target x86_64-pc-windows-gnu --locked` with `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc`: exit 0; linked the Windows x64 workspace executables, including desktop Tauri and CLI/MCP. No Windows execution is claimed.
+- Final required gates, in order, all exited 0: `cargo fmt --all -- --check`; `git diff --check`; `cargo test --workspace --locked` (**48 default tests**); `npm run contracts:validate` (**9 v1 + 3 v1.1 positives, 3 negatives, 5 schemas**); `cargo check -p next-nle-desktop --all-targets --locked`. `npm run contracts:check` also exited 0 with generated TypeScript unchanged.
+- Canonical root `Cargo.lock` is the only acceptance lockfile; the obsolete isolated lock/helper was removed. Generated caches/media/export spools remain outside the repository; only the small receipt and golden PNG are included.
+
+## SYNC-20261208-A03 — macOS-only backend cleanup
+
+- Date: 2026-12-08
+- Agent: A
+- Type: implementation
+- Status: verified
+- Worktree / branch: `../next-nle-backend` / `feat/a-m1-core-media`
+- Base: `68a460b5141a94edb9b263e1fba3c47badfaad11`
+- Contract version: `1.1.0` unchanged; no shared contract, frontend or motion/shot implementation changes.
+- Authority: the user's explicit macOS-only instruction and `DECISION-MACOS-ONLY` in `main` commit `a0e54093bdc0052b79dab6c38fb6657dc4fd229f`. That governance commit was published during cleanup and was read before submission. No governance edit or merge was fabricated.
+- Supersession: this entry retires the earlier dual-platform transport/build requirements in A01/A02; those entries remain historical evidence, not current supported-platform instructions.
+
+### Removed / retained
+
+- Deleted `crates/nle-bridge/src/windows_identity.rs` and `apps/desktop/src-tauri/icons/icon.ico`; removed Windows SID, Named Pipe endpoint/client/server, hidden-process flags, `.exe` lookup, NVENC/QSV/AMF selection and all owned Windows cfg branches.
+- Removed the direct `windows-sys` target dependency and its four Win32 feature groups. `cargo update --workspace --offline` upgraded zero packages and removed only the `nle-bridge -> windows-sys` lock edge.
+- Deleted the ignored stale `gen/schemas/windows-schema.json` and obsolete generated `tests/benchmarks/.tmp/workspace` mirror. Benchmark scripts/receipts no longer advertise unsupported-platform checks; historical macOS timings and hashes are unchanged, not remeasured.
+- `nle-core` remains pure Rust / OS-free. Removed device-name and trailing-dot/space portability restrictions; POSIX confinement, control-character, traversal and canonical wire validation remain. A new behavioral regression failed before the fix and now accepts valid host filenames.
+- Media and bridge have explicit macOS-only compile guards. Default IPC is same-user Unix Domain Socket with the existing permissions, framed UTF-8, limits and token-protected opt-in TCP policy unchanged. AsyncRead/AsyncWrite and immutable Frame/RenderSnapshot boundaries remain.
+- Preserved `/Applications/ffmpeg`, configured/PATH discovery, VideoToolbox with `-allow_sw 1`, native HEVC-alpha preference, ProRes 4444 / lossless alpha fallback, and the shared preview/frame/export reference pipeline. No new throughput claim is made.
+- Desktop build rejects unsupported target OS; bundle targets are only `app` / `dmg`, capabilities apply only to `macOS`. Tauri `app.windows` / capability `windows` are **application-window keys**, not Windows OS configuration, and remain untouched. Existing PNG/visual defaults and all 13 native commands/events are unchanged.
+- Upstream Tauri/Tokio cross-target lock entries are retained because Cargo resolves them for the canonical lock; they are not an owned implementation. The selected macOS graph has no Microsoft binding crates. Tauri's mandatory `tauri-winres 0.3.7` build-resource helper remains upstream; no fork/manual lock pruning was introduced.
+
+### Fresh macOS evidence
+
+- Required gates in order: `cargo fmt --all -- --check`; `git diff --check`; `cargo test --workspace --locked` (**49 tests**); `cargo check -p next-nle-desktop --all-targets --locked` — all exit 0.
+- Debug and Release full `external-tools` workspace suites — each exit 0, **54 tests**, including real hashed import, probe/proxy/cache/frame/status, asynchronous export cleanup/progress and exact RGBA/FFV1 parity.
+- `npm run contracts:validate` — exit 0; **9 v1 + 3 v1.1 positives / 3 negatives / 5 schemas**.
+- Owned source/dependency/test/config residual scan and selected macOS dependency graph checks passed. Fresh machine-readable receipt: `tests/benchmarks/results/macos-only-verification.json`.
+
+## SYNC-20261208-C02 — M1 backend merge and UTF-8 font gate approval
+
+- Date: 2026-12-08
+- Agent: C
+- Type: implementation
+- Status: approved
+- Worktree / branch: `/Users/jyxc-dz-0100191/非工作用途/1207vibemontage` / `main`
+- Base: `7b43684`
+- Contract version: `1.1.0` unchanged
+- Summary: Merge accepted Agent A M1 commit `aba4313` into `main`, tag the verified backend baseline, and approve Agent B's binary-font exception for the UTF-8 gate.
+
+### Backend merge
+
+- Merge commit: `a42272b6397d4ea4119445390ff6b43781d04d93` (`--no-ff`).
+- Tag: `v0.2.0-m1-backend` points at the merge commit.
+- Conflicts were limited to `docs/SYNC.md` and `tests/benchmarks/README.md`; resolution preserved both the macOS-only architecture decision and Agent A's historical A01/A02/A03 implementation records.
+- The active backend worktree was not modified; its uncommitted M2 changes remain outside this merge.
+
+### Post-merge gates
+
+- `cargo fmt --all -- --check` — exit 0.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` — exit 0.
+- `cargo test --workspace --locked` — exit 0 — 49 Rust tests passed.
+- `cargo test --workspace --locked --features nle-media/external-tools,nle-bridge/external-tools,next-nle-desktop/external-tools -- --test-threads=1` — exit 0 — 54 Rust tests passed.
+- `npm run contracts:check` — exit 0 — generated TypeScript unchanged.
+- `npm run contracts:validate` — exit 0 — 12 valid fixtures, 3 invalid fixtures rejected, 5 schemas compiled.
+- `npm run typecheck` / `npm test` — exit 0 — 11 Node tests passed.
+
+### UTF-8 font gate decision
+
+- **Decision:** approved.
+- Agent B's change adds `.woff`, `.woff2`, `.ttf`, and `.otf` to `scripts/check-utf8.mjs` binary extensions.
+- Rationale: bundled font files are binary and must not be decoded as UTF-8 text; the change preserves strict UTF-8 validation for all text files while preventing false failures on valid font assets.
+- The same change is applied on `main` by Agent C so Agent B can sync `main` without owning or re-editing the governance script.
+- Agent B's worktree was read only and was not modified.
+
+### Follow-ups
+
+- Agent B syncs the merged `main`, resolves the previously recorded v1.1 mock/type integration failures, commits the M1 frontend delivery, and requests final merge review.
+- M1 overall remains open only for Agent B; backend M1 is merged and tagged.

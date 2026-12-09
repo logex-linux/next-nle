@@ -18,12 +18,8 @@ env:
 
 jobs:
   validate:
-    name: ${{ matrix.os }} / rust + node + contracts
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
+    name: macOS / rust + node + contracts
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -67,7 +63,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Rust tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Rust clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings

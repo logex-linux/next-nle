@@ -1,4 +1,5 @@
-export const CONTRACT_VERSION = '1.0.0' as const;
+export const CONTRACT_VERSION = '1.1.0' as const;
+export const MIN_COMPATIBLE_CONTRACT_VERSION = '1.0.0' as const;
 
 export * from './generated/project';
 export type { NextNleProject as Project } from './generated/project';

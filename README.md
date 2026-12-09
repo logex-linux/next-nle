@@ -1,10 +1,10 @@
 # next-nle
 
-Cross-platform AI-native nonlinear editing and code-motion engine. The repository is a physically isolated monorepo: the Rust editing core, media pipeline, bridge, Tauri shell, motion runtime, and shot library evolve in parallel without sharing write ownership.
+macOS-first AI-native nonlinear editing and code-motion engine. The repository is a physically isolated monorepo: the Rust editing core, media pipeline, bridge, Tauri shell, motion runtime, and shot library evolve in parallel without sharing write ownership.
 
 ## Status
 
-- **M0 / v0.1.0-contracts**: repository governance, shared JSON Schemas, generated TypeScript contracts, Rust contract skeleton, dual-platform CI, milestone board, and isolated worktrees.
+- **M0 / v0.1.0-contracts**: repository governance, shared JSON Schemas, generated TypeScript contracts, Rust contract skeleton, macOS CI, milestone board, and isolated worktrees.
 - See [docs/BOARD.md](docs/BOARD.md) for milestone gates.
 - See [docs/SYNC.md](docs/SYNC.md) for cross-agent handoffs and contract approvals.
 
@@ -22,7 +22,7 @@ Cross-platform AI-native nonlinear editing and code-motion engine. The repositor
 | `packages/shot-library/` | B | Parameterized shot library and responsive templates |
 | `skills/vibe-motion-director/` | B, C review | External-agent director workflow and QC |
 | `tests/benchmarks/` | A + C | Performance baselines |
-| `tests/golden/` | A + C | Cross-platform pixel and parity regression |
+| `tests/golden/` | A + C | macOS pixel and parity regression |
 
 ## Prerequisites
 
@@ -36,10 +36,10 @@ Cross-platform AI-native nonlinear editing and code-motion engine. The repositor
 npm ci
 npm run check
 cargo fmt --all -- --check
-cargo test --workspace
+cargo test --workspace --locked
 ```
 
-`npm run check` verifies generated contract freshness, JSON Schema fixtures, UTF-8, large-file policy, TypeScript types, and Node tests. CI runs the same checks on macOS and Windows.
+`npm run check` verifies generated contract freshness, JSON Schema fixtures, UTF-8, large-file policy, TypeScript types, and Node tests. CI runs the same checks on macOS.
 
 ## Contract change rule
 

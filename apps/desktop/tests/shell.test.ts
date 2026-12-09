@@ -4,6 +4,6 @@ import { CONTRACT_VERSION } from '@next-nle/contracts';
 
 describe('desktop shell baseline', () => {
   it('loads the shared contract version', () => {
-    assert.equal(CONTRACT_VERSION, '1.0.0');
+    assert.equal(CONTRACT_VERSION, '1.1.0');
   });
 });

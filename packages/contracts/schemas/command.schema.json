@@ -14,6 +14,47 @@
       "maxLength": 20,
       "description": "Signed 64-bit integer microseconds encoded as a base-10 decimal string."
     },
+    "Rational": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["numerator", "denominator"],
+      "properties": {
+        "numerator": { "type": "integer" },
+        "denominator": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "NormalizedRect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "width": { "type": "number", "minimum": 0, "maximum": 1 },
+        "height": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "AnchorRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["anchorId"],
+      "properties": {
+        "anchorId": { "$ref": "#/definitions/Uuid" },
+        "offsetMicros": { "$ref": "#/definitions/I64Micros" },
+        "mode": { "enum": ["follow", "attach", "avoid"] }
+      }
+    },
+    "Checkpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "timeMicros"],
+      "properties": {
+        "id": { "$ref": "#/definitions/Uuid" },
+        "name": { "type": "string", "minLength": 1 },
+        "timeMicros": { "$ref": "#/definitions/I64Micros" },
+        "metadata": { "type": "object" }
+      }
+    },
     "ExpectedRevision": {
       "type": "integer",
       "minimum": 0,
@@ -56,11 +97,26 @@
         "startMicros": { "$ref": "#/definitions/I64Micros" },
         "durationMicros": { "$ref": "#/definitions/I64Micros" },
         "sourceInMicros": { "$ref": "#/definitions/I64Micros" },
+        "sourceOutMicros": { "$ref": "#/definitions/I64Micros" },
         "assetId": { "$ref": "#/definitions/Uuid" },
+        "playbackRate": { "$ref": "#/definitions/Rational" },
+        "gainDb": { "type": "number" },
+        "pan": { "type": "number", "minimum": -1, "maximum": 1 },
+        "transform": { "$ref": "#/definitions/NormalizedRect" },
+        "text": { "type": "string" },
+        "language": { "type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$" },
+        "styleRef": { "type": "string" },
+        "linkGroupId": { "$ref": "#/definitions/Uuid" },
         "shotId": { "type": "string", "minLength": 1 },
         "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "anchorRefs": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/AnchorRef" }
+        },
         "props": { "type": "object" },
         "handoff": { "type": "object" },
+        "handoffIn": { "type": "object" },
+        "handoffOut": { "type": "object" },
         "variantId": { "$ref": "#/definitions/Uuid" },
         "enabled": { "type": "boolean" }
       }
@@ -201,6 +257,56 @@
           "properties": {
             "type": { "const": "variants.remove" },
             "variantId": { "$ref": "#/definitions/Uuid" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "trackId", "clip"],
+          "properties": {
+            "type": { "const": "timeline.ripple_insert" },
+            "trackId": { "$ref": "#/definitions/Uuid" },
+            "clip": { "$ref": "#/definitions/Clip" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "trackId", "clipId"],
+          "properties": {
+            "type": { "const": "timeline.ripple_remove" },
+            "trackId": { "$ref": "#/definitions/Uuid" },
+            "clipId": { "$ref": "#/definitions/Uuid" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "trackId", "clipId", "edge", "timeMicros"],
+          "properties": {
+            "type": { "const": "timeline.ripple_trim" },
+            "trackId": { "$ref": "#/definitions/Uuid" },
+            "clipId": { "$ref": "#/definitions/Uuid" },
+            "edge": { "enum": ["in", "out"] },
+            "timeMicros": { "$ref": "#/definitions/I64Micros" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "checkpoint"],
+          "properties": {
+            "type": { "const": "checkpoints.upsert" },
+            "checkpoint": { "$ref": "#/definitions/Checkpoint" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "checkpointId"],
+          "properties": {
+            "type": { "const": "checkpoints.remove" },
+            "checkpointId": { "$ref": "#/definitions/Uuid" }
           }
         },
         {

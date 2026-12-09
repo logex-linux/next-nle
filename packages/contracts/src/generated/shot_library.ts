@@ -68,7 +68,7 @@ export interface QualityRequirements {
   finalFreezeFrame: true;
 }
 export interface ShotLibrary {
-  schemaVersion: "1.0.0";
+  schemaVersion: "1.0.0" | "1.1.0";
   name: string;
   version: string;
   /**

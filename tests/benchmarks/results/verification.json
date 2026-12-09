@@ -1,0 +1,29 @@
+{
+  "date": "2026-12-08",
+  "scopeNote": "Historical M1 macOS receipt; unsupported-platform gates retired by macOS-only switch. Fresh gates: macos-only-verification.json",
+  "branch": "feat/a-m1-core-media",
+  "contractVersion": "1.1.0",
+  "base": "6b2f828200f7b051584dc6a33296df09d148bbe2",
+  "orderedGates": [
+    {"command": "cargo fmt --all -- --check", "exitCode": 0},
+    {"command": "git diff --check", "exitCode": 0},
+    {"command": "cargo test --workspace --locked", "exitCode": 0, "testsPassed": 48},
+    {"command": "npm run contracts:validate", "exitCode": 0, "v1Positives": 9, "v11Positives": 3, "negativesRejected": 3, "schemas": 5},
+    {"command": "cargo check -p next-nle-desktop --all-targets --locked", "exitCode": 0}
+  ],
+  "additionalGates": [
+    {"command": "npm run contracts:check", "exitCode": 0, "generatedTypeScript": "unchanged"},
+    {"command": "cargo test --workspace --locked --features nle-media/external-tools,nle-bridge/external-tools,next-nle-desktop/external-tools -- --test-threads=1", "exitCode": 0, "testsPassed": 53},
+    {"command": "cargo test --workspace --release --locked --features nle-media/external-tools,nle-bridge/external-tools,next-nle-desktop/external-tools -- --test-threads=1", "exitCode": 0, "testsPassed": 53},
+    {"command": "cargo run -p nle-bridge --release --bin bench_perf --locked -- /tmp/next-nle-m1-release-20261208-a02", "exitCode": 0}
+  ],
+  "benchmark": "m1-macos-aarch64.json",
+  "golden": "tests/golden/m1-mg-frame.png",
+  "pixelParity": "60/60 reference export hashes equal decoded FFV1 frames",
+  "testCounts": {"default": {"contracts": 6, "native": 6, "bridge": 11, "core": 19, "media": 6}, "externalTools": {"contracts": 6, "native": 7, "bridge": 13, "core": 19, "media": 8}},
+  "nativeCommands": ["project_create", "project_open", "project_save", "get_snapshot", "dispatch", "dispatch_batch", "undo", "redo", "media_probe", "media_import_probe", "render_frame", "start_exports", "job_status"],
+  "events": ["nle://revision", "nle://job-progress"],
+  "limitations": ["FFmpeg diagnostic probe fallback, no real ffprobe", "No Whisper accuracy or semantic-model validation", "No long-duration soak or aggregate child resource peak", "No complex 1080p footage playback or general HEVC-alpha performance guarantee", "Reference export measured 16.669502 fps, not 60 fps"],
+  "environmentChanges": ["Used existing toolchain lib directory for LLVM dynamic-library lookup"],
+  "cleanup": ["Removed superseded isolated Cargo.lock and cargo_isolated.py", "Retained preservation stash; no push requested"]
+}

@@ -1,5 +1,7 @@
-use crate::common::{I64Micros, JsonObject, Uuid};
-use crate::project::{CueToSfx, SemanticAnchor, VariantOverlay};
+use crate::common::{I64Micros, JsonObject, Rational, Uuid};
+use crate::project::{
+    AnchorRef, Checkpoint, CueToSfx, NormalizedRect, SemanticAnchor, VariantOverlay,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -35,6 +37,21 @@ pub enum CommandBody {
     VariantsUpsert { variant: VariantOverlay },
     #[serde(rename = "variants.remove")]
     VariantsRemove { variant_id: Uuid },
+    #[serde(rename = "timeline.ripple_insert")]
+    TimelineRippleInsert { track_id: Uuid, clip: CommandClip },
+    #[serde(rename = "timeline.ripple_remove")]
+    TimelineRippleRemove { track_id: Uuid, clip_id: Uuid },
+    #[serde(rename = "timeline.ripple_trim")]
+    TimelineRippleTrim {
+        track_id: Uuid,
+        clip_id: Uuid,
+        edge: RippleEdge,
+        time_micros: I64Micros,
+    },
+    #[serde(rename = "checkpoints.upsert")]
+    CheckpointsUpsert { checkpoint: Checkpoint },
+    #[serde(rename = "checkpoints.remove")]
+    CheckpointsRemove { checkpoint_id: Uuid },
     #[serde(rename = "history.undo")]
     HistoryUndo,
     #[serde(rename = "history.redo")]
@@ -50,6 +67,13 @@ pub enum CommandBody {
 #[serde(rename_all = "snake_case")]
 pub enum TransactionMode {
     AllOrNothing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RippleEdge {
+    In,
+    Out,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -87,14 +111,48 @@ pub struct CommandClip {
     pub name: String,
     pub start_micros: I64Micros,
     pub duration_micros: I64Micros,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_in_micros: Option<I64Micros>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_out_micros: Option<I64Micros>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playback_rate: Option<Rational>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain_db: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transform: Option<NormalizedRect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_group_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_refs: Option<Vec<AnchorRef>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub props: Option<JsonObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<JsonObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff_in: Option<JsonObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff_out: Option<JsonObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    #[serde(flatten)]
+    pub extra: JsonObject,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

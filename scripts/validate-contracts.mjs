@@ -14,9 +14,12 @@ const schemaForFixture = {
   'quality-audit': 'quality-audit.schema.json',
   'command-error': 'command.schema.json',
   'command-history': 'command.schema.json',
+  'command-v11': 'command.schema.json',
   'rpc-request': 'rpc-mcp.schema.json',
   'rpc-response': 'rpc-mcp.schema.json',
+  'rpc-catalog-v11': 'rpc-mcp.schema.json',
   'rpc-catalog': 'rpc-mcp.schema.json',
+  'project-v11': 'project.schema.json',
   project: 'project.schema.json',
   command: 'command.schema.json',
   shot: 'shot-library.schema.json',
@@ -122,18 +125,25 @@ for (const shot of library.shots) {
 }
 console.log(`PASS shot-library.json -> shot-library.schema.json (${shotIds.length} shots)`);
 
-const rpcCatalog = JSON.parse(await readFile(path.join(fixtureDir, 'rpc-catalog.valid.json'), 'utf8'));
-for (const tool of rpcCatalog.tools) {
-  if (!rpcCatalog.tiers[tool.tier].includes(tool.method)) {
-    throw new Error(`MCP tool ${tool.name} method ${tool.method} is missing from tier ${tool.tier}`);
-  }
-}
 const rpcSchema = JSON.parse(await readFile(path.join(schemaDir, 'rpc-mcp.schema.json'), 'utf8'));
 const allMethods = rpcSchema.definitions.RpcMethod.enum;
-if (rpcCatalog.tiers.full.length !== allMethods.length || !allMethods.every((method) => rpcCatalog.tiers.full.includes(method))) {
-  throw new Error('MCP full tier must expose every RPC method exactly once');
+const v1Catalog = JSON.parse(await readFile(path.join(fixtureDir, 'rpc-catalog.valid.json'), 'utf8'));
+const v11Catalog = JSON.parse(await readFile(path.join(fixtureDir, 'rpc-catalog-v11.valid.json'), 'utf8'));
+const v1Methods = v1Catalog.tiers.full;
+for (const catalog of [v1Catalog, v11Catalog]) {
+  for (const tool of catalog.tools) {
+    if (!catalog.tiers[tool.tier].includes(tool.method)) {
+      throw new Error(`MCP tool ${tool.name} method ${tool.method} is missing from tier ${tool.tier}`);
+    }
+  }
 }
-console.log('PASS MCP tool tier consistency and full-method coverage');
+if (v1Catalog.tiers.full.length !== v1Methods.length || !v1Methods.every((method) => v1Catalog.tiers.full.includes(method))) {
+  throw new Error('MCP v1.0 full tier must preserve the complete v1 method set');
+}
+if (v11Catalog.tiers.full.length !== allMethods.length || !allMethods.every((method) => v11Catalog.tiers.full.includes(method))) {
+  throw new Error('MCP v1.1 full tier must expose every RPC method exactly once');
+}
+console.log('PASS MCP v1.0 compatibility and v1.1 full-method coverage');
 
 const audit = JSON.parse(await readFile(path.join(fixtureDir, 'quality-audit.valid.json'), 'utf8'));
 for (const window of audit.motionWindows) {

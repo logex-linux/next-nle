@@ -6,11 +6,11 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 | Milestone | Outcome | Agent A | Agent B | Agent C acceptance |
 |---|---|---|---|---|
-| M0 | Repository, contracts, CI, isolation | Crate boundaries and Rust contract consumers | Package boundaries and deterministic input model | Governance, five schemas, generated types, fixtures, dual CI, tagged baseline, worktrees |
-| M1 | Minimal live-action + MG closed loop | Project load/save, command bus, probe/proxy, RPC, Tauri commands | Desktop shell, timeline preview, deterministic frame render, starter shots | Contract fidelity, atomicity, parity, determinism, dual-platform green, quality audit |
+| M0 | Repository, contracts, CI, isolation | Crate boundaries and Rust contract consumers | Package boundaries and deterministic input model | Governance, five schemas, generated types, fixtures, macOS CI, tagged baseline, worktrees |
+| M1 | Minimal live-action + MG closed loop | Project load/save, command bus, probe/proxy, RPC, Tauri commands | Desktop shell, timeline preview, deterministic frame render, starter shots | Contract fidelity, atomicity, parity, determinism, macOS green, quality audit |
 | M2 | Vibe Motion engine and shot library | Render cache and export integration | Full motion runtime, responsive templates, library coverage, director skill | No randomness/clock reads, continuous handoff, library-first, evidence completeness |
 | M3 | Perception, anchors, variants | Perception pipeline, anchor storage, variant evaluation/rebase | Anchor-aware UI, variant controls, adaptive motion | Confidence/bounds validity, conflict handling, deterministic variant output |
-| M4 | Performance and dual-platform release | Codec/render optimization, benchmark harness, packaging | UI performance, startup, large-project behavior | p95 budgets, golden parity, dual release candidates, security and rollback review |
+| M4 | Performance and macOS release | Codec/render optimization, benchmark harness, packaging | UI performance, startup, large-project behavior | p95 budgets, golden parity, macOS release candidate, security and rollback review |
 
 ## M0 — Foundation
 
@@ -34,20 +34,150 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 - [x] `CONSTITUTION.md` and ownership matrix.
 - [x] Five v1 JSON Schemas with positive/negative fixtures.
 - [x] Generated TypeScript and manually aligned Rust types.
-- [x] Dual-platform CI template.
+- [x] macOS CI template.
 - [x] `docs/BOARD.md` and `docs/SYNC.md`.
 - [x] Baseline validation, commit, tag, and worktrees.
 
 ### Exit gate
 
 - `npm run check` passes.
-- `cargo fmt --all -- --check` and `cargo test --workspace` pass on macOS and Windows.
+- `cargo fmt --all -- --check` and `cargo test --workspace --locked` pass on macOS.
 - Baseline commit is tagged `v0.1.0-contracts`.
 - Both M1 worktrees exist, are clean, and point at the tagged baseline.
 
 ## M1 — Minimal closed loop
 
-**Status:** `planned`
+**Status:** `blocked`
+
+### Agent C initial acceptance review — 2026-12-08
+
+**Historical verdict:** rejected for merge at that time. This review is superseded by the re-acceptance review below.
+
+#### Passed checks
+
+- Boundary check: 0 changes under `apps/desktop/src/`, `packages/motion-engine/`, or `packages/shot-library/`.
+- `npm run contracts:validate` — exit 0 — 5 schemas compiled; 9 valid fixtures passed; 3 invalid fixtures rejected; path/tier/motion-window semantic checks passed.
+- Isolated `cargo test --workspace --exclude nle-bridge --offline` — exit 0 — 23 Rust tests passed across contracts, core, and media.
+- `cargo test -p nle-bridge --lib --offline` — exit 0 — bridge library compiled; 0 unit tests.
+- `cargo bench -p nle-core --bench core_perf --offline` — exit 0 — macOS aarch64 release, 200 samples: p50 `4.650958 ms`, p95 `4.985167 ms`, p99 `5.139292 ms`, max `5.337542 ms` for 100-command transaction batches.
+
+#### Blocking findings
+
+1. **Delivery is not committed or clean.**
+   - `git status --short --branch` — 36 dirty/untracked entries in `../next-nle-backend`.
+   - `git rev-list --count main..feat/a-m1-core-media` — `0`; the branch has no commits ahead of `main`.
+   - `git diff main...feat/a-m1-core-media --stat` — empty; there is no reviewable branch diff to merge.
+2. **Canonical Rust gate fails on lockfile drift.**
+   - `cargo test --workspace --locked` — exit 101 — Cargo cannot update `Cargo.lock` because manifests changed and the canonical lockfile is stale.
+   - Agent A supplied `tests/benchmarks/Cargo.lock`, but it is untracked and not integrated into the root lockfile.
+3. **Full workspace does not compile.**
+   - Isolated `cargo test --workspace` — exit 101.
+   - `tests/benchmarks/bench_perf.rs:25` — `MgCache` has no field `rgba_relative_path`.
+   - `crates/nle-bridge/src/bin/nle_ctl.rs:17` — `analyze_audio` called with 2 arguments; signature requires 4.
+4. **Required benchmark cannot run.**
+   - `cargo run --release -p nle-bridge --bin bench_perf --offline -- /tmp/next-nle-bench-perf-output` — exit 101 at the same `rgba_relative_path` compile error.
+   - No `bench_perf` performance report was produced; only the separate `core_perf` result above is available.
+5. **Formatting / diff hygiene fails.**
+   - `cargo fmt --all -- --check` — exit 1 — formatting diffs in `crates/nle-media/src/stream.rs`, `crates/nle-media/tests/e2e.rs`, `tests/benchmarks/fixtures.rs`, `tests/benchmarks/bench_perf.rs`, and related benchmark files.
+   - `git diff --check` — exit 2 — new blank line at EOF in `crates/nle-bridge/Cargo.toml`, `crates/nle-core/Cargo.toml`, `crates/nle-media/Cargo.toml`, and `docs/SYNC.md`.
+6. **Tauri M1 deliverable is absent.**
+   - `git status --short -- apps/desktop/src-tauri` — 0 changes; no Tauri Command/IPC implementation was delivered.
+7. **Contract arbitration remains open.**
+   - `packages/contracts/` is unchanged, but Agent A's `docs/SYNC.md` entry `SYNC-20261207-A01` is `proposed` with C approval pending.
+   - Open items: v1.1 fields/bodies, Rust `CommandClip` field preservation, new public RPC methods, root lockfile integration, and non-loopback transport policy.
+
+#### Required before re-review
+
+- Commit the complete M1 change set on `feat/a-m1-core-media` with a clean worktree.
+- Integrate a canonical root `Cargo.lock` and pass `cargo test --workspace --locked`.
+- Fix all compile, formatting, and diff-check failures.
+- Make `bench_perf` compile and produce a fresh performance report.
+- Deliver the Tauri Command/IPC changes required by M1.
+- Resolve or explicitly defer each `SYNC-20261207-A01` arbitration item with Agent C approval.
+
+### Agent C re-acceptance review — 2026-12-08 (`68a460b`)
+
+**Verdict:** blocked; not merged. `main` remains at `6b2f828`; no `v0.2.0-m1-backend` tag and no M2 backend branch were created.
+
+#### Passed checks
+
+- Branch hygiene: `feat/a-m1-core-media` is clean, 1 commit ahead of `main`, 0 behind; parent is `6b2f828`.
+- Boundary check: 0 changes under `apps/desktop/src/`, `packages/motion-engine/`, or `packages/shot-library/`; 0 shared-contract edits.
+- `git diff --check main...HEAD` — exit 0.
+- `npm run contracts:check` — exit 0; generated TypeScript unchanged.
+- `npm run contracts:validate` — exit 0 — 5 schemas, 12 valid fixtures, 3 invalid fixtures rejected.
+- `npm run typecheck` / `npm test` — exit 0 — 11 Node tests passed.
+- `cargo fmt --all -- --check` — exit 0.
+- `cargo test --workspace --locked` — exit 0 — 48 default Rust tests passed.
+- `cargo test --workspace --locked --features nle-media/external-tools,nle-bridge/external-tools,next-nle-desktop/external-tools -- --test-threads=1` — exit 0 — 53 Rust tests passed, including real FFmpeg probe/proxy/cache/export parity and Tauri native command tests.
+- `cargo build --release --workspace --locked` — exit 0.
+- Fresh `bench_perf` run — exit 0 on macOS aarch64 release:
+  - core batch100 p50 `5.069375 ms`, p95 `5.347208 ms`, p99 `5.417583 ms`;
+  - resident RPC p95 `0.075875 ms`; IPC batch100 p95 `7.117791 ms`;
+  - 1080p60 MG frame p95 `11.836125 ms`, p99 `12.580541 ms`;
+  - 60-frame 1080p FFV1 bake `3115.216292 ms`, raw/encoded `7.901922×`;
+  - export `3.892402417 s` / `15.414645 fps`, `60/60` decoded hashes equal;
+  - parent peak RSS `141,000,704 B`, sampled FD peak `12`.
+- Tauri Command/IPC surface is present and documented in `SYNC-20261208-A02`: project create/open/save/snapshot, dispatch/batch/undo/redo, media probe/import, render frame, export start/status, plus `nle://revision` and `nle://job-progress` events.
+
+#### Blocking finding
+
+1. **Required Clippy gate fails.**
+   - `cargo clippy --workspace --all-targets --locked -- -D warnings` — exit 101.
+   - `crates/nle-media/src/analysis.rs:323` — `double_ended_iterator_last` (`.last()` on `DoubleEndedIterator`).
+   - `crates/nle-media/src/analysis.rs:379` — `needless_range_loop`.
+   - `crates/nle-media/src/ffmpeg.rs:595` — `trim_split_whitespace`.
+   - `crates/nle-media/src/ffmpeg.rs:626` — `manual_range_contains`.
+   - `crates/nle-media/src/stream.rs:156` — `too_many_arguments` (8/7).
+   - The same five lints fail with external-tool features enabled. CI runs Clippy with `-D warnings`, so this is a merge blocker.
+
+#### Required before merge
+
+- Fix the five Clippy findings without weakening or allow-listing the lints.
+- Rerun `cargo clippy --workspace --all-targets --locked -- -D warnings` and the full M1 gate on a clean commit.
+
+### Agent C combined A/B M1 acceptance — 2026-12-08
+
+**Overall verdict:** Agent A M1 is merged into `main` and tagged `v0.2.0-m1-backend`; Agent B M1 UI/runtime gates pass on its working tree, but B is not merge-ready. M1 overall remains `blocked` pending B integration.
+
+#### Agent A — functional acceptance: PASS; merged
+
+- Reviewed clean M1 commit `aba4313` from a separate archive; active backend worktree is on `feat/a-m2-engine-hardening` with 17 uncommitted M2 entries, which were not included in M1 acceptance and were not modified.
+- Boundary check: 0 changes under `apps/desktop/src/`, `packages/motion-engine/`, or `packages/shot-library/`; 0 shared-contract edits.
+- macOS-only cleanup present: no owned `windows-sys`, Named Pipe, Windows identity helper, Windows cfg, or Windows packaging target; Tauri bundle targets are `app` / `dmg`.
+- `cargo fmt --all -- --check` — exit 0.
+- `cargo test --workspace --locked` — exit 0 — 49 default Rust tests passed.
+- Debug and Release `external-tools` workspace suites — exit 0 — 54 tests each, including real FFmpeg probe/proxy/cache/frame/export parity and Tauri native command tests.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` — exit 0; previous five Clippy blockers are resolved.
+- `npm run contracts:check` / `npm run contracts:validate` — exit 0 — 12 valid fixtures, 3 invalid fixtures rejected.
+- Fresh `bench_perf` — exit 0 on macOS aarch64 release:
+  - core batch100 p50 `4.900833 ms`, p95 `5.430542 ms`, p99 `5.710208 ms`;
+  - resident RPC p95 `0.066042 ms`; IPC batch100 p95 `7.073166 ms`;
+  - 1080p60 MG frame p95 `11.484125 ms`, p99 `12.537625 ms`;
+  - 60-frame 1080p FFV1 bake `2756.386459 ms`, raw/encoded `7.901922×`;
+  - export `3.504947584 s` / `17.118658 fps`, `60/60` decoded hashes equal;
+  - parent peak RSS `148,881,408 B`, sampled FD peak `12`.
+- Merged into `main` with `--no-ff` as `a42272b6397d4ea4119445390ff6b43781d04d93`; tag `v0.2.0-m1-backend` points at that merge commit.
+- Post-merge `main` gates all pass: `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo test --workspace --locked` (49 tests); external-tools suite (54 tests); contract validation (12 positive / 3 negative / 5 schemas); generated TypeScript freshness; TypeScript typecheck; 11 Node tests.
+
+#### Agent B — functional UI/runtime acceptance: PASS on working tree; merge readiness: BLOCKED
+
+- Working tree contains the M1 implementation but has **0 commits ahead of `main`**, **48 dirty/untracked entries**, and is **4 commits behind `main`**.
+- No A-owned or shared-contract changes; one C-owned script change (`scripts/check-utf8.mjs`) adds font binary extensions and requires formal C review/recording.
+- On the delivered working tree: `npm run check` — exit 0 — 9 v1 fixtures + 3 rejected, 216 UTF-8 files, 75 determinism files, 4 workspaces typechecked, **67 Node tests passed**.
+- `npm run build --workspace @next-nle/desktop` — exit 0; Vite production build completed with bundled fonts.
+- Headless Chromium capture — exit 0 — 9 screenshots across 16:9, 9:16, light/dark, inspector, handoff, jobs, shot library, and undo; visual smoke review found no blocking layout failure.
+- Mock interaction check: insert/undo clip count `36 -> 37 -> 36`.
+- Integration with current `main` v1.1 contracts fails:
+  - `apps/desktop/src/bridge/mock-bridge.ts:108` — `mutate()` switch is non-exhaustive for approved v1.1 `CommandBody` variants, causing TS2366.
+  - `apps/desktop/tests/shell.test.ts:7` — still expects contract `1.0.0`; current shared contract is `1.1.0`.
+- B must commit, sync with `main`, resolve v1.1 integration, and record the handoff before merge review.
+
+#### Current decision
+
+- **Agent A:** M1 backend merged into `main` at `a42272b` and tagged `v0.2.0-m1-backend`.
+- **Agent B:** M1 UI/runtime functionality accepted on the working tree; merge blocked by uncommitted delivery, stale base, and v1.1 integration failures.
+- **M1 overall:** remains `blocked` only on Agent B commit/sync/integration; backend M1 is closed.
 
 ### Agent A — precise acceptance gates
 
@@ -56,14 +186,14 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 3. **Transactions:** `transaction.apply` commits all bodies or none; failure leaves project state, revision, and external side effects unchanged.
 4. **Undo/Redo:** successful commands are invertible; Undo/Redo pass revision checks and produce deterministic state.
 5. **Core purity:** `nle-core` has no Tauri, DOM, renderer, or OS media dependency.
-6. **Media:** probe at least one H.264/AAC MP4 and one image; generate a proxy/transcode through a cross-platform capability-selected path; persist only relative paths.
+6. **Media:** probe at least one H.264/AAC MP4 and one image; generate a proxy/transcode through a macOS capability-selected path; persist only relative paths.
 7. **Bridge:** expose `core.health`, `core.project.open/get`, `core.command.apply/undo/redo`, `core.timeline.inspect`, and `motion.preview.frame`; enforce `core/motion/full` tool filtering.
-8. **Tauri:** native shell boots on macOS Apple Silicon and Windows x64; native health command returns contract version.
+8. **Tauri:** native shell boots on macOS Apple Silicon; native health command returns contract version.
 9. **Tests:** focused Rust tests cover round-trip, conflict, transaction rollback, Undo/Redo, path rejection, and tier filtering.
 
 ### Agent B — precise acceptance gates
 
-1. **Shell:** Tauri frontend builds and boots on macOS and Windows; it can display project metadata and a timeline preview without owning native media logic.
+1. **Shell:** Tauri frontend builds and boots on macOS with WKWebView; it can display project metadata and a timeline preview without owning native media logic.
 2. **Shared render entry:** preview, single-frame inspection, and export call one deterministic render function.
 3. **Determinism:** identical `frame/fps/props/viewport/seed/handoff` produces identical serialized output and hash; tests cover changed inputs.
 4. **Banned APIs:** motion render paths contain no `Math.random`, `Date.now`, `new Date`, system-clock reads, or unseeded randomness.
@@ -83,11 +213,11 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 - No render path using randomness or wall-clock time.
 - No separate preview/export renderer.
 - No quality audit with failed or missing error-severity evidence.
-- Both macOS and Windows CI jobs must pass.
+- macOS CI must pass.
 
 ### Exit evidence
 
-- Dual-platform CI run linked in `docs/SYNC.md`.
+- macOS CI run linked in `docs/SYNC.md`.
 - Contract validation and generated freshness receipts.
 - Rust and Node test receipts.
 - M1 quality audit with artifact hashes.
@@ -125,7 +255,7 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 ### Agent A
 
-- Cross-platform perception pipeline with confidence and normalized bounds.
+- macOS perception pipeline with confidence and normalized bounds.
 - Semantic anchor persistence and query.
 - Cue-to-SFX suggestion/ linking.
 - Variant overlay evaluation, conflict detection, and rebase.
@@ -143,16 +273,16 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 - Confidence and bounds validate against contracts.
 - Variant application is atomic and revision-safe.
 - UI cannot silently alter perception truth.
-- Cross-platform perception differences are documented and tested.
+- macOS capability and fallback behavior is documented and tested.
 
-## M4 — Performance and dual-platform release
+## M4 — Performance and macOS release
 
 **Status:** `planned`
 
 ### Agent A
 
 - Benchmark harness for probe, proxy, playback, command apply, render, and export.
-- p50/p95/p99 and peak-memory baselines on macOS Apple Silicon and Windows x64.
+- p50/p95/p99 and peak-memory baselines on macOS Apple Silicon.
 - Hardware capability matrix and fallback verification.
 - Signed/notarized release candidates as applicable.
 
@@ -167,5 +297,5 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 - No regression beyond approved budgets without explicit waiver.
 - Golden comparisons include tolerance and platform notes.
 - Security, privacy, and rollback review pass.
-- Both release candidates install, launch, and complete the M1 smoke flow.
+- The macOS release candidate installs, launches, and completes the M1 smoke flow.
 - Final tag points at a clean, validated commit.

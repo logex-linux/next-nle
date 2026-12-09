@@ -4,7 +4,7 @@ This constitution is binding for Agent A (backend/media), Agent B (UI/motion), a
 
 ## 1. Mission and precedence
 
-`next-nle` is a cross-platform AI-native nonlinear editing and code-motion engine. The product combines a native high-performance live-action NLE with a deterministic Vibe Motion system.
+`next-nle` is a macOS-first AI-native nonlinear editing and code-motion engine. The current product target is macOS on Apple Silicon, combining a native high-performance live-action NLE with a deterministic Vibe Motion system. Windows support is paused until a future explicit migration decision backed by Windows real-hardware validation.
 
 When guidance conflicts, the order is:
 
@@ -13,16 +13,18 @@ When guidance conflicts, the order is:
 3. Milestone acceptance gates in `docs/BOARD.md`.
 4. Local implementation preferences.
 
-## 2. Day-1 cross-platform iron rules
+## 2. Day-1 macOS-only iron rules
 
-1. **macOS Apple Silicon and Windows x64 are first-class release targets.** A feature is not complete if it works on only one target.
-2. Tauri 2 is the only supported desktop shell. Do not introduce a proprietary UI framework that cannot target both macOS and Windows.
-3. Never hardcode absolute platform paths. Use platform path APIs at runtime; persist only project-relative POSIX paths in contracts.
-4. Reject absolute paths, Windows drive paths, UNC paths, and `..` traversal at trust boundaries.
-5. Treat paths as case-sensitive in contracts even when the host filesystem is case-insensitive.
-6. Source, fixtures, logs, and persisted metadata are UTF-8. Runtime media may use platform-native formats.
-7. Shell commands in scripts and CI must be cross-platform or explicitly scoped to one OS.
-8. Hardware acceleration and codec capabilities must be feature-detected; a capability difference must produce a documented fallback, not a platform-specific contract fork.
+1. **The current release target is macOS only, with Apple Silicon first.** Windows implementation, Named Pipe transport, Windows CI, Windows packaging, and Windows acceptance gates are suspended until a future explicit migration decision.
+2. Tauri 2 is the only supported desktop shell and must target macOS with WKWebView. Do not introduce a proprietary UI framework or Windows compatibility layer.
+3. `crates/nle-core` must remain zero-UI and zero-OS-dependency. `packages/contracts/` must remain pure data contracts with no macOS-specific types, so a future Windows port can reuse them without a contract fork.
+4. Use macOS path APIs at runtime and persist only project-relative POSIX paths in contracts. Reject absolute paths, parent traversal, control characters, and non-POSIX separators at trust boundaries.
+5. Treat contract paths as case-sensitive even when the macOS filesystem is case-insensitive.
+6. Source, fixtures, logs, and persisted metadata are UTF-8. Runtime media may use macOS-native formats.
+7. Scripts and CI may target macOS only; cross-platform script portability is not a current gate.
+8. Hardware acceleration and codec capabilities must be feature-detected on macOS. Capability differences must produce a documented fallback, not a contract fork.
+9. Agent A must remove active Windows-specific code and dependencies from the macOS delivery, including Windows targets, Named Pipe support, Windows identity helpers, and Windows packaging artifacts. Portable core and contract code must be preserved.
+10. Agent B must focus on the macOS desktop experience and WKWebView rendering behavior; Windows UI and compatibility work are out of scope.
 
 ## 3. Data and editing iron rules
 
@@ -56,14 +58,14 @@ When guidance conflicts, the order is:
 |---|---:|---:|---:|---|
 | `packages/contracts/` | Request / consume | Request / consume | Approve / edit | Any change requires prior `docs/SYNC.md` entry and C approval |
 | `crates/nle-core/` | Own | No | Review | No UI, Tauri, DOM, or OS media dependencies |
-| `crates/nle-media/` | Own | No | Review | Cross-platform capability detection and relative paths |
-| `crates/nle-bridge/` | Own | Consume | Review | JSON-RPC/MCP surface must match contract |
-| `apps/desktop/src-tauri/` | Own | No | Review | Native commands, security, IPC |
-| `apps/desktop/src/` | No | Own | Review | UI and interaction only |
+| `crates/nle-media/` | Own | No | Review | macOS capability detection and relative paths |
+| `crates/nle-bridge/` | Own | Consume | Review | JSON-RPC/MCP surface must match contract; macOS local IPC only |
+| `apps/desktop/src-tauri/` | Own | No | Review | macOS native commands, security, WKWebView integration |
+| `apps/desktop/src/` | No | Own | Review | macOS UI and interaction only |
 | `packages/motion-engine/` | Consume | Own | Review | Deterministic shared render entry |
 | `packages/shot-library/` | Consume | Own | Review | Schema-valid shots and QC evidence |
 | `skills/vibe-motion-director/` | No | Own | Approve | C reviews workflow and QC normative language |
-| `tests/benchmarks/` | Own cases | Provide motion cases | Own policy | Baselines require dual-platform evidence |
+| `tests/benchmarks/` | Own cases | Provide motion cases | Own policy | Baselines require macOS Apple Silicon evidence |
 | `tests/golden/` | Own capture | Provide motion cases | Own policy | Expectations may not be silently regenerated |
 | `.github/workflows/` | Propose | Propose | Own | CI gates cannot be weakened without C approval |
 | `CONSTITUTION.md`, `docs/BOARD.md`, `docs/SYNC.md` | Consult | Consult | Own | Governance changes require C approval |
@@ -86,7 +88,7 @@ Shared files are serialized through Agent C. Physical worktree isolation reduces
 2. Agent A works in `feat/a-m1-core-media`; Agent B works in `feat/b-m1-ui-motion` for M1.
 3. Each worktree starts from a named baseline and has a disjoint write set.
 4. No agent commits directly to `main`.
-5. A merge requires: passing dual-platform CI, contract freshness, schema validation, focused tests, quality evidence, ownership review, and Agent C approval.
+5. A merge requires: passing macOS CI, contract freshness, schema validation, focused tests, quality evidence, ownership review, and Agent C approval.
 6. Contract changes additionally require the approval record in `docs/SYNC.md`.
 7. Performance or golden-expectation changes require before/after evidence and an explicit rationale.
 8. Conflicts are resolved deliberately; never accept a whole worktree diff without inspection.
