@@ -47,7 +47,7 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 ## M1 — Minimal closed loop
 
-**Status:** `blocked`
+**Status:** `completed`
 
 ### Agent C initial acceptance review — 2026-12-08
 
@@ -138,7 +138,7 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 ### Agent C combined A/B M1 acceptance — 2026-12-08
 
-**Overall verdict:** Agent A M1 is merged into `main` and tagged `v0.2.0-m1-backend`; Agent B M1 UI/runtime gates pass on its working tree, but B is not merge-ready. M1 overall remains `blocked` pending B integration.
+**Overall verdict:** Agent A M1 and Agent B M1 are merged into `main`; integrated contract, Node, Rust, and real Tauri macOS build/bundle gates pass. M1 is completed and sealed as `v0.2.0-m1-complete`.
 
 #### Agent A — functional acceptance: PASS; merged
 
@@ -160,24 +160,24 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 - Merged into `main` with `--no-ff` as `a42272b6397d4ea4119445390ff6b43781d04d93`; tag `v0.2.0-m1-backend` points at that merge commit.
 - Post-merge `main` gates all pass: `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo test --workspace --locked` (49 tests); external-tools suite (54 tests); contract validation (12 positive / 3 negative / 5 schemas); generated TypeScript freshness; TypeScript typecheck; 11 Node tests.
 
-#### Agent B — functional UI/runtime acceptance: PASS on working tree; merge readiness: BLOCKED
+#### Agent B — functional UI/runtime acceptance: PASS; merged
 
-- Working tree contains the M1 implementation but has **0 commits ahead of `main`**, **48 dirty/untracked entries**, and is **4 commits behind `main`**.
-- No A-owned or shared-contract changes; one C-owned script change (`scripts/check-utf8.mjs`) adds font binary extensions and requires formal C review/recording.
-- On the delivered working tree: `npm run check` — exit 0 — 9 v1 fixtures + 3 rejected, 216 UTF-8 files, 75 determinism files, 4 workspaces typechecked, **67 Node tests passed**.
-- `npm run build --workspace @next-nle/desktop` — exit 0; Vite production build completed with bundled fonts.
-- Headless Chromium capture — exit 0 — 9 screenshots across 16:9, 9:16, light/dark, inspector, handoff, jobs, shot library, and undo; visual smoke review found no blocking layout failure.
-- Mock interaction check: insert/undo clip count `36 -> 37 -> 36`.
-- Integration with current `main` v1.1 contracts fails:
-  - `apps/desktop/src/bridge/mock-bridge.ts:108` — `mutate()` switch is non-exhaustive for approved v1.1 `CommandBody` variants, causing TS2366.
-  - `apps/desktop/tests/shell.test.ts:7` — still expects contract `1.0.0`; current shared contract is `1.1.0`.
-- B must commit, sync with `main`, resolve v1.1 integration, and record the handoff before merge review.
+- Final delivery `c946b73` is committed, 5 commits ahead / 0 behind `main`, and the worktree is clean.
+- Boundary audit: 0 changes under `crates/`, `apps/desktop/src-tauri/`, `packages/contracts/`, or `scripts/`; only `docs/SYNC.md` and `apps/desktop/M1-HANDOFF.md` are documentation changes outside B-owned implementation paths.
+- `npm run check` — exit 0 — 12 valid fixtures / 3 invalid / 5 schemas; 244 UTF-8 files; 78 determinism files; 4 workspaces typechecked; **84 Node tests passed**.
+- `npm run build --workspace @next-nle/desktop` — exit 0 — Vite production build with bundled fonts.
+- Real Tauri integration on merged `main`:
+  - `npm run tauri --workspace @next-nle/desktop -- build --no-bundle --ci` — exit 0 — release binary built at `target/release/next-nle-desktop`.
+  - `npm run tauri --workspace @next-nle/desktop -- build --bundles app --ci --no-sign` — exit 0 — `target/release/bundle/macos/next-nle.app` (12.11 MiB).
+  - 13 registered `#[tauri::command]` names compile; every command consumed by `TauriNativeBridge` is registered; `invoke(name, { input })` wrapper and `nle://revision` / `nle://job-progress` event names align.
+  - GUI launch smoke — app process stayed alive and rendered the full workbench in WKWebView; screenshot confirmed contract `1.1.0` and explicit mock fallback when no `projectRoot` is injected.
+- Native end-to-end project injection remains an M2 handoff: `window.__NLE_PROJECT__` / startup project directory and overlay titlebar config are not yet supplied by the native shell.
 
 #### Current decision
 
 - **Agent A:** M1 backend merged into `main` at `a42272b` and tagged `v0.2.0-m1-backend`.
-- **Agent B:** M1 UI/runtime functionality accepted on the working tree; merge blocked by uncommitted delivery, stale base, and v1.1 integration failures.
-- **M1 overall:** remains `blocked` only on Agent B commit/sync/integration; backend M1 is closed.
+- **Agent B:** M1 desktop/motion delivery merged into `main` at `2c008b0`; native Tauri compile/bundle and GUI launch smoke pass.
+- **M1 overall:** `completed`; release tag `v0.2.0-m1-complete`.
 
 ### Agent A — precise acceptance gates
 
@@ -248,6 +248,22 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 - No frame depends on ambient state.
 - Golden evidence covers motion windows, not only stills.
 - Any new renderer feature has determinism and parity tests.
+
+### M2 live-integration handoffs (approved in `SYNC-20261209-C03`)
+
+#### Agent A
+
+- Inject `window.__NLE_PROJECT__` from the native shell with default and startup-argument project directory support.
+- Add macOS overlay titlebar config and `window.__NLE_TITLEBAR__` handshake.
+- Evaluate raising or configuring the current 300-second `start_exports` limit; never truncate silently.
+- Keep native Tauri commands/events as the only supported desktop integration path; port `17420` HTTP dev bridge is deprecated / out-of-scope.
+
+#### Agent B
+
+- Consume injected project target and overlay titlebar handshake without query-string workarounds.
+- Replace mock-only media import/proxy flows with native project-relative asset selection where the shell supplies a locator.
+- Run packaged-app click-through acceptance for open/create, dispatch, undo/redo, render frame, export progress, errors, and revision events.
+- Continue deterministic motion runtime, responsive shot templates, library coverage, and director/QC evidence.
 
 ## M3 — Perception, anchors, and variant matrix
 

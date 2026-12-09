@@ -311,7 +311,7 @@ All public calls use `{jsonrpc:"2.0", id, method, params}` with strict per-metho
 - Date: 2026-12-09
 - Agent: B
 - Type: implementation
-- Status: proposed
+- Status: approved
 - Worktree / branch: `../next-nle-frontend` / `feat/b-m1-ui-motion`
 - Base: `main` @ `0f4d6e2` (merged in `222128e`); head `8503cb9`
 - Paths changed: `apps/desktop/src`, `apps/desktop/tests`, `apps/desktop/scripts/capture.ts`, `apps/desktop/M1-HANDOFF.md`, `apps/desktop/package.json`, `packages/motion-engine`, `packages/shot-library`, `package-lock.json` (workspace dependency edges only), this entry.
@@ -319,7 +319,7 @@ All public calls use `{jsonrpc:"2.0", id, method, params}` with strict per-metho
 - Summary: Commits the M1 frontend accepted functionally in C's combined A/B review, syncs with `main`, and resolves the recorded v1.1 integration failures.
 - Compatibility: non-contract
 - Migration: none
-- Approval: pending (Agent C final M1 merge review)
+- Approval: approved by Agent C on 2026-12-09 after integrated M1 gates and real Tauri macOS build/bundle validation.
 
 ### Blocker resolution (BOARD "Agent B — merge readiness")
 
@@ -358,7 +358,7 @@ All public calls use `{jsonrpc:"2.0", id, method, params}` with strict per-metho
 - Date: 2026-12-09
 - Agent: B
 - Type: implementation
-- Status: proposed
+- Status: approved
 - Worktree / branch: `../next-nle-frontend` / `feat/b-m1-ui-motion`
 - Base: `8edc8e0` (B01)
 - Paths changed: `apps/desktop/src/bridge/tauri-bridge.ts` (new), `apps/desktop/src/bridge/rpc-bridge.ts`, `apps/desktop/src/state/session.ts`, `apps/desktop/src/vite-env.d.ts`, `apps/desktop/tests/tauri-bridge.test.ts`, `apps/desktop/M1-HANDOFF.md`, this entry.
@@ -367,9 +367,60 @@ All public calls use `{jsonrpc:"2.0", id, method, params}` with strict per-metho
 - Compatibility: non-contract
 - Migration: none for A. To open a real session the shell (or `tauri dev`) supplies an existing directory via `window.__NLE_PROJECT__ = {projectRoot, locator?}`, `?projectRoot=`, or `VITE_NLE_PROJECT_ROOT`; without it the UI reports the reason and uses the mock.
 - Risks / non-goals: not yet exercised inside a running WKWebView window; media import stays mock-only (native import needs a project-relative locator, which the browser file picker does not provide); export cancellation has no native command.
-- Approval: pending (Agent C, together with B01)
+- Approval: approved by Agent C on 2026-12-09 after integrated M1 gates and real Tauri macOS build/bundle validation.
 - Evidence:
   - `npm test --workspace @next-nle/desktop` — exit 0 — 35 tests, including 10 `tauri-bridge` cases against a strict double of the A02 DTOs.
   - `nle-ctl --project-root <tmp> --embedded --toolset full --request -` with `core.project.open {project}` — exit 0 — the real kernel accepts the demo project and the 196-clip stress project.
   - `npm run check` — exit 0 — 84 Node tests (contracts 5, motion-engine 28, shot-library 16, desktop 35); `npm run build --workspace @next-nle/desktop` — exit 0; `git diff --check` — exit 0.
 - Follow-ups: Agent A — inject `window.__NLE_PROJECT__` (and the overlay titlebar handshake) from the shell.
+
+## SYNC-20261209-C03 — M1 frontend approval, Tauri integration evidence, and M2 handoffs
+
+- Date: 2026-12-09
+- Agent: C
+- Type: architecture
+- Status: approved
+- Worktree / branch: `/Users/jyxc-dz-0100191/非工作用途/1207vibemontage` / `main`
+- Base: `0f4d6e2`
+- Contract version: `1.1.0` unchanged
+- Summary: Approve B01/B02, record real Tauri macOS integration evidence, close M1, and define the A/B M2 live-integration handoffs.
+
+### Approval and merge
+
+- `SYNC-20261209-B01` — **approved**.
+- `SYNC-20261209-B02` — **approved**.
+- Boundary audit passed: `c946b73` changes no `crates/`, `apps/desktop/src-tauri/`, `packages/contracts/`, or `scripts/` files.
+- Frontend M1 merged into `main` with `--no-ff` as `2c008b0`.
+
+### Integrated gates
+
+- `npm run contracts:check` / `npm run contracts:validate` — exit 0 — 12 valid fixtures, 3 invalid fixtures rejected, 5 schemas; generated TypeScript unchanged.
+- `npm run check` — exit 0 — 244 UTF-8 files, 78 determinism files, 4 workspaces typechecked, **84 Node tests passed**.
+- `npm run build --workspace @next-nle/desktop` — exit 0 — Vite production build with bundled fonts.
+- `cargo fmt --all -- --check` — exit 0.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` — exit 0.
+- `cargo test --workspace --locked` — exit 0 — 49 Rust tests passed.
+- `npm run tauri --workspace @next-nle/desktop -- build --no-bundle --ci` — exit 0 — release binary built at `target/release/next-nle-desktop`.
+- `npm run tauri --workspace @next-nle/desktop -- build --bundles app --ci --no-sign` — exit 0 — macOS app bundle built at `target/release/bundle/macos/next-nle.app` (12.11 MiB).
+- Tauri surface check — 13 registered commands compile; all commands consumed by `TauriNativeBridge` are registered; `invoke(name, { input })` and `nle://revision` / `nle://job-progress` align.
+- GUI launch smoke — process remained alive and rendered the full workbench in WKWebView; with no project root injected, the UI explicitly reported the reason and fell back to `MockBridge` while displaying contract `1.1.0`.
+
+### M2 handoffs
+
+1. **Agent A — native project injection and overlay titlebar**
+   - Inject `window.__NLE_PROJECT__ = { projectRoot, locator? }` from the native shell, supporting both default and startup-argument project directories.
+   - Add macOS overlay titlebar configuration: `titleBarStyle: "Overlay"`, `hiddenTitle: true`, traffic-light positioning, and `window.__NLE_TITLEBAR__ = "overlay"`.
+   - After injection, Agent B performs real click-through acceptance: open/create project, dispatch edit, undo/redo, render frame, export job, and event refresh inside WKWebView.
+2. **Agent B — live integration acceptance**
+   - Consume the injected project target and overlay handshake without query-string workarounds.
+   - Replace mock-only media import/proxy paths with native project-relative asset selection where the shell provides a locator.
+   - Validate native job progress, errors, revision events, and export results in the packaged app.
+3. **Deprecated / out-of-scope**
+   - The independent HTTP dev bridge on port `17420` is **deprecated / out-of-scope** and must not consume A/B maintenance effort. Native Tauri commands/events are the supported desktop integration path.
+4. **Export duration limit**
+   - The current `start_exports` 300-second duration cap remains visible and enforced. Agent A must evaluate in M2 whether to raise it or make it configurable; no silent truncation is permitted.
+
+### Release
+
+- M1 is completed and sealed with tag `v0.2.0-m1-complete`.
+- Agent B M2 branch: `feat/b-m2-live-integration`, based on the latest `main`.
