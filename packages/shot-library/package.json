@@ -7,10 +7,15 @@
   "types": "./src/index.ts",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "build:index": "tsx scripts/build-index.ts",
+    "validate:shots": "tsx scripts/validate-shots.ts",
+    "evidence:shots": "tsx scripts/render-evidence.ts",
+    "preview": "tsx scripts/preview.ts"
   },
   "dependencies": {
-    "@next-nle/contracts": "0.1.0"
+    "@next-nle/contracts": "0.1.0",
+    "@next-nle/motion-engine": "0.1.0"
   },
   "devDependencies": {
     "ajv": "^8.17.1",

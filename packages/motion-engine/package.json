@@ -7,13 +7,15 @@
   "types": "./src/index.ts",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "build:fonts": "python3 tools/build-fonts.py --src"
   },
   "peerDependencies": {
     "react": ">=18 <20"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",
+    "ajv": "^8.17.1",
     "react": "^19.0.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3"
