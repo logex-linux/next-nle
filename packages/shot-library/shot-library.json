@@ -1,38 +1,3153 @@
 {
   "schemaVersion": "1.0.0",
-  "name": "next-nle starter shots",
-  "version": "0.1.0",
+  "name": "next-nle vibe motion library",
+  "version": "1.0.0",
   "shots": [
     {
-      "shotId": "kinetic-hook-card",
-      "version": "0.1.0",
-      "title": "Kinetic Hook Card",
+      "shotId": "hero-kinetic-title",
+      "version": "1.0.0",
+      "title": "Hero Kinetic Title / 高张力动能主标题",
       "category": "typography",
       "narrativeRole": "hook",
-      "semanticTags": ["kinetic-type", "product-launch", "high-contrast", "vertical-safe"],
-      "description": "A deterministic typographic hook that establishes focus and momentum for the next shot.",
+      "semanticTags": [
+        "hook",
+        "kinetic-type",
+        "headline",
+        "opening",
+        "product-launch",
+        "mask-reveal",
+        "bilingual",
+        "push-in"
+      ],
+      "description": "Opening hook: the incoming focus marker lands as an accent rule while headline units rise from per-line masks on springs; eyebrow types on, subtitle follows, slow push-in settles before a crisp hold.",
       "propsSchema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["headline"],
+        "required": [
+          "title"
+        ],
         "properties": {
-          "headline": { "type": "string", "minLength": 1 },
-          "accent": { "type": "string", "pattern": "^#[a-fA-F0-9]{6}$" }
+          "eyebrow": {
+            "type": "string",
+            "maxLength": 40,
+            "default": "NEXT-NLE · VIBE MOTION",
+            "title": "Eyebrow"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "title": "Headline",
+            "x-control": "textarea"
+          },
+          "accentText": {
+            "type": "string",
+            "maxLength": 24,
+            "default": "",
+            "title": "Accent words",
+            "description": "Substring of the headline to underline and tint"
+          },
+          "subtitle": {
+            "type": "string",
+            "maxLength": 90,
+            "default": "",
+            "title": "Subtitle",
+            "x-control": "textarea"
+          },
+          "align": {
+            "type": "string",
+            "enum": [
+              "start",
+              "center"
+            ],
+            "default": "start",
+            "title": "Alignment"
+          },
+          "palette": {
+            "type": "string",
+            "enum": [
+              "ink",
+              "paper",
+              "aurora",
+              "ember"
+            ],
+            "title": "Palette",
+            "description": "Coordinated MG color theme",
+            "default": "ink"
+          },
+          "intensity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.7,
+            "title": "Kinetic intensity"
+          },
+          "accentColor": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Accent override"
+          }
         }
       },
       "handoffSchema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["focusX", "focusY", "momentum"],
+        "required": [
+          "focusX",
+          "focusY",
+          "momentum"
+        ],
         "properties": {
-          "focusX": { "type": "number", "minimum": 0, "maximum": 1 },
-          "focusY": { "type": "number", "minimum": 0, "maximum": 1 },
-          "momentum": { "type": "number", "minimum": 0, "maximum": 1 }
+          "focusX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus X"
+          },
+          "focusY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus Y"
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Momentum"
+          },
+          "focusW": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus width"
+          },
+          "focusH": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus height"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "title": "Focus radius"
+          },
+          "heading": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "title": "Heading (deg)"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "title": "Camera zoom"
+          },
+          "stageX": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift X"
+          },
+          "stageY": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift Y"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Focus color"
+          },
+          "paletteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Palette"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 48,
+            "title": "Persistent label"
+          },
+          "focusFill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus fill opacity"
+          },
+          "focusStroke": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "title": "Focus stroke width"
+          },
+          "glowX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light X"
+          },
+          "glowY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light Y"
+          },
+          "glowStrength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "title": "Light strength"
+          },
+          "outgoing": {
+            "type": "object",
+            "title": "Outgoing clip",
+            "additionalProperties": false,
+            "required": [
+              "shotId",
+              "props",
+              "seed",
+              "durationInFrames",
+              "fpsNumerator",
+              "fpsDenominator"
+            ],
+            "properties": {
+              "shotId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "props": {
+                "type": "object"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "durationInFrames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "fpsNumerator": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fpsDenominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
         }
       },
-      "supportedOrientations": ["16:9", "9:16", "1:1"],
-      "defaultProps": { "headline": "Ship faster", "accent": "#5B8CFF" },
-      "defaultHandoff": { "focusX": 0.5, "focusY": 0.4, "momentum": 0.65 },
+      "supportedOrientations": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultProps": {
+        "eyebrow": "NEXT-NLE · VIBE MOTION",
+        "title": "从素材到成片，一条命令。",
+        "accentText": "一条命令",
+        "subtitle": "AI 原生剪辑与确定性动效引擎，同一帧永远同一画面。",
+        "align": "start",
+        "palette": "ink",
+        "intensity": 0.7
+      },
+      "defaultHandoff": {
+        "focusX": 0.5,
+        "focusY": 0.5,
+        "momentum": 0.5,
+        "focusW": 0.06,
+        "focusH": 0.008,
+        "radius": 0.004,
+        "heading": 0,
+        "zoom": 1,
+        "stageX": 0,
+        "stageY": 0
+      },
+      "continuity": {
+        "resetPolicy": "continuous",
+        "acceptsHandoff": true,
+        "producesHandoff": true,
+        "notes": "Incoming focus marker morphs into the accent rule under the accent words; hands off that rule with heading 0 and the carried push-in zoom."
+      },
+      "renderHints": {
+        "defaultDurationMicros": "3600000",
+        "renderer": "react-svg",
+        "motionStyle": "kinetic",
+        "camera": "push-in",
+        "palette": [
+          "#111522",
+          "#F3F5FA",
+          "#5B8CFF"
+        ]
+      },
+      "qualityRequirements": {
+        "representativeFrames": 3,
+        "motionWindows": 1,
+        "contactSheet": true,
+        "finalFreezeFrame": true
+      }
+    },
+    {
+      "shotId": "ui-code-spotlight",
+      "version": "1.0.0",
+      "title": "UI / Code Spotlight / 界面与代码聚焦",
+      "category": "product",
+      "narrativeRole": "input",
+      "semanticTags": [
+        "input",
+        "code",
+        "product-ui",
+        "walkthrough",
+        "focus-zoom",
+        "highlight-lines",
+        "callout",
+        "developer"
+      ],
+      "description": "Product UI or code walkthrough: a window lands from the incoming focus marker, which becomes the focus-line highlight; lines reveal, highlights sweep, an in-window camera pushes in while the rest dims, and a callout explains the moment.",
+      "propsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "code",
+              "ui"
+            ],
+            "default": "code",
+            "title": "Mode"
+          },
+          "windowTitle": {
+            "type": "string",
+            "maxLength": 40,
+            "default": "render.ts",
+            "title": "Window title"
+          },
+          "language": {
+            "type": "string",
+            "maxLength": 20,
+            "default": "TypeScript",
+            "title": "Language chip"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1400,
+            "title": "Code",
+            "x-control": "code"
+          },
+          "highlightLines": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 24
+            },
+            "default": [
+              5,
+              6
+            ],
+            "title": "Highlighted lines"
+          },
+          "focusLine": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 24,
+            "default": 5,
+            "title": "Focus line"
+          },
+          "callout": {
+            "type": "string",
+            "maxLength": 32,
+            "default": "SHARED RENDER ENTRY",
+            "title": "Callout chip"
+          },
+          "caption": {
+            "type": "string",
+            "maxLength": 90,
+            "default": "",
+            "title": "Caption",
+            "x-control": "textarea"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 2.2,
+            "default": 1.45,
+            "title": "Focus zoom"
+          },
+          "uiFocus": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "width": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1
+              },
+              "height": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1
+              }
+            },
+            "title": "UI focus region",
+            "default": {
+              "x": 0.56,
+              "y": 0.2,
+              "width": 0.36,
+              "height": 0.34
+            }
+          },
+          "palette": {
+            "type": "string",
+            "enum": [
+              "ink",
+              "paper",
+              "aurora",
+              "ember"
+            ],
+            "title": "Palette",
+            "description": "Coordinated MG color theme",
+            "default": "ink"
+          }
+        }
+      },
+      "handoffSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "focusX",
+          "focusY",
+          "momentum"
+        ],
+        "properties": {
+          "focusX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus X"
+          },
+          "focusY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus Y"
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Momentum"
+          },
+          "focusW": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus width"
+          },
+          "focusH": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus height"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "title": "Focus radius"
+          },
+          "heading": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "title": "Heading (deg)"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "title": "Camera zoom"
+          },
+          "stageX": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift X"
+          },
+          "stageY": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift Y"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Focus color"
+          },
+          "paletteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Palette"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 48,
+            "title": "Persistent label"
+          },
+          "focusFill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus fill opacity"
+          },
+          "focusStroke": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "title": "Focus stroke width"
+          },
+          "glowX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light X"
+          },
+          "glowY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light Y"
+          },
+          "glowStrength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "title": "Light strength"
+          },
+          "outgoing": {
+            "type": "object",
+            "title": "Outgoing clip",
+            "additionalProperties": false,
+            "required": [
+              "shotId",
+              "props",
+              "seed",
+              "durationInFrames",
+              "fpsNumerator",
+              "fpsDenominator"
+            ],
+            "properties": {
+              "shotId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "props": {
+                "type": "object"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "durationInFrames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "fpsNumerator": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fpsDenominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "supportedOrientations": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultProps": {
+        "mode": "code",
+        "windowTitle": "render.ts",
+        "language": "TypeScript",
+        "code": "export function renderFrame(input: RenderInput) {\n  // 纯函数：同一输入，永远同一帧\n  assertDeterministic(input);\n  const ctx = createShotContext(input);\n  const scene = shot.render(ctx);\n  return sceneToSvg(scene);\n}",
+        "highlightLines": [
+          5,
+          6
+        ],
+        "focusLine": 5,
+        "callout": "SHARED RENDER ENTRY",
+        "caption": "预览、单帧检查与导出调用同一个确定性渲染函数。",
+        "zoom": 1.45,
+        "uiFocus": {
+          "x": 0.56,
+          "y": 0.2,
+          "width": 0.36,
+          "height": 0.34
+        },
+        "palette": "ink"
+      },
+      "defaultHandoff": {
+        "focusX": 0.5,
+        "focusY": 0.5,
+        "momentum": 0.5,
+        "focusW": 0.06,
+        "focusH": 0.008,
+        "radius": 0.004,
+        "heading": 0,
+        "zoom": 1,
+        "stageX": 0,
+        "stageY": 0
+      },
+      "continuity": {
+        "resetPolicy": "continuous",
+        "acceptsHandoff": true,
+        "producesHandoff": true,
+        "notes": "The incoming marker becomes the focus-line highlight and follows the in-window camera; hands off the zoomed highlight rect."
+      },
+      "renderHints": {
+        "defaultDurationMicros": "5400000",
+        "renderer": "react-svg",
+        "motionStyle": "cinematic",
+        "camera": "push-in",
+        "palette": [
+          "#111522",
+          "#161C2B",
+          "#5B8CFF",
+          "#9A8CFF"
+        ]
+      },
+      "qualityRequirements": {
+        "representativeFrames": 3,
+        "motionWindows": 1,
+        "contactSheet": true,
+        "finalFreezeFrame": true
+      }
+    },
+    {
+      "shotId": "causal-system-flow",
+      "version": "1.0.0",
+      "title": "Causal System Flow / 因果机制流",
+      "category": "abstract",
+      "narrativeRole": "action",
+      "semanticTags": [
+        "action",
+        "causal-chain",
+        "system-diagram",
+        "process",
+        "step-highlight",
+        "connector",
+        "input-action-response-result",
+        "explainer"
+      ],
+      "description": "Explains a mechanism as input state → action → system response → visible result: cards arrive in sequence, connectors draw with a traveling pulse, and a carried focus ring steps to the active card before resting on the result.",
+      "propsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "steps"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 48,
+            "default": "",
+            "title": "Title"
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 5,
+            "title": "Steps",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "label",
+                "kind"
+              ],
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 18,
+                  "title": "Label"
+                },
+                "detail": {
+                  "type": "string",
+                  "maxLength": 40,
+                  "default": "",
+                  "title": "Detail"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "input",
+                    "action",
+                    "response",
+                    "result"
+                  ],
+                  "title": "Kind"
+                }
+              }
+            }
+          },
+          "activeStep": {
+            "type": "integer",
+            "minimum": -1,
+            "maximum": 4,
+            "default": -1,
+            "title": "Active step",
+            "description": "-1 auto-advances to the last step"
+          },
+          "palette": {
+            "type": "string",
+            "enum": [
+              "ink",
+              "paper",
+              "aurora",
+              "ember"
+            ],
+            "title": "Palette",
+            "description": "Coordinated MG color theme",
+            "default": "ink"
+          },
+          "showIndex": {
+            "type": "boolean",
+            "default": true,
+            "title": "Show step index"
+          }
+        }
+      },
+      "handoffSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "focusX",
+          "focusY",
+          "momentum"
+        ],
+        "properties": {
+          "focusX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus X"
+          },
+          "focusY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus Y"
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Momentum"
+          },
+          "focusW": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus width"
+          },
+          "focusH": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus height"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "title": "Focus radius"
+          },
+          "heading": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "title": "Heading (deg)"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "title": "Camera zoom"
+          },
+          "stageX": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift X"
+          },
+          "stageY": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift Y"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Focus color"
+          },
+          "paletteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Palette"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 48,
+            "title": "Persistent label"
+          },
+          "focusFill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus fill opacity"
+          },
+          "focusStroke": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "title": "Focus stroke width"
+          },
+          "glowX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light X"
+          },
+          "glowY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light Y"
+          },
+          "glowStrength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "title": "Light strength"
+          },
+          "outgoing": {
+            "type": "object",
+            "title": "Outgoing clip",
+            "additionalProperties": false,
+            "required": [
+              "shotId",
+              "props",
+              "seed",
+              "durationInFrames",
+              "fpsNumerator",
+              "fpsDenominator"
+            ],
+            "properties": {
+              "shotId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "props": {
+                "type": "object"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "durationInFrames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "fpsNumerator": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fpsDenominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "supportedOrientations": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultProps": {
+        "title": "一条剪辑命令的因果链",
+        "steps": [
+          {
+            "label": "输入状态",
+            "detail": "原始素材与文字脚本进入项目",
+            "kind": "input"
+          },
+          {
+            "label": "执行动作",
+            "detail": "Agent 下发一条 EditorCommand",
+            "kind": "action"
+          },
+          {
+            "label": "系统反应",
+            "detail": "内核校验修订号并原子提交",
+            "kind": "response"
+          },
+          {
+            "label": "可见结果",
+            "detail": "时间线与预览在同一帧刷新",
+            "kind": "result"
+          }
+        ],
+        "activeStep": -1,
+        "palette": "ink",
+        "showIndex": true
+      },
+      "defaultHandoff": {
+        "focusX": 0.5,
+        "focusY": 0.5,
+        "momentum": 0.5,
+        "focusW": 0.06,
+        "focusH": 0.008,
+        "radius": 0.004,
+        "heading": 0,
+        "zoom": 1,
+        "stageX": 0,
+        "stageY": 0
+      },
+      "continuity": {
+        "resetPolicy": "continuous",
+        "acceptsHandoff": true,
+        "producesHandoff": true,
+        "notes": "Incoming focus marker becomes the focus ring on step 1 and steps along the chain; hands off the ring around the result card, heading along the flow."
+      },
+      "renderHints": {
+        "defaultDurationMicros": "6000000",
+        "renderer": "react-svg",
+        "motionStyle": "spring",
+        "camera": "static",
+        "palette": [
+          "#111522",
+          "#1D2537",
+          "#5B8CFF",
+          "#43D69B"
+        ]
+      },
+      "qualityRequirements": {
+        "representativeFrames": 3,
+        "motionWindows": 1,
+        "contactSheet": true,
+        "finalFreezeFrame": true
+      }
+    },
+    {
+      "shotId": "continuous-timeline-compare",
+      "version": "1.0.0",
+      "title": "Continuous Timeline / Compare / 时间线演进与新旧对照",
+      "category": "data",
+      "narrativeRole": "response",
+      "semanticTags": [
+        "response",
+        "timeline",
+        "milestones",
+        "evolution",
+        "before-after",
+        "comparison",
+        "progress-marker",
+        "roadmap"
+      ],
+      "description": "Shows how the system responded over time: either a milestone axis with a carried progress marker traveling and revealing labels, or before/after panels where a carried tab indicator moves to the new approach while old items strike through.",
+      "propsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "timeline",
+              "compare"
+            ],
+            "default": "timeline",
+            "title": "Mode"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 48,
+            "default": "",
+            "title": "Title"
+          },
+          "milestones": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 6,
+            "title": "Milestones",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "label"
+              ],
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 16,
+                  "title": "Label"
+                },
+                "caption": {
+                  "type": "string",
+                  "maxLength": 28,
+                  "default": "",
+                  "title": "Caption"
+                }
+              }
+            }
+          },
+          "before": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title",
+              "items"
+            ],
+            "title": "Before",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                }
+              }
+            }
+          },
+          "after": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title",
+              "items"
+            ],
+            "title": "After",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                }
+              }
+            }
+          },
+          "palette": {
+            "type": "string",
+            "enum": [
+              "ink",
+              "paper",
+              "aurora",
+              "ember"
+            ],
+            "title": "Palette",
+            "description": "Coordinated MG color theme",
+            "default": "ink"
+          }
+        }
+      },
+      "handoffSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "focusX",
+          "focusY",
+          "momentum"
+        ],
+        "properties": {
+          "focusX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus X"
+          },
+          "focusY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus Y"
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Momentum"
+          },
+          "focusW": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus width"
+          },
+          "focusH": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus height"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "title": "Focus radius"
+          },
+          "heading": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "title": "Heading (deg)"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "title": "Camera zoom"
+          },
+          "stageX": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift X"
+          },
+          "stageY": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift Y"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Focus color"
+          },
+          "paletteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Palette"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 48,
+            "title": "Persistent label"
+          },
+          "focusFill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus fill opacity"
+          },
+          "focusStroke": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "title": "Focus stroke width"
+          },
+          "glowX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light X"
+          },
+          "glowY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light Y"
+          },
+          "glowStrength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "title": "Light strength"
+          },
+          "outgoing": {
+            "type": "object",
+            "title": "Outgoing clip",
+            "additionalProperties": false,
+            "required": [
+              "shotId",
+              "props",
+              "seed",
+              "durationInFrames",
+              "fpsNumerator",
+              "fpsDenominator"
+            ],
+            "properties": {
+              "shotId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "props": {
+                "type": "object"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "durationInFrames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "fpsNumerator": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fpsDenominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "supportedOrientations": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultProps": {
+        "mode": "timeline",
+        "title": "从 v0.1 到 v1.0 的演进",
+        "milestones": [
+          {
+            "label": "v0.1",
+            "caption": "契约与基线"
+          },
+          {
+            "label": "v0.2",
+            "caption": "确定性运行时"
+          },
+          {
+            "label": "v0.3",
+            "caption": "镜头库与质检"
+          },
+          {
+            "label": "v1.0",
+            "caption": "双平台发布"
+          }
+        ],
+        "before": {
+          "title": "旧方案",
+          "items": [
+            "手动对齐字幕与音效",
+            "每次导出重新调色",
+            "PPT 式清屏转场"
+          ]
+        },
+        "after": {
+          "title": "新方案",
+          "items": [
+            "语义锚点自动对齐",
+            "共享渲染快照",
+            "连续空间接力"
+          ]
+        },
+        "palette": "ink"
+      },
+      "defaultHandoff": {
+        "focusX": 0.5,
+        "focusY": 0.5,
+        "momentum": 0.5,
+        "focusW": 0.06,
+        "focusH": 0.008,
+        "radius": 0.004,
+        "heading": 0,
+        "zoom": 1,
+        "stageX": 0,
+        "stageY": 0
+      },
+      "continuity": {
+        "resetPolicy": "continuous",
+        "acceptsHandoff": true,
+        "producesHandoff": true,
+        "notes": "Incoming marker becomes the progress marker (timeline) or tab indicator (compare); hands it off at the final milestone / new panel."
+      },
+      "renderHints": {
+        "defaultDurationMicros": "6000000",
+        "renderer": "react-svg",
+        "motionStyle": "cinematic",
+        "camera": "pan",
+        "palette": [
+          "#111522",
+          "#161C2B",
+          "#5B8CFF"
+        ]
+      },
+      "qualityRequirements": {
+        "representativeFrames": 3,
+        "motionWindows": 1,
+        "contactSheet": true,
+        "finalFreezeFrame": true
+      }
+    },
+    {
+      "shotId": "metric-evolution-card",
+      "version": "1.0.0",
+      "title": "Metric Evolution Card / 数据演进卡",
+      "category": "data",
+      "narrativeRole": "result",
+      "semanticTags": [
+        "result",
+        "metric",
+        "counter",
+        "kpi",
+        "bar-chart",
+        "line-chart",
+        "comparison",
+        "tabular-numbers"
+      ],
+      "description": "Shows a measurable result: a tabular counter runs from the old value to the new one above a carried accent rule, a micro bar/line chart grows, and a semantic delta chip lands last.",
+      "propsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Metric label"
+          },
+          "caption": {
+            "type": "string",
+            "maxLength": 64,
+            "default": "",
+            "title": "Caption"
+          },
+          "from": {
+            "type": "number",
+            "minimum": -1000000000,
+            "maximum": 1000000000,
+            "title": "From value"
+          },
+          "to": {
+            "type": "number",
+            "minimum": -1000000000,
+            "maximum": 1000000000,
+            "title": "To value"
+          },
+          "decimals": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2,
+            "default": 0,
+            "title": "Decimals"
+          },
+          "prefix": {
+            "type": "string",
+            "maxLength": 3,
+            "default": "",
+            "title": "Prefix"
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 6,
+            "default": "",
+            "title": "Unit"
+          },
+          "deltaLabel": {
+            "type": "string",
+            "maxLength": 16,
+            "default": "",
+            "title": "Delta label"
+          },
+          "betterWhen": {
+            "type": "string",
+            "enum": [
+              "lower",
+              "higher"
+            ],
+            "default": "higher",
+            "title": "Better when"
+          },
+          "series": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 16,
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000000
+            },
+            "title": "Series"
+          },
+          "startLabel": {
+            "type": "string",
+            "maxLength": 12,
+            "default": "",
+            "title": "Axis start label"
+          },
+          "endLabel": {
+            "type": "string",
+            "maxLength": 12,
+            "default": "",
+            "title": "Axis end label"
+          },
+          "chart": {
+            "type": "string",
+            "enum": [
+              "bars",
+              "line"
+            ],
+            "default": "bars",
+            "title": "Chart"
+          },
+          "palette": {
+            "type": "string",
+            "enum": [
+              "ink",
+              "paper",
+              "aurora",
+              "ember"
+            ],
+            "title": "Palette",
+            "description": "Coordinated MG color theme",
+            "default": "ink"
+          }
+        }
+      },
+      "handoffSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "focusX",
+          "focusY",
+          "momentum"
+        ],
+        "properties": {
+          "focusX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus X"
+          },
+          "focusY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus Y"
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Momentum"
+          },
+          "focusW": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus width"
+          },
+          "focusH": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus height"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "title": "Focus radius"
+          },
+          "heading": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "title": "Heading (deg)"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "title": "Camera zoom"
+          },
+          "stageX": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift X"
+          },
+          "stageY": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift Y"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Focus color"
+          },
+          "paletteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Palette"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 48,
+            "title": "Persistent label"
+          },
+          "focusFill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus fill opacity"
+          },
+          "focusStroke": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "title": "Focus stroke width"
+          },
+          "glowX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light X"
+          },
+          "glowY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light Y"
+          },
+          "glowStrength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "title": "Light strength"
+          },
+          "outgoing": {
+            "type": "object",
+            "title": "Outgoing clip",
+            "additionalProperties": false,
+            "required": [
+              "shotId",
+              "props",
+              "seed",
+              "durationInFrames",
+              "fpsNumerator",
+              "fpsDenominator"
+            ],
+            "properties": {
+              "shotId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "props": {
+                "type": "object"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "durationInFrames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "fpsNumerator": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fpsDenominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "supportedOrientations": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultProps": {
+        "label": "单帧渲染耗时",
+        "caption": "确定性 MG 引擎 · 1080p 单帧直出",
+        "from": 184,
+        "to": 42,
+        "decimals": 0,
+        "prefix": "",
+        "unit": "ms",
+        "deltaLabel": "77%",
+        "betterWhen": "lower",
+        "series": [
+          184,
+          171,
+          150,
+          138,
+          119,
+          96,
+          80,
+          64,
+          51,
+          42
+        ],
+        "startLabel": "v0.1",
+        "endLabel": "v0.4",
+        "chart": "bars",
+        "palette": "ink"
+      },
+      "defaultHandoff": {
+        "focusX": 0.5,
+        "focusY": 0.5,
+        "momentum": 0.5,
+        "focusW": 0.06,
+        "focusH": 0.008,
+        "radius": 0.004,
+        "heading": 0,
+        "zoom": 1,
+        "stageX": 0,
+        "stageY": 0
+      },
+      "continuity": {
+        "resetPolicy": "continuous",
+        "acceptsHandoff": true,
+        "producesHandoff": true,
+        "notes": "Incoming focus marker becomes the accent rule under the counter; hands off that rule."
+      },
+      "renderHints": {
+        "defaultDurationMicros": "4500000",
+        "renderer": "react-svg",
+        "motionStyle": "spring",
+        "camera": "static",
+        "palette": [
+          "#111522",
+          "#161C2B",
+          "#5B8CFF",
+          "#43D69B"
+        ]
+      },
+      "qualityRequirements": {
+        "representativeFrames": 3,
+        "motionWindows": 1,
+        "contactSheet": true,
+        "finalFreezeFrame": true
+      }
+    },
+    {
+      "shotId": "aroll-smart-callout",
+      "version": "1.0.0",
+      "title": "A-roll Smart Callout / 实拍聚光标注",
+      "category": "people",
+      "narrativeRole": "callout",
+      "semanticTags": [
+        "callout",
+        "a-roll",
+        "live-action",
+        "spotlight",
+        "annotation",
+        "subject-aware",
+        "free-space-placement",
+        "plate-palette",
+        "transparent"
+      ],
+      "description": "Transparent overlay for live-action footage: spotlight dim, carried focus ring and corner brackets on the subject box, a leader line, and a label card auto-placed in the largest free safe-area region with an accent sampled from the plate.",
+      "propsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "target"
+        ],
+        "properties": {
+          "eyebrow": {
+            "type": "string",
+            "maxLength": 36,
+            "default": "",
+            "title": "Eyebrow"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 36,
+            "title": "Label"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 80,
+            "default": "",
+            "title": "Detail",
+            "x-control": "textarea"
+          },
+          "target": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "width": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1
+              },
+              "height": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1
+              }
+            },
+            "title": "Subject box (normalized)"
+          },
+          "shape": {
+            "type": "string",
+            "enum": [
+              "spotlight",
+              "ring",
+              "bracket"
+            ],
+            "default": "spotlight",
+            "title": "Shape"
+          },
+          "plateColors": {
+            "type": "array",
+            "title": "Plate colors",
+            "description": "Dominant colors sampled from the underlying footage frame",
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "pattern": "^#[a-fA-F0-9]{6}$"
+            },
+            "default": []
+          },
+          "placement": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "left",
+              "right",
+              "top",
+              "bottom"
+            ],
+            "default": "auto",
+            "title": "Placement"
+          },
+          "palette": {
+            "type": "string",
+            "enum": [
+              "ink",
+              "paper",
+              "aurora",
+              "ember"
+            ],
+            "title": "Palette",
+            "description": "Coordinated MG color theme",
+            "default": "ink"
+          }
+        }
+      },
+      "handoffSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "focusX",
+          "focusY",
+          "momentum"
+        ],
+        "properties": {
+          "focusX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus X"
+          },
+          "focusY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus Y"
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Momentum"
+          },
+          "focusW": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus width"
+          },
+          "focusH": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus height"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "title": "Focus radius"
+          },
+          "heading": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "title": "Heading (deg)"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "title": "Camera zoom"
+          },
+          "stageX": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift X"
+          },
+          "stageY": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift Y"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Focus color"
+          },
+          "paletteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Palette"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 48,
+            "title": "Persistent label"
+          },
+          "focusFill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus fill opacity"
+          },
+          "focusStroke": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "title": "Focus stroke width"
+          },
+          "glowX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light X"
+          },
+          "glowY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light Y"
+          },
+          "glowStrength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "title": "Light strength"
+          },
+          "outgoing": {
+            "type": "object",
+            "title": "Outgoing clip",
+            "additionalProperties": false,
+            "required": [
+              "shotId",
+              "props",
+              "seed",
+              "durationInFrames",
+              "fpsNumerator",
+              "fpsDenominator"
+            ],
+            "properties": {
+              "shotId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "props": {
+                "type": "object"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "durationInFrames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "fpsNumerator": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fpsDenominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "supportedOrientations": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultProps": {
+        "eyebrow": "LIVE · 实拍标注",
+        "label": "Agent 连接指示灯",
+        "detail": "绿色常亮表示外部 Agent 已同步到当前修订号。",
+        "target": {
+          "x": 0.18,
+          "y": 0.22,
+          "width": 0.24,
+          "height": 0.5
+        },
+        "shape": "spotlight",
+        "plateColors": [
+          "#2B3A4A",
+          "#C8A27A",
+          "#6E7F8F",
+          "#E9E4DC",
+          "#3E5C76"
+        ],
+        "placement": "auto",
+        "palette": "ink"
+      },
+      "defaultHandoff": {
+        "focusX": 0.5,
+        "focusY": 0.5,
+        "momentum": 0.5,
+        "focusW": 0.06,
+        "focusH": 0.008,
+        "radius": 0.004,
+        "heading": 0,
+        "zoom": 1,
+        "stageX": 0,
+        "stageY": 0
+      },
+      "continuity": {
+        "resetPolicy": "continuous",
+        "acceptsHandoff": true,
+        "producesHandoff": true,
+        "notes": "Incoming focus marker expands into the ring around the subject; hands off the ring with heading toward the card side."
+      },
+      "renderHints": {
+        "defaultDurationMicros": "4500000",
+        "renderer": "react-svg",
+        "motionStyle": "spring",
+        "camera": "static",
+        "palette": [
+          "#0E1117",
+          "#F5F7FA",
+          "#5B8CFF"
+        ]
+      },
+      "qualityRequirements": {
+        "representativeFrames": 3,
+        "motionWindows": 1,
+        "contactSheet": true,
+        "finalFreezeFrame": true
+      }
+    },
+    {
+      "shotId": "speaker-lower-third",
+      "version": "1.0.0",
+      "title": "Speaker Lower Third / 人名条与章节胶囊",
+      "category": "people",
+      "narrativeRole": "callout",
+      "semanticTags": [
+        "lower-third",
+        "callout",
+        "speaker",
+        "name-strap",
+        "chapter-progress",
+        "a-roll",
+        "transparent",
+        "restrained"
+      ],
+      "description": "Restrained name strap for interviews: carried marker becomes the vertical accent bar, the strap wipes in, the name rises from a mask, role follows, and a chapter capsule fills its progress segments. Avoids the declared subject box.",
+      "propsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "title": "Name"
+          },
+          "role": {
+            "type": "string",
+            "maxLength": 48,
+            "default": "",
+            "title": "Role"
+          },
+          "chapterIndex": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "default": 1,
+            "title": "Chapter"
+          },
+          "chapterTotal": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "default": 5,
+            "title": "Chapters"
+          },
+          "chapterLabel": {
+            "type": "string",
+            "maxLength": 20,
+            "default": "",
+            "title": "Chapter label"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right"
+            ],
+            "default": "left",
+            "title": "Side"
+          },
+          "subject": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "width": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1
+              },
+              "height": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1
+              }
+            },
+            "title": "Subject box (normalized)",
+            "default": {
+              "x": 0.42,
+              "y": 0.1,
+              "width": 0.3,
+              "height": 0.62
+            }
+          },
+          "plateColors": {
+            "type": "array",
+            "title": "Plate colors",
+            "description": "Dominant colors sampled from the underlying footage frame",
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "pattern": "^#[a-fA-F0-9]{6}$"
+            },
+            "default": []
+          },
+          "palette": {
+            "type": "string",
+            "enum": [
+              "ink",
+              "paper",
+              "aurora",
+              "ember"
+            ],
+            "title": "Palette",
+            "description": "Coordinated MG color theme",
+            "default": "ink"
+          }
+        }
+      },
+      "handoffSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "focusX",
+          "focusY",
+          "momentum"
+        ],
+        "properties": {
+          "focusX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus X"
+          },
+          "focusY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus Y"
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Momentum"
+          },
+          "focusW": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus width"
+          },
+          "focusH": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus height"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "title": "Focus radius"
+          },
+          "heading": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "title": "Heading (deg)"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "title": "Camera zoom"
+          },
+          "stageX": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift X"
+          },
+          "stageY": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift Y"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Focus color"
+          },
+          "paletteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Palette"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 48,
+            "title": "Persistent label"
+          },
+          "focusFill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus fill opacity"
+          },
+          "focusStroke": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "title": "Focus stroke width"
+          },
+          "glowX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light X"
+          },
+          "glowY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light Y"
+          },
+          "glowStrength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "title": "Light strength"
+          },
+          "outgoing": {
+            "type": "object",
+            "title": "Outgoing clip",
+            "additionalProperties": false,
+            "required": [
+              "shotId",
+              "props",
+              "seed",
+              "durationInFrames",
+              "fpsNumerator",
+              "fpsDenominator"
+            ],
+            "properties": {
+              "shotId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "props": {
+                "type": "object"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "durationInFrames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "fpsNumerator": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fpsDenominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "supportedOrientations": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultProps": {
+        "name": "林知远",
+        "role": "next-nle 首席架构师",
+        "chapterIndex": 2,
+        "chapterTotal": 5,
+        "chapterLabel": "系统反应",
+        "side": "left",
+        "subject": {
+          "x": 0.42,
+          "y": 0.1,
+          "width": 0.3,
+          "height": 0.62
+        },
+        "plateColors": [
+          "#2B3A4A",
+          "#C8A27A",
+          "#6E7F8F",
+          "#E9E4DC",
+          "#3E5C76"
+        ],
+        "palette": "ink"
+      },
+      "defaultHandoff": {
+        "focusX": 0.5,
+        "focusY": 0.5,
+        "momentum": 0.5,
+        "focusW": 0.06,
+        "focusH": 0.008,
+        "radius": 0.004,
+        "heading": 0,
+        "zoom": 1,
+        "stageX": 0,
+        "stageY": 0
+      },
+      "continuity": {
+        "resetPolicy": "continuous",
+        "acceptsHandoff": true,
+        "producesHandoff": true,
+        "notes": "Incoming focus marker condenses into the vertical accent bar of the strap; hands off that bar."
+      },
+      "renderHints": {
+        "defaultDurationMicros": "4000000",
+        "renderer": "react-svg",
+        "motionStyle": "spring",
+        "camera": "static",
+        "palette": [
+          "#0D1016",
+          "#F6F7F9",
+          "#5B8CFF"
+        ]
+      },
+      "qualityRequirements": {
+        "representativeFrames": 3,
+        "motionWindows": 1,
+        "contactSheet": true,
+        "finalFreezeFrame": true
+      }
+    },
+    {
+      "shotId": "hero-closing-frame",
+      "version": "1.0.0",
+      "title": "Hero Closing Frame / 结尾英雄定格",
+      "category": "typography",
+      "narrativeRole": "result",
+      "semanticTags": [
+        "closing",
+        "end-card",
+        "logo-lockup",
+        "cta",
+        "final-freeze",
+        "brand",
+        "pull-out",
+        "result"
+      ],
+      "description": "End card: the carried focus marker becomes the logo mark, arcs converge, wordmark and headline rise, tagline types on, CTA lands; a gentle pull-out settles early so the final freeze frame is complete and centered.",
+      "propsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "wordmark",
+          "headline"
+        ],
+        "properties": {
+          "wordmark": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "title": "Wordmark"
+          },
+          "headline": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "title": "Headline",
+            "x-control": "textarea"
+          },
+          "tagline": {
+            "type": "string",
+            "maxLength": 48,
+            "default": "",
+            "title": "Tagline"
+          },
+          "cta": {
+            "type": "string",
+            "maxLength": 36,
+            "default": "",
+            "title": "Call to action"
+          },
+          "palette": {
+            "type": "string",
+            "enum": [
+              "ink",
+              "paper",
+              "aurora",
+              "ember"
+            ],
+            "title": "Palette",
+            "description": "Coordinated MG color theme",
+            "default": "ink"
+          }
+        }
+      },
+      "handoffSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "focusX",
+          "focusY",
+          "momentum"
+        ],
+        "properties": {
+          "focusX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus X"
+          },
+          "focusY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus Y"
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Momentum"
+          },
+          "focusW": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus width"
+          },
+          "focusH": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus height"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "title": "Focus radius"
+          },
+          "heading": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "title": "Heading (deg)"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "title": "Camera zoom"
+          },
+          "stageX": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift X"
+          },
+          "stageY": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift Y"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Focus color"
+          },
+          "paletteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Palette"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 48,
+            "title": "Persistent label"
+          },
+          "focusFill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus fill opacity"
+          },
+          "focusStroke": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "title": "Focus stroke width"
+          },
+          "glowX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light X"
+          },
+          "glowY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light Y"
+          },
+          "glowStrength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "title": "Light strength"
+          },
+          "outgoing": {
+            "type": "object",
+            "title": "Outgoing clip",
+            "additionalProperties": false,
+            "required": [
+              "shotId",
+              "props",
+              "seed",
+              "durationInFrames",
+              "fpsNumerator",
+              "fpsDenominator"
+            ],
+            "properties": {
+              "shotId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "props": {
+                "type": "object"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "durationInFrames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "fpsNumerator": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fpsDenominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "supportedOrientations": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultProps": {
+        "wordmark": "next-nle",
+        "headline": "下一代剪辑，从这里开始。",
+        "tagline": "AI-NATIVE NLE × DETERMINISTIC MOTION",
+        "cta": "github.com/next-nle",
+        "palette": "ink"
+      },
+      "defaultHandoff": {
+        "focusX": 0.5,
+        "focusY": 0.5,
+        "momentum": 0.5,
+        "focusW": 0.06,
+        "focusH": 0.008,
+        "radius": 0.004,
+        "heading": 0,
+        "zoom": 1,
+        "stageX": 0,
+        "stageY": 0
+      },
+      "continuity": {
+        "resetPolicy": "continuous",
+        "acceptsHandoff": true,
+        "producesHandoff": true,
+        "notes": "Incoming focus marker grows into the logo mark; hands off the mark (rarely followed)."
+      },
+      "renderHints": {
+        "defaultDurationMicros": "4000000",
+        "renderer": "react-svg",
+        "motionStyle": "cinematic",
+        "camera": "pull-out",
+        "palette": [
+          "#111522",
+          "#F3F5FA",
+          "#5B8CFF"
+        ]
+      },
+      "qualityRequirements": {
+        "representativeFrames": 3,
+        "motionWindows": 1,
+        "contactSheet": true,
+        "finalFreezeFrame": true
+      }
+    },
+    {
+      "shotId": "focus-handoff-bridge",
+      "version": "1.0.0",
+      "title": "Focus Handoff Bridge / 焦点接力过渡",
+      "category": "transition",
+      "narrativeRole": "handoff",
+      "semanticTags": [
+        "handoff",
+        "transition",
+        "continuity",
+        "focus-travel",
+        "parallax",
+        "motion-trail",
+        "connective"
+      ],
+      "description": "Connective handoff between beats: the incoming focus marker travels across the continuous stage with a seeded trail and parallax drift, then settles as a labelled pill for the next shot to pick up — never a clear-and-fade.",
+      "propsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 28,
+            "title": "Label"
+          },
+          "travel": {
+            "type": "string",
+            "enum": [
+              "right",
+              "left",
+              "up",
+              "down"
+            ],
+            "default": "right",
+            "title": "Travel direction"
+          },
+          "targetX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.72,
+            "title": "Target X"
+          },
+          "targetY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.5,
+            "title": "Target Y"
+          },
+          "palette": {
+            "type": "string",
+            "enum": [
+              "ink",
+              "paper",
+              "aurora",
+              "ember"
+            ],
+            "title": "Palette",
+            "description": "Coordinated MG color theme",
+            "default": "ink"
+          }
+        }
+      },
+      "handoffSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "focusX",
+          "focusY",
+          "momentum"
+        ],
+        "properties": {
+          "focusX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus X"
+          },
+          "focusY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus Y"
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Momentum"
+          },
+          "focusW": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus width"
+          },
+          "focusH": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus height"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "title": "Focus radius"
+          },
+          "heading": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "title": "Heading (deg)"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "title": "Camera zoom"
+          },
+          "stageX": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift X"
+          },
+          "stageY": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift Y"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Focus color"
+          },
+          "paletteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Palette"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 48,
+            "title": "Persistent label"
+          },
+          "focusFill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus fill opacity"
+          },
+          "focusStroke": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "title": "Focus stroke width"
+          },
+          "glowX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light X"
+          },
+          "glowY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light Y"
+          },
+          "glowStrength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "title": "Light strength"
+          },
+          "outgoing": {
+            "type": "object",
+            "title": "Outgoing clip",
+            "additionalProperties": false,
+            "required": [
+              "shotId",
+              "props",
+              "seed",
+              "durationInFrames",
+              "fpsNumerator",
+              "fpsDenominator"
+            ],
+            "properties": {
+              "shotId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "props": {
+                "type": "object"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "durationInFrames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "fpsNumerator": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fpsDenominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "supportedOrientations": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultProps": {
+        "label": "同一对象 · 连续空间",
+        "travel": "right",
+        "targetX": 0.72,
+        "targetY": 0.5,
+        "palette": "ink"
+      },
+      "defaultHandoff": {
+        "focusX": 0.24,
+        "focusY": 0.5,
+        "momentum": 0.5,
+        "focusW": 0.06,
+        "focusH": 0.008,
+        "radius": 0.004,
+        "heading": 0,
+        "zoom": 1,
+        "stageX": 0,
+        "stageY": 0
+      },
+      "continuity": {
+        "resetPolicy": "continuous",
+        "acceptsHandoff": true,
+        "producesHandoff": true,
+        "notes": "Pure carrier: interpolates the incoming focus rect to a labelled pill with high momentum along the travel heading."
+      },
+      "renderHints": {
+        "defaultDurationMicros": "2000000",
+        "renderer": "react-svg",
+        "motionStyle": "spring",
+        "camera": "pan",
+        "palette": [
+          "#111522",
+          "#5B8CFF"
+        ]
+      },
+      "qualityRequirements": {
+        "representativeFrames": 3,
+        "motionWindows": 1,
+        "contactSheet": true,
+        "finalFreezeFrame": true
+      }
+    },
+    {
+      "shotId": "kinetic-hook-card",
+      "version": "0.2.0",
+      "title": "Kinetic Hook Card",
+      "category": "typography",
+      "narrativeRole": "hook",
+      "semanticTags": [
+        "kinetic-type",
+        "product-launch",
+        "high-contrast",
+        "vertical-safe",
+        "legacy-m0"
+      ],
+      "description": "A deterministic typographic hook that establishes focus and momentum for the next shot. M0 starter; prefer hero-kinetic-title for new work.",
+      "propsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "headline"
+        ],
+        "properties": {
+          "headline": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "title": "Headline"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Accent"
+          }
+        }
+      },
+      "handoffSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "focusX",
+          "focusY",
+          "momentum"
+        ],
+        "properties": {
+          "focusX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus X"
+          },
+          "focusY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus Y"
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Momentum"
+          },
+          "focusW": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus width"
+          },
+          "focusH": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus height"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.5,
+            "title": "Focus radius"
+          },
+          "heading": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "title": "Heading (deg)"
+          },
+          "zoom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "title": "Camera zoom"
+          },
+          "stageX": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift X"
+          },
+          "stageY": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000,
+            "title": "Stage drift Y"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$",
+            "title": "Focus color"
+          },
+          "paletteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "title": "Palette"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 48,
+            "title": "Persistent label"
+          },
+          "focusFill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Focus fill opacity"
+          },
+          "focusStroke": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "title": "Focus stroke width"
+          },
+          "glowX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light X"
+          },
+          "glowY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "title": "Light Y"
+          },
+          "glowStrength": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "title": "Light strength"
+          },
+          "outgoing": {
+            "type": "object",
+            "title": "Outgoing clip",
+            "additionalProperties": false,
+            "required": [
+              "shotId",
+              "props",
+              "seed",
+              "durationInFrames",
+              "fpsNumerator",
+              "fpsDenominator"
+            ],
+            "properties": {
+              "shotId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "props": {
+                "type": "object"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "durationInFrames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "fpsNumerator": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fpsDenominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "supportedOrientations": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultProps": {
+        "headline": "Ship faster",
+        "accent": "#5B8CFF"
+      },
+      "defaultHandoff": {
+        "focusX": 0.5,
+        "focusY": 0.4,
+        "momentum": 0.65
+      },
       "continuity": {
         "resetPolicy": "continuous",
         "acceptsHandoff": true,
@@ -44,7 +3159,11 @@
         "renderer": "react-svg",
         "motionStyle": "kinetic",
         "camera": "push-in",
-        "palette": ["#0B1020", "#F4F7FF", "#5B8CFF"]
+        "palette": [
+          "#0B1020",
+          "#F4F7FF",
+          "#5B8CFF"
+        ]
       },
       "qualityRequirements": {
         "representativeFrames": 3,

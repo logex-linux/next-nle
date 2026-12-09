@@ -1,0 +1,432 @@
+/* Studio components. Transitions list explicit properties (never `all`), ≤180ms, ease-out family. */
+
+/* Buttons ------------------------------------------------------------------ */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+  font-size: var(--fs-ui);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.btn-sm {
+  height: 24px;
+  padding: 0 8px;
+}
+.btn-primary {
+  background: var(--accent-strong);
+  color: var(--accent-text);
+}
+.btn-primary:hover {
+  background: color-mix(in srgb, var(--accent-strong) 88%, white);
+}
+.btn-primary:active {
+  background: color-mix(in srgb, var(--accent-strong) 88%, black);
+}
+.btn-secondary {
+  background: var(--surface-2);
+  border-color: var(--line-strong);
+  color: var(--text-1);
+}
+.btn-secondary:hover {
+  background: var(--surface-3);
+}
+.btn-ghost {
+  background: transparent;
+  color: var(--text-2);
+}
+.btn-ghost:hover {
+  background: var(--surface-3);
+  color: var(--text-1);
+}
+.btn-danger {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  color: var(--danger);
+}
+.btn-danger:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.btn:disabled,
+.icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+  pointer-events: none;
+}
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.icon-btn:hover {
+  background: var(--surface-3);
+  color: var(--text-1);
+}
+.icon-btn:active {
+  background: var(--line-strong);
+}
+.icon-btn.is-active {
+  color: var(--accent);
+  background: var(--accent-wash);
+}
+
+/* Segmented ------------------------------------------------------------------ */
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  background: var(--surface-0);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}
+.segmented button {
+  height: 22px;
+  min-width: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-ui);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.segmented button:hover {
+  color: var(--text-1);
+}
+.segmented button.is-on {
+  background: var(--surface-3);
+  color: var(--text-1);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+/* Toggle ---------------------------------------------------------------------- */
+.toggle {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--line-strong);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+.toggle.is-on {
+  background: var(--accent-strong);
+}
+.toggle-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform var(--dur-fast) var(--ease);
+}
+.toggle.is-on .toggle-knob {
+  transform: translateX(12px);
+}
+
+/* Fields ----------------------------------------------------------------------- */
+.field {
+  display: grid;
+  gap: 6px;
+}
+.field-inline {
+  grid-template-columns: 96px 1fr;
+  align-items: center;
+  gap: 12px;
+}
+.field-label {
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  line-height: var(--lh-micro);
+  font-weight: 500;
+}
+.field-control {
+  min-width: 0;
+}
+.field-hint {
+  color: var(--text-3);
+  font-size: var(--fs-micro);
+  line-height: var(--lh-micro);
+}
+.field-error {
+  color: var(--danger);
+  font-size: var(--fs-micro);
+  line-height: var(--lh-micro);
+}
+
+.input,
+.select select {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: var(--surface-0);
+  color: var(--text-1);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  user-select: text;
+  -webkit-user-select: text;
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+textarea.input {
+  resize: vertical;
+  line-height: 1.6;
+}
+.input:hover,
+.select select:hover {
+  border-color: color-mix(in srgb, var(--line-strong) 60%, var(--text-3));
+}
+.input:focus,
+.select select:focus {
+  border-color: var(--accent);
+  background: var(--surface-1);
+}
+.input.is-invalid {
+  border-color: var(--danger);
+}
+.input.mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-ui);
+}
+
+.select {
+  position: relative;
+  display: block;
+}
+.select select {
+  appearance: none;
+  padding-right: 28px;
+  cursor: pointer;
+}
+.select svg {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.color-input {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  gap: 6px;
+}
+.color-input input[type='color'] {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: none;
+  cursor: pointer;
+}
+.color-input input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 3px;
+}
+.color-input input[type='color']::-webkit-color-swatch {
+  border: 0;
+  border-radius: 2px;
+}
+
+/* Scrub slider ------------------------------------------------------------------ */
+.scrub {
+  display: grid;
+  grid-template-columns: 1fr 64px;
+  gap: 8px;
+  align-items: center;
+}
+.scrub input[type='range'] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 16px;
+  background: transparent;
+  cursor: ew-resize;
+}
+.scrub input[type='range']::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) var(--pct), var(--line-strong) var(--pct));
+}
+.scrub input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: var(--text-1);
+  box-shadow: 0 0 0 2px var(--surface-1);
+}
+.scrub-value {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface-0);
+  color: var(--text-1);
+  font-size: var(--fs-ui);
+  text-align: right;
+  cursor: ns-resize;
+}
+.scrub-value:focus {
+  border-color: var(--accent);
+  cursor: text;
+}
+
+/* Tabs ---------------------------------------------------------------------------- */
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 8px;
+  height: 36px;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease);
+}
+.tabs button:hover {
+  color: var(--text-1);
+}
+.tabs button.is-on {
+  color: var(--text-1);
+}
+.tabs button.is-on::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+.tab-count {
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+/* Status lamp ---------------------------------------------------------------------- */
+.lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: var(--fs-ui);
+  white-space: nowrap;
+}
+.lamp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.lamp-ok .lamp-dot {
+  background: var(--success);
+}
+.lamp-busy .lamp-dot {
+  background: var(--accent);
+}
+.lamp-warn .lamp-dot {
+  background: var(--warning);
+}
+.lamp-error .lamp-dot {
+  background: var(--danger);
+}
+
+/* Progress ------------------------------------------------------------------------- */
+.progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.progress-bar {
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--dur-base) var(--ease);
+}
+.progress-success .progress-bar {
+  background: var(--success);
+}
+.progress-danger .progress-bar {
+  background: var(--danger);
+}
+
+/* Empty state ------------------------------------------------------------------------ */
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--text-2);
+}
+.empty-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-panel);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.empty-title {
+  color: var(--text-1);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+.empty-body {
+  max-width: 220px;
+  font-size: var(--fs-ui);
+  line-height: 1.6;
+}
+
+.kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+}

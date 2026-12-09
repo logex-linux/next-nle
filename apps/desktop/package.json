@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test tests/*.test.ts",
+    "capture": "tsx scripts/capture.ts",
     "tauri": "tauri"
   },
   "dependencies": {

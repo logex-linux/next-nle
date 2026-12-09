@@ -1,0 +1,61 @@
+/*
+ * next-nle motion fonts — bundled, offline, OFL-1.1 licensed.
+ * Families are aliases ("NLE …") so render output never depends on system fonts.
+ * See ./FONTS.md for sources, subsets and checksums.
+ */
+@font-face {
+  font-family: 'NLE Display';
+  src: url('./NLE-Display-600.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'NLE Display';
+  src: url('./NLE-Display-700.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'NLE Display';
+  src: url('./NLE-Display-800.woff2') format('woff2');
+  font-weight: 800;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'NLE Text';
+  src: url('./NLE-Text-400.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'NLE Text';
+  src: url('./NLE-Text-500.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'NLE Text';
+  src: url('./NLE-Text-600.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'NLE Mono';
+  src: url('./NLE-Mono-VF.woff2') format('woff2');
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'NLE CJK';
+  src: url('./NLE-CJK-VF.woff2') format('woff2');
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: block;
+}

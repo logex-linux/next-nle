@@ -1,0 +1,81 @@
+{
+  "sourceCommit": "1179807583d55291a13604e30b6affd988d08bb4",
+  "inputs": {
+    "Inter-VF.ttf": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031",
+    "NotoSansSC-VF.ttf": "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da",
+    "JetBrainsMono-VF.ttf": "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda"
+  },
+  "faces": [
+    {
+      "file": "NLE-Display-600.woff2",
+      "family": "NLE Display",
+      "weight": 600,
+      "opsz": 32,
+      "source": "Inter-VF.ttf",
+      "bytes": 18884,
+      "sha256": "8f5843ac06641050ee748cafca0d2a522225a8eb2cc297e073c6f970b2ca56e0"
+    },
+    {
+      "file": "NLE-Display-700.woff2",
+      "family": "NLE Display",
+      "weight": 700,
+      "opsz": 32,
+      "source": "Inter-VF.ttf",
+      "bytes": 18728,
+      "sha256": "5d7a6711faf2b63cc2b4c0a2fa2f1edb98a5ce6a0ddd5f190cfb18ed70fed619"
+    },
+    {
+      "file": "NLE-Display-800.woff2",
+      "family": "NLE Display",
+      "weight": 800,
+      "opsz": 32,
+      "source": "Inter-VF.ttf",
+      "bytes": 18876,
+      "sha256": "0e3792f93e1561f34cc0a0ad6af7d8d1c29ca9f55e64482edca32afdf495d89f"
+    },
+    {
+      "file": "NLE-Text-400.woff2",
+      "family": "NLE Text",
+      "weight": 400,
+      "opsz": 14,
+      "source": "Inter-VF.ttf",
+      "bytes": 18232,
+      "sha256": "8ae6c9f7ddf219b3555a99fd555d286211cf531a84f5517e4f4dd37563dcb60e"
+    },
+    {
+      "file": "NLE-Text-500.woff2",
+      "family": "NLE Text",
+      "weight": 500,
+      "opsz": 14,
+      "source": "Inter-VF.ttf",
+      "bytes": 18768,
+      "sha256": "c7209b88aae2b56d78b54f885169099cdcd7db5af69d24a25877b8cc64a977a6"
+    },
+    {
+      "file": "NLE-Text-600.woff2",
+      "family": "NLE Text",
+      "weight": 600,
+      "opsz": 14,
+      "source": "Inter-VF.ttf",
+      "bytes": 18800,
+      "sha256": "63e20b3c3df0ec8e2e0d3f624b924d450e4c864a14eeb27c634ae0d3114051ef"
+    },
+    {
+      "file": "NLE-Mono-VF.woff2",
+      "family": "NLE Mono",
+      "weight": "400 800",
+      "source": "JetBrainsMono-VF.ttf",
+      "bytes": 31984,
+      "sha256": "98e12854d8dabfaf8ae5947e97ab36c3514e8cd47c59060544028034294bce19"
+    },
+    {
+      "file": "NLE-CJK-VF.woff2",
+      "family": "NLE CJK",
+      "weight": "400 900",
+      "source": "NotoSansSC-VF.ttf",
+      "glyphCodepoints": 7092,
+      "bytes": 1873072,
+      "sha256": "5b5439c2c10a3ea19fea9b9816cbfe51f735f2a2af43f254682d4d6cc3a9e830"
+    }
+  ]
+}
