@@ -1,10 +1,14 @@
 #[path = "bridge_perf.rs"]
 mod bridge_perf;
 #[path = "fixtures.rs"]
+#[allow(dead_code)]
+// Shared Vec helper is retained for other benchmark consumers; M2 uses iterators.
 mod fixtures;
+#[path = "m2_perf.rs"]
+mod m2_perf;
 #[path = "resources.rs"]
 mod resources;
-use nle_media::{ProjectRoot, RenderEngine};
+use nle_media::RenderEngine;
 use serde_json::{json, Value};
 use std::time::Instant;
 fn summary(mut samples: Vec<f64>) -> Value {
@@ -20,8 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args()
         .nth(1)
         .ok_or("supply a new benchmark project directory")?;
-    std::fs::create_dir(&path)?;
-    let root = ProjectRoot::new(&path)?;
+    let root = m2_perf::fresh_external_root(&path)?;
     let monitor = resources::Monitor::start();
     let bridge = bridge_perf::measure(&root)?;
     let fixture: Value = serde_json::from_str(include_str!(
@@ -107,17 +110,77 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         k.codec = "preferred".into();
         k
     };
-    let preferred = nle_media::mg::bake_rgba(
+    let preferred_alpha = match nle_media::mg::bake_rgba(
         &root,
         &ffmpeg,
         preferred_key,
-        fixtures::rgba_frames(64, 36, 30),
-    )?;
-    let report = json!({"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"profile":if cfg!(debug_assertions){"debug"}else{"release"},"bridge":bridge,"processResources":monitor.finish(),"batch100":summary(batch),"renderFrame1080p60":summary(render),"decodeSeek64x36MixedWarmCold":summary(seek),"mgBake":{"frames":60,"dimensions":[1920,1080],"milliseconds":bake_ms,"rawBytes":raw_bytes,"encodedBytes":compressed_bytes,"rawToEncodedRatio":raw_bytes as f64/compressed_bytes as f64,"codec":cache.encoded_codec},"preferredAlphaCodec":preferred.encoded_codec,"preferredAlphaFallbacks":preferred.fallbacks,"export":{"frames":60,"seconds":export_s,"framesPerSecond":60.0/export_s,"pixelParity":"60/60 hashes equal decoded FFV1"},"resources":engine.resource_stats(),"probeBackend":if ffmpeg.ffprobe.is_some(){"ffprobe"}else{"ffmpeg-diagnostic-degraded"},"probe":probe,"proxy":proxy,"notRun":["Whisper-model","semantic-subject-model","long-hour-soak"],"artifactProject":path});
+        (0..30).map(|frame| fixtures::rgba_at(64, 36, frame)),
+    ) {
+        Ok(cache) => {
+            let degraded = cache.encoded_codec != "hevc_videotoolbox"
+                || !cache.fallbacks.is_empty()
+                || cache.codec_validation["status"] != "pass";
+            json!({"status":if degraded{"DEGRADED"}else{"PASS"},"codec":cache.encoded_codec,"fallbacks":cache.fallbacks,"codecValidation":cache.codec_validation})
+        }
+        Err(error) => {
+            json!({"status":"FAIL","codec":null,"fallbacks":[{"codec":"preferred","error":error}],"codecValidation":null})
+        }
+    };
+    // Close the M1-compatible resource window before the M2 extension workloads.
+    let process_resources = monitor.finish();
+    let m2_monitor = resources::Monitor::start();
+    let mg_codec_profiles =
+        m2_perf::mg_codec_profiles(&root, &ffmpeg, &cache.determinants, &cache, bake_ms);
+    let export_comparisons = m2_perf::export_comparisons(&engine, &snapshot);
+    let capture_quality = m2_perf::capture_quality(&engine, &snapshot);
+    let audio_alignment = m2_perf::audio_alignment(&root, &ffmpeg, &probe);
+    let m2_process_resources = m2_monitor.finish();
+    let report = json!({
+        "platform":std::env::consts::OS,
+        "arch":std::env::consts::ARCH,
+        "profile":if cfg!(debug_assertions){"debug"}else{"release"},
+        "bridge":bridge,
+        "processResources":process_resources,
+        "m2ProcessResources":m2_process_resources,
+        "m2ResourceScope":"parent process only; FD peak is sampled during the M2 extension window, while peak RSS is the process lifetime high-water mark and includes the M1-compatible baseline",
+        "batch100":summary(batch),
+        "renderFrame1080p60":summary(render),
+        "decodeSeek64x36MixedWarmCold":summary(seek),
+        "mgBake":{"frames":60,"dimensions":[1920,1080],"milliseconds":bake_ms,"rawBytes":raw_bytes,"encodedBytes":compressed_bytes,"rawToEncodedRatio":raw_bytes as f64/compressed_bytes as f64,"codec":cache.encoded_codec},
+        "preferredAlphaCodec":preferred_alpha["codec"],
+        "preferredAlphaFallbacks":preferred_alpha["fallbacks"],
+        "preferredAlphaBaseline":preferred_alpha,
+        "mgCodecProfiles":mg_codec_profiles,
+        "export":{"frames":60,"seconds":export_s,"framesPerSecond":60.0/export_s,"pixelParity":"60/60 hashes equal decoded FFV1"},
+        "exportComparisons":export_comparisons,
+        "captureQuality":capture_quality,
+        "audioAlignment":audio_alignment,
+        "resources":engine.resource_stats(),
+        "probeBackend":if ffmpeg.ffprobe.is_some(){"ffprobe"}else{"ffmpeg-diagnostic-degraded"},
+        "probe":probe,
+        "proxy":proxy,
+        "notRun":["Whisper-model","semantic-subject-model","long-hour-soak"],
+        "artifactProject":path,
+        "artifactPolicy":"all benchmark media and analysis artifacts are confined to the supplied fresh external artifactProject; repository paths are rejected"
+    });
     std::fs::write(
         root.output("performance.json")?,
         serde_json::to_vec_pretty(&report)?,
     )?;
     println!("{report}");
+    let failures: Vec<_> = [
+        "mgCodecProfiles",
+        "exportComparisons",
+        "captureQuality",
+        "audioAlignment",
+    ]
+    .into_iter()
+    .filter(|key| matches!(report[*key]["status"].as_str(), Some("FAIL" | "BLOCKED")))
+    .collect();
+    if !failures.is_empty() {
+        return Err(
+            format!("M2 benchmark failures in {failures:?}; full receipt was preserved").into(),
+        );
+    }
     Ok(())
 }

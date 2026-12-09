@@ -1,0 +1,931 @@
+{
+  "acceptance": "PARTIAL_FAIL",
+  "benchmarkExit": {
+    "m1": 0,
+    "m2": 1
+  },
+  "reason": "Fail-closed fidelity/audit gate; do not claim hardware-alpha speed or lossy RGB certification",
+  "referenceRevision": "0f4d6e2bdd830970a6c7e994be8a261e01450754",
+  "candidateHeadAtMeasurement": "cdc761dfe8799f7d2b4d00a3a43c14c11b47db32",
+  "candidateWasUncommitted": true,
+  "sourceReports": {
+    "m1": "/tmp/next-nle-m1-paired-20261208-a01/performance.json",
+    "m2": "/tmp/next-nle-m2-paired-20261208-a01/performance.json"
+  },
+  "hardware": {
+    "cpu": "Apple M2",
+    "logicalCpus": "8",
+    "memoryBytes": "17179869184",
+    "osVersion": "14.5"
+  },
+  "profile": "release",
+  "samplePolicy": "one paired same-machine run; identical 60x1920x1080 RGBA sequence at60fps; adjacent exports, OS caches not flushed",
+  "m1": {
+    "mgBake": {
+      "codec": "ffv1",
+      "dimensions": [
+        1920,
+        1080
+      ],
+      "encodedBytes": 64889551,
+      "frames": 60,
+      "milliseconds": 2735.2341669999996,
+      "rawBytes": 497664000,
+      "rawToEncodedRatio": 7.669401195271023
+    },
+    "export": {
+      "frames": 60,
+      "framesPerSecond": 16.63771357884914,
+      "pixelParity": "60/60 hashes equal decoded FFV1",
+      "seconds": 3.6062647500000002
+    },
+    "renderFrame1080p60": {
+      "max": 11.8845,
+      "p50": 10.007874999999999,
+      "p95": 10.680250000000001,
+      "p99": 11.597166000000001,
+      "quantile": "nearest-rank",
+      "samples": 120,
+      "unit": "ms"
+    },
+    "bridge": {
+      "batch100Rpc": {
+        "max": 6.597916,
+        "p50": 6.254333,
+        "p95": 6.479,
+        "p99": 6.585083,
+        "quantile": "nearest-rank",
+        "samples": 100,
+        "unit": "ms"
+      },
+      "cliCold": {
+        "definition": "new CLI process: spawn, embedded core.health RPC response, successful exit",
+        "max": 260.401458,
+        "osCache": "not flushed; process-cold, not machine-cold",
+        "p50": 1.786208,
+        "p95": 7.731458,
+        "p99": 260.401458,
+        "quantile": "nearest-rank",
+        "samples": 30,
+        "unit": "ms"
+      },
+      "mcpCold": {
+        "definition": "new MCP process: spawn, initialize response, stdin EOF, successful exit",
+        "max": 256.37241700000004,
+        "osCache": "not flushed; process-cold, not machine-cold",
+        "p50": 2.1190409999999997,
+        "p95": 2.475208,
+        "p99": 256.37241700000004,
+        "quantile": "nearest-rank",
+        "samples": 30,
+        "unit": "ms"
+      },
+      "rpcDefinition": "resident core.health; framing, UTF-8 JSON, schema validation and IPC round trip included; media remains lazy",
+      "singleResidentRpc": {
+        "max": 0.11375,
+        "p50": 0.037375,
+        "p95": 0.066458,
+        "p99": 0.084083,
+        "quantile": "nearest-rank",
+        "samples": 200,
+        "unit": "ms"
+      },
+      "transport": "same-user Unix Socket",
+      "warmup": 10
+    },
+    "processResources": {
+      "fdSamplingIntervalMs": 20,
+      "hardware": {
+        "cpu": "Apple M2",
+        "logicalCpus": "8",
+        "memoryBytes": "17179869184",
+        "osVersion": "14.5"
+      },
+      "longDurationSoak": "not_run",
+      "measurementSeconds": 16.690271875,
+      "parentFdPeakSampled": 12,
+      "parentPeakRssBytes": 141049856,
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "scope": "parent process only; sampled FD peak may miss transients; not an aggregate child-process or long-duration soak measurement"
+    }
+  },
+  "m2": {
+    "mgBake": {
+      "codec": "ffv1",
+      "dimensions": [
+        1920,
+        1080
+      ],
+      "encodedBytes": 64889551,
+      "frames": 60,
+      "milliseconds": 2782.2505,
+      "rawBytes": 497664000,
+      "rawToEncodedRatio": 7.669401195271023
+    },
+    "export": {
+      "frames": 60,
+      "framesPerSecond": 39.18948950954517,
+      "pixelParity": "60/60 hashes equal decoded FFV1",
+      "seconds": 1.53102275
+    },
+    "renderFrame1080p60": {
+      "max": 7.837749999999999,
+      "p50": 7.045208,
+      "p95": 7.239416,
+      "p99": 7.792333,
+      "quantile": "nearest-rank",
+      "samples": 120,
+      "unit": "ms"
+    },
+    "bridge": {
+      "batch100Rpc": {
+        "max": 6.623875000000001,
+        "p50": 6.237,
+        "p95": 6.476458,
+        "p99": 6.531124999999999,
+        "quantile": "nearest-rank",
+        "samples": 100,
+        "unit": "ms"
+      },
+      "cliCold": {
+        "definition": "new CLI process: spawn, embedded core.health RPC response, successful exit",
+        "max": 249.953375,
+        "osCache": "not flushed; process-cold, not machine-cold",
+        "p50": 1.8157500000000002,
+        "p95": 2.207625,
+        "p99": 249.953375,
+        "quantile": "nearest-rank",
+        "samples": 30,
+        "unit": "ms"
+      },
+      "mcpCold": {
+        "definition": "new MCP process: spawn, initialize response, stdin EOF, successful exit",
+        "max": 269.923583,
+        "osCache": "not flushed; process-cold, not machine-cold",
+        "p50": 2.1325,
+        "p95": 2.316,
+        "p99": 269.923583,
+        "quantile": "nearest-rank",
+        "samples": 30,
+        "unit": "ms"
+      },
+      "rpcDefinition": "resident core.health; framing, UTF-8 JSON, schema validation and IPC round trip included; media remains lazy",
+      "singleResidentRpc": {
+        "max": 0.095417,
+        "p50": 0.036625000000000005,
+        "p95": 0.059125000000000004,
+        "p99": 0.074,
+        "quantile": "nearest-rank",
+        "samples": 200,
+        "unit": "ms"
+      },
+      "transport": "same-user Unix Socket",
+      "warmup": 10
+    },
+    "processResources": {
+      "fdSamplingIntervalMs": 20,
+      "hardware": {
+        "cpu": "Apple M2",
+        "logicalCpus": "8",
+        "memoryBytes": "17179869184",
+        "osVersion": "14.5"
+      },
+      "longDurationSoak": "not_run",
+      "measurementSeconds": 14.167756333,
+      "parentFdPeakSampled": 12,
+      "parentPeakRssBytes": 120750080,
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "scope": "parent process only; sampled FD peak may miss transients; not an aggregate child-process or long-duration soak measurement"
+    },
+    "m2ProcessResources": {
+      "fdSamplingIntervalMs": 20,
+      "hardware": {
+        "cpu": "Apple M2",
+        "logicalCpus": "8",
+        "memoryBytes": "17179869184",
+        "osVersion": "14.5"
+      },
+      "longDurationSoak": "not_run",
+      "measurementSeconds": 132.833084083,
+      "parentFdPeakSampled": 10,
+      "parentPeakRssBytes": 235749376,
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "scope": "parent process only; sampled FD peak may miss transients; not an aggregate child-process or long-duration soak measurement"
+    }
+  },
+  "mgProfiles": {
+    "ffv1": {
+      "status": "DEGRADED",
+      "actualAdmittedCodec": "ffv1",
+      "bake": {
+        "includesEncodingAndAnyRequestedAlphaValidation": true,
+        "includesFixtureFrameRegeneration": true,
+        "milliseconds": 2782.2505,
+        "status": "PASS"
+      },
+      "reuse": {
+        "cacheKey": "f84a730d6912cc2903a3bd15ecb8259350a629350dbf61d99b6c3d083df321c7",
+        "frameCount": 60,
+        "includesFixtureFrameRegeneration": true,
+        "milliseconds": 405.896375,
+        "status": "PASS",
+        "validatedFrameHashes": true
+      },
+      "compression": {
+        "encodedBytes": 64889551,
+        "rawBytes": 497664000,
+        "rawToEncodedRatio": 7.669401195271023
+      },
+      "fallbackCount": 0,
+      "alphaValidation": {
+        "note": "bake API used a lossless-codec reference and did not execute an alpha roundtrip; external-tools regression is referenced but not run by this benchmark",
+        "raw": {
+          "cacheEpoch": 3,
+          "codec": "ffv1",
+          "encodedSha256": "sha256:50970892ed655b4ea0efc2fd4be7f15a06b263e190aede8272b6824769fda6d7",
+          "method": "lossless-codec-reference",
+          "roundtrip": "covered-by-external-tools-regression"
+        },
+        "status": "UNVERIFIED"
+      }
+    },
+    "hevc-alpha": {
+      "status": "DEGRADED",
+      "actualAdmittedCodec": "prores_ks",
+      "bake": {
+        "includesEncodingAndAnyRequestedAlphaValidation": true,
+        "includesFixtureFrameRegeneration": true,
+        "milliseconds": 54110.32070800001,
+        "status": "PASS"
+      },
+      "reuse": {
+        "cacheKey": "6f48063da772b5115e62734c13ac33a9fc57ca6f5b70f27f0f4c1c4cac729002",
+        "frameCount": 60,
+        "includesFixtureFrameRegeneration": true,
+        "milliseconds": 459.01829100000003,
+        "status": "PASS",
+        "validatedFrameHashes": true
+      },
+      "compression": {
+        "encodedBytes": 161599622,
+        "rawBytes": 497664000,
+        "rawToEncodedRatio": 3.0796111639419554
+      },
+      "fallbackCount": 1,
+      "alphaValidation": {
+        "note": "first/middle/last real RGBA roundtrip passed the bake API's alpha limits",
+        "raw": {
+          "alphaMaeLimit": 1,
+          "blackAndWhiteCompositeMaeLimit": 2,
+          "cacheEpoch": 3,
+          "decode": "software-alpha-bt709-tv-to-full",
+          "encodedSha256": "sha256:89f071ea73a610e9cd6e5fe222242eb89fed24315e404a3c0beb7e7fd24cb94a",
+          "hardwarePolicy": "software-allowed",
+          "method": "first-middle-last-real-RGBA-roundtrip",
+          "rgbMaeLimit": 2,
+          "samples": [
+            {
+              "frame": 0,
+              "metrics": {
+                "alphaMae": 0.0,
+                "blackCompositeMae": 0.001991062242798354,
+                "maxAlphaError": 0,
+                "maxRgbError": 1,
+                "overToleranceRatio": 0.0,
+                "rgbMae": 0.0022453703703703702,
+                "translucentPixels": 297000,
+                "transparentPixels": 0,
+                "transparentPixelsPreserved": 0,
+                "whiteCompositeMae": 0.001991062242798354
+              }
+            },
+            {
+              "frame": 30,
+              "metrics": {
+                "alphaMae": 0.0,
+                "blackCompositeMae": 0.005204636059670782,
+                "maxAlphaError": 0,
+                "maxRgbError": 2,
+                "overToleranceRatio": 0.0,
+                "rgbMae": 0.005886220421810699,
+                "translucentPixels": 295920,
+                "transparentPixels": 0,
+                "transparentPixelsPreserved": 0,
+                "whiteCompositeMae": 0.005204636059670782
+              }
+            },
+            {
+              "frame": 59,
+              "metrics": {
+                "alphaMae": 0.0,
+                "blackCompositeMae": 0.005725308641975309,
+                "maxAlphaError": 0,
+                "maxRgbError": 2,
+                "overToleranceRatio": 0.0,
+                "rgbMae": 0.006489358281893004,
+                "translucentPixels": 295920,
+                "transparentPixels": 0,
+                "transparentPixelsPreserved": 0,
+                "whiteCompositeMae": 0.005725308641975309
+              }
+            }
+          ],
+          "status": "pass"
+        },
+        "status": "PASS"
+      }
+    },
+    "preferred": {
+      "status": "DEGRADED",
+      "actualAdmittedCodec": "prores_ks",
+      "bake": {
+        "includesEncodingAndAnyRequestedAlphaValidation": true,
+        "includesFixtureFrameRegeneration": true,
+        "milliseconds": 6287.744958,
+        "status": "PASS"
+      },
+      "reuse": {
+        "cacheKey": "8eeca9fbad8af8acd9054898242b8e798bcc479e85d9a97fc0d8a1608e8e0afd",
+        "frameCount": 60,
+        "includesFixtureFrameRegeneration": true,
+        "milliseconds": 460.77975,
+        "status": "PASS",
+        "validatedFrameHashes": true
+      },
+      "compression": {
+        "encodedBytes": 161599622,
+        "rawBytes": 497664000,
+        "rawToEncodedRatio": 3.0796111639419554
+      },
+      "fallbackCount": 1,
+      "alphaValidation": {
+        "note": "first/middle/last real RGBA roundtrip passed the bake API's alpha limits",
+        "raw": {
+          "alphaMaeLimit": 1,
+          "blackAndWhiteCompositeMaeLimit": 2,
+          "cacheEpoch": 3,
+          "decode": "software-alpha-bt709-tv-to-full",
+          "encodedSha256": "sha256:89f071ea73a610e9cd6e5fe222242eb89fed24315e404a3c0beb7e7fd24cb94a",
+          "hardwarePolicy": "required-for-hevc-alpha",
+          "method": "first-middle-last-real-RGBA-roundtrip",
+          "rgbMaeLimit": 2,
+          "samples": [
+            {
+              "frame": 0,
+              "metrics": {
+                "alphaMae": 0.0,
+                "blackCompositeMae": 0.001991062242798354,
+                "maxAlphaError": 0,
+                "maxRgbError": 1,
+                "overToleranceRatio": 0.0,
+                "rgbMae": 0.0022453703703703702,
+                "translucentPixels": 297000,
+                "transparentPixels": 0,
+                "transparentPixelsPreserved": 0,
+                "whiteCompositeMae": 0.001991062242798354
+              }
+            },
+            {
+              "frame": 30,
+              "metrics": {
+                "alphaMae": 0.0,
+                "blackCompositeMae": 0.005204636059670782,
+                "maxAlphaError": 0,
+                "maxRgbError": 2,
+                "overToleranceRatio": 0.0,
+                "rgbMae": 0.005886220421810699,
+                "translucentPixels": 295920,
+                "transparentPixels": 0,
+                "transparentPixelsPreserved": 0,
+                "whiteCompositeMae": 0.005204636059670782
+              }
+            },
+            {
+              "frame": 59,
+              "metrics": {
+                "alphaMae": 0.0,
+                "blackCompositeMae": 0.005725308641975309,
+                "maxAlphaError": 0,
+                "maxRgbError": 2,
+                "overToleranceRatio": 0.0,
+                "rgbMae": 0.006489358281893004,
+                "translucentPixels": 295920,
+                "transparentPixels": 0,
+                "transparentPixelsPreserved": 0,
+                "whiteCompositeMae": 0.005725308641975309
+              }
+            }
+          ],
+          "status": "pass"
+        },
+        "status": "PASS"
+      }
+    },
+    "prores4444": {
+      "status": "PASS",
+      "actualAdmittedCodec": "prores_ks",
+      "bake": {
+        "includesEncodingAndAnyRequestedAlphaValidation": true,
+        "includesFixtureFrameRegeneration": true,
+        "milliseconds": 6192.200875,
+        "status": "PASS"
+      },
+      "reuse": {
+        "cacheKey": "2b3ca519e0ec53c7bdfceea8d7a7314524a9cf6d8cf9047877ee901dfa1a4880",
+        "frameCount": 60,
+        "includesFixtureFrameRegeneration": true,
+        "milliseconds": 463.109459,
+        "status": "PASS",
+        "validatedFrameHashes": true
+      },
+      "compression": {
+        "encodedBytes": 161599622,
+        "rawBytes": 497664000,
+        "rawToEncodedRatio": 3.0796111639419554
+      },
+      "fallbackCount": 0,
+      "alphaValidation": {
+        "note": "first/middle/last real RGBA roundtrip passed the bake API's alpha limits",
+        "raw": {
+          "alphaMaeLimit": 1,
+          "blackAndWhiteCompositeMaeLimit": 2,
+          "cacheEpoch": 3,
+          "decode": "software-alpha-bt709-tv-to-full",
+          "encodedSha256": "sha256:89f071ea73a610e9cd6e5fe222242eb89fed24315e404a3c0beb7e7fd24cb94a",
+          "hardwarePolicy": "software-allowed",
+          "method": "first-middle-last-real-RGBA-roundtrip",
+          "rgbMaeLimit": 2,
+          "samples": [
+            {
+              "frame": 0,
+              "metrics": {
+                "alphaMae": 0.0,
+                "blackCompositeMae": 0.001991062242798354,
+                "maxAlphaError": 0,
+                "maxRgbError": 1,
+                "overToleranceRatio": 0.0,
+                "rgbMae": 0.0022453703703703702,
+                "translucentPixels": 297000,
+                "transparentPixels": 0,
+                "transparentPixelsPreserved": 0,
+                "whiteCompositeMae": 0.001991062242798354
+              }
+            },
+            {
+              "frame": 30,
+              "metrics": {
+                "alphaMae": 0.0,
+                "blackCompositeMae": 0.005204636059670782,
+                "maxAlphaError": 0,
+                "maxRgbError": 2,
+                "overToleranceRatio": 0.0,
+                "rgbMae": 0.005886220421810699,
+                "translucentPixels": 295920,
+                "transparentPixels": 0,
+                "transparentPixelsPreserved": 0,
+                "whiteCompositeMae": 0.005204636059670782
+              }
+            },
+            {
+              "frame": 59,
+              "metrics": {
+                "alphaMae": 0.0,
+                "blackCompositeMae": 0.005725308641975309,
+                "maxAlphaError": 0,
+                "maxRgbError": 2,
+                "overToleranceRatio": 0.0,
+                "rgbMae": 0.006489358281893004,
+                "translucentPixels": 295920,
+                "transparentPixels": 0,
+                "transparentPixelsPreserved": 0,
+                "whiteCompositeMae": 0.005725308641975309
+              }
+            }
+          ],
+          "status": "pass"
+        },
+        "status": "PASS"
+      }
+    }
+  },
+  "exportProfiles": {
+    "h264Delivery": {
+      "status": "FAIL",
+      "framesPerSecond": 54.810523619073244,
+      "actualAcceleration": "hardware",
+      "reportedAcceleration": "hardware-required",
+      "alphaPolicy": "opaque-black",
+      "fallbackCount": 0,
+      "spoolBufferBounds": {
+        "producerFrameLimit": 1,
+        "referenceSpoolBytes": 0,
+        "spooled": false,
+        "writerBufferBytes": 262144
+      },
+      "seconds": 1.094680292,
+      "losslessParityPassed": null,
+      "parity": {
+        "status": "FAIL",
+        "sampleCount": 6,
+        "pts": {
+          "allWithinContainerTick": true,
+          "maxAbsErrorMicros": 334,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 334.0
+          }
+        },
+        "rgbMae": {
+          "max": 7.98001350308642,
+          "mean": 7.3998681037808645,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 7.98001350308642
+          }
+        },
+        "alphaMae": {
+          "max": 0.0,
+          "mean": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        },
+        "overToleranceRatio": {
+          "max": 0.34205198688271604,
+          "outlier": {
+            "frame": 45,
+            "timeMicros": "750000",
+            "value": 0.34205198688271604
+          }
+        },
+        "maxRgbError": {
+          "max": 237.0,
+          "outlier": {
+            "frame": 45,
+            "timeMicros": "750000",
+            "value": 237.0
+          }
+        },
+        "maxAlphaError": {
+          "max": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        }
+      }
+    },
+    "hevcDelivery": {
+      "status": "FAIL",
+      "framesPerSecond": 3.2261569492825406,
+      "actualAcceleration": "unverified-hardware-or-software",
+      "reportedAcceleration": "software-allowed",
+      "alphaPolicy": "opaque-black",
+      "fallbackCount": 1,
+      "spoolBufferBounds": {
+        "producerFrameLimit": 1,
+        "referenceSpoolBytes": 0,
+        "spooled": false,
+        "writerBufferBytes": 262144
+      },
+      "seconds": 18.59797925,
+      "losslessParityPassed": null,
+      "parity": {
+        "status": "FAIL",
+        "sampleCount": 6,
+        "pts": {
+          "allWithinContainerTick": true,
+          "maxAbsErrorMicros": 334,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 334.0
+          }
+        },
+        "rgbMae": {
+          "max": 7.383174029063786,
+          "mean": 6.861593873242455,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 7.383174029063786
+          }
+        },
+        "alphaMae": {
+          "max": 0.0,
+          "mean": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        },
+        "overToleranceRatio": {
+          "max": 0.30355179398148147,
+          "outlier": {
+            "frame": 15,
+            "timeMicros": "250000",
+            "value": 0.30355179398148147
+          }
+        },
+        "maxRgbError": {
+          "max": 203.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 203.0
+          }
+        },
+        "maxAlphaError": {
+          "max": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        }
+      }
+    },
+    "referenceSpooled": {
+      "status": "PASS",
+      "framesPerSecond": 17.134559937821972,
+      "actualAcceleration": "software",
+      "reportedAcceleration": "not-reported",
+      "alphaPolicy": "straight-rgba",
+      "fallbackCount": 0,
+      "spoolBufferBounds": {
+        "audioSpool": "temporary stereo f32le sibling; removed before return",
+        "frameLimit": 100000,
+        "producerFrameLimit": 1,
+        "rawSpoolLimitBytes": 8589934592,
+        "referenceSpoolBytes": 497664000,
+        "spooled": true,
+        "writerBufferBytes": null,
+        "writerBufferBytesReported": false
+      },
+      "seconds": 3.501694833,
+      "losslessParityPassed": true,
+      "parity": {
+        "status": "PASS",
+        "sampleCount": 6,
+        "pts": {
+          "allWithinContainerTick": true,
+          "maxAbsErrorMicros": 334,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 334.0
+          }
+        },
+        "rgbMae": {
+          "max": 0.0,
+          "mean": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        },
+        "alphaMae": {
+          "max": 0.0,
+          "mean": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        },
+        "overToleranceRatio": {
+          "max": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        },
+        "maxRgbError": {
+          "max": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        },
+        "maxAlphaError": {
+          "max": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        }
+      }
+    },
+    "streamingFfv1": {
+      "status": "PASS",
+      "framesPerSecond": 39.22291987819168,
+      "actualAcceleration": "software",
+      "reportedAcceleration": "software",
+      "alphaPolicy": "straight-rgba",
+      "fallbackCount": 0,
+      "spoolBufferBounds": {
+        "producerFrameLimit": 1,
+        "referenceSpoolBytes": 0,
+        "spooled": false,
+        "writerBufferBytes": 262144
+      },
+      "seconds": 1.5297178329999999,
+      "losslessParityPassed": true,
+      "parity": {
+        "status": "PASS",
+        "sampleCount": 6,
+        "pts": {
+          "allWithinContainerTick": true,
+          "maxAbsErrorMicros": 334,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 334.0
+          }
+        },
+        "rgbMae": {
+          "max": 0.0,
+          "mean": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        },
+        "alphaMae": {
+          "max": 0.0,
+          "mean": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        },
+        "overToleranceRatio": {
+          "max": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        },
+        "maxRgbError": {
+          "max": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        },
+        "maxAlphaError": {
+          "max": 0.0,
+          "outlier": {
+            "frame": 59,
+            "timeMicros": "983334",
+            "value": 0.0
+          }
+        }
+      }
+    }
+  },
+  "capture": {
+    "generation": {
+      "cacheHit": false,
+      "candidateFrameCount": 12,
+      "captureHash": "ffdf378e6216cb7764f1b1aa62662c5f823f1e48a69383be36136af122b9aeb9",
+      "contactSheet": {
+        "frameCount": 12,
+        "path": ".analysis/2309c0e15c8f0fbfb1a8f34f15ee07498d4e15055ddd9842d48d902752e5ea49/ffdf378e6216cb7764f1b1aa62662c5f823f1e48a69383be36136af122b9aeb9/w0-contact.png",
+        "sha256": "sha256:f20d7650729621d47e3396c20e11e3ed7adcf27302572f8c86d9a230a5c18abd",
+        "sheetId": "sheet-0",
+        "windowId": "window-0-timeline"
+      },
+      "milliseconds": 247.29795900000002,
+      "relativePath": ".analysis/2309c0e15c8f0fbfb1a8f34f15ee07498d4e15055ddd9842d48d902752e5ea49/ffdf378e6216cb7764f1b1aa62662c5f823f1e48a69383be36136af122b9aeb9/capture.json",
+      "status": "PASS",
+      "thumbnailWidth": 320
+    },
+    "cacheHit": {
+      "cacheHit": true,
+      "captureHash": "ffdf378e6216cb7764f1b1aa62662c5f823f1e48a69383be36136af122b9aeb9",
+      "contactSheet": {
+        "frameCount": 12,
+        "path": ".analysis/2309c0e15c8f0fbfb1a8f34f15ee07498d4e15055ddd9842d48d902752e5ea49/ffdf378e6216cb7764f1b1aa62662c5f823f1e48a69383be36136af122b9aeb9/w0-contact.png",
+        "sha256": "sha256:f20d7650729621d47e3396c20e11e3ed7adcf27302572f8c86d9a230a5c18abd",
+        "sheetId": "sheet-0",
+        "windowId": "window-0-timeline"
+      },
+      "includesArtifactHashVerification": true,
+      "milliseconds": 4.031042,
+      "receiptAndContactSheetHashStable": true,
+      "status": "PASS"
+    }
+  },
+  "qualityAudit": {
+    "status": "FAIL",
+    "auditStatus": "fail",
+    "milliseconds": 9077.816042,
+    "schemaValidation": {
+      "jsonSchema": "quality-audit.schema.json",
+      "schemaError": null,
+      "status": "PASS",
+      "typedContract": "next_nle_contracts::quality_audit::QualityAudit",
+      "typedError": null
+    },
+    "summary": {
+      "failed": 2,
+      "passed": 3,
+      "score": 50.0,
+      "warnings": 3
+    },
+    "methodology": "thumbnail-alpha-safe-area + sampled-RGB-jump + nonblack-opening + optional supplied/contrast subject candidate; no OCR or semantic subject model"
+  },
+  "audio": {
+    "channelMetrics": [
+      {
+        "channel": 0,
+        "normalizedRmsError": 0.003658994688651948,
+        "referenceRms": 0.06250700607689405,
+        "rmsError": 0.00022871280323889036
+      },
+      {
+        "channel": 1,
+        "normalizedRmsError": 0.003658994688651948,
+        "referenceRms": 0.06250700607689405,
+        "rmsError": 0.00022871280323889036
+      }
+    ],
+    "channels": 2,
+    "decodedSampleFrames": 48000,
+    "expectedSampleFrames": 48000,
+    "normalizedRmsError": 0.004227411573794704,
+    "referenceRms": 0.0625070060768945,
+    "rmsError": 0.00026424284093271965,
+    "sampleCountDeltaFrames": 0,
+    "sampleOffsetFrames": 0,
+    "sampleRate": 48000,
+    "searchRadiusFrames": 2048,
+    "status": "measured"
+  },
+  "audioAcceptance": {
+    "maxAbsOffsetFrames": 1,
+    "maxAbsSampleCountDeltaFrames": 1,
+    "maxChannelNormalizedRmsError": 0.05
+  },
+  "limits": [
+    "Parent RSS only, not FFmpeg aggregate",
+    "FD sampled20ms may miss spikes",
+    "HEVC hardware unavailable; software-allowed cannot prove hardware",
+    "Hardware H264 4:2:0 delivery exceeded RGB MAE3 on high-detail RGBA fixture",
+    "Whisper/semantic subject model/long-hour soak not run"
+  ],
+  "review": {
+    "sameProvider": "NOT_RUN:402 frozen budget pool",
+    "fallback": "pi Step5 independent blind read-only; findings fixed with real regressions"
+  },
+  "sourceHashes": {
+    "crates/nle-media/src/ffmpeg.rs": "979e2e8ec0f60a8c463e68249540bdba038de3563793dadd7076b503006cdfeb",
+    "crates/nle-media/src/cache.rs": "a917147d1e6693dee972f2b31e438d5155fea0bf2b67ee231687fa2088e95241",
+    "crates/nle-media/src/stream.rs": "e850499a7940c45da0e7ef01529a57f1ad92aa7a19d667b1632c03087e6a7644",
+    "crates/nle-media/src/export.rs": "95ed2f6ad0573f00d2fe4bf16b18eab0c4ca32ff5f1a64c6f5e0b297f1d6f5ac",
+    "crates/nle-media/src/consistency.rs": "2e6aa116905e8848bad284e32e05580be64ac6fda89fb6b4f3d275d7f2ada047",
+    "crates/nle-media/src/analysis.rs": "b92d44b9fc24222ba1031282c39cc0ace860a2eb66e8ee1271f0afbc724bdba0",
+    "crates/nle-media/src/render.rs": "a95a8ea986edd5a1561f980ea132d478d930913413f7029d98bfa2abec87d224",
+    "crates/nle-media/src/lib.rs": "1113551533efd91b5bc98313911dabefc888fa5f49c98c2094025e59c940fc76",
+    "crates/nle-media/src/mg.rs": "45dcc5d10722cac953721a1085934e74d4915158567de3d3a810f53a1b584d30",
+    "crates/nle-media/src/audio.rs": "4c4947d366ab102e3a22f83d0f638cac64933fab5e22e1e39517fdbc753901cc",
+    "crates/nle-media/src/quality.rs": "48ea9066aff0908fd2de5317cbe2f8490c231785f8480089f8f0cbd256195786",
+    "crates/nle-media/src/capture.rs": "6d9b9ff39020760ea5d908b49dd30e5666d2f45c1a83c117dfdecec2671932e6",
+    "crates/nle-bridge/src/transport.rs": "35169fd21647097fd36d4a02b0dae344f8d2491caf6b87aa9719a39bf6fc4605",
+    "crates/nle-bridge/src/lib.rs": "dde14bf07fd06646975131da40e672bb25999ac6fcf80ef4ddb4b28498379dd4",
+    "crates/nle-bridge/src/capture_tests.rs": "ef45a1bb83dba8c4adbb1633b9abed88efb7743be7a0411683b47290d294b8f4",
+    "crates/nle-bridge/src/exports.rs": "c2b65bf24561d9b3381341809ec088fae953f44eafc93fc2f3a76f3e3866e8fd",
+    "crates/nle-bridge/src/media_rpc_tests.rs": "fccab8d9af1fb37f0d33921f6e4fa289309f2f43b438313d333c307998493d92",
+    "crates/nle-bridge/src/catalog.rs": "8fe23e06573f9f9bc6433d227503d7ced338bdda480a190ee712c1169e9943a1",
+    "crates/nle-bridge/src/service.rs": "d4d7e4d44c8c2413227f1557faea3deef7ed038b20bf8e2a4e316f26b5a6fee0",
+    "crates/nle-bridge/src/exports_tests.rs": "49a401f7b23e8693bc5fe86e03a80f6445afc541aa7bbc86492ec4f768b0f4a8",
+    "crates/nle-bridge/src/tests.rs": "25de6b0edaf364cde3ff16378e78f16b58e2a9fabf5a75dc499b1c4897dda348",
+    "crates/nle-bridge/src/composite.rs": "e81331777c1fbeb7cbb13669475e956cc88556c9249453bf81585cfcec6973a3",
+    "crates/nle-bridge/src/cli.rs": "5639aaa0af1f07fb5a1805db08c463152d7928bf6679a6d9915984ecae96bfc2",
+    "apps/desktop/src-tauri/src/backend.rs": "5de5bf3a67d454ca6ac3d7f8d38c931838d7b3d81b6fca5855a557e16ad0bfee",
+    "apps/desktop/src-tauri/src/commands.rs": "4eb016c41f51dd27040ef6ecf073464f23b387a07b73aa2445ea9294fce09610",
+    "apps/desktop/src-tauri/src/main.rs": "c4d72b0cd4361d0b09a135048cc86074174b2be85545a290a391f890d39cee40",
+    "apps/desktop/src-tauri/src/tests.rs": "15f941ac70bc145f9022e1cfb021ab35b6361deb7cc0f9d932ec513e892ec1ae",
+    "tests/benchmarks/bridge_perf.rs": "1121c9a5f57bfcc0493744f6c74d49e7f4a4f4c1578533c09116f0b720b53b70",
+    "tests/benchmarks/core_perf.rs": "71c2df3ce396efada08688db22b26a05245476455cff533da5161e5b1f60adb2",
+    "tests/benchmarks/fixtures.rs": "673e8c5e0172ee3461bb1ed9a22765a1ecd910a975c0cb620e5aa27a8139ba6f",
+    "tests/benchmarks/m2_perf.rs": "24e295f7471cbe1c81f3facd93ea2cc75415e7368d673937409db6560cf16925",
+    "tests/benchmarks/resources.rs": "90928aeb45df81eecd75dc2c81c3e0cc680567ecf4e00f5052cbe97cd3486c41",
+    "tests/benchmarks/bench_perf.rs": "2b43e8bcf3039eff03d865eaf438244a190a4403da896625a6440231df5a213f"
+  }
+}
