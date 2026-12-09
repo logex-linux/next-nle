@@ -199,25 +199,74 @@ pub fn bootstrap(
 }
 
 pub(crate) fn publish_new(output: &Path, bytes: &[u8]) -> Result<bool> {
-    use std::io::Write;
-    let temporary = nle_media::temporary_sibling(output)?;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
-    let result: Result<bool> = (|| {
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        match std::fs::hard_link(&temporary, output) {
-            Ok(()) => Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-            Err(error) => Err(error.into()),
-        }
-    })();
-    let cleanup = std::fs::remove_file(&temporary);
-    let published = result?;
-    cleanup?;
-    Ok(published)
+    publish_with_temporary(output, bytes, || nle_media::temporary_sibling(output))
+}
+
+pub(crate) fn publish_with_temporary(
+    output: &Path,
+    bytes: &[u8],
+    mut candidate: impl FnMut() -> nle_media::Result<PathBuf>,
+) -> Result<bool> {
+    use std::io::{ErrorKind, Write};
+    for _ in 0..128 {
+        let temporary = candidate()?;
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let mut moved = false;
+        let result: std::io::Result<bool> = (|| {
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            match rename_exclusive(&temporary, output) {
+                Ok(()) => {
+                    moved = true;
+                    Ok(true)
+                }
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
+                Err(error)
+                    if matches!(error.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) =>
+                {
+                    match std::fs::hard_link(&temporary, output) {
+                        Ok(()) => Ok(true),
+                        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
+                        Err(error) => Err(error),
+                    }
+                }
+                Err(error) => Err(error),
+            }
+        })();
+        let cleanup = if moved {
+            Ok(())
+        } else {
+            std::fs::remove_file(&temporary)
+        };
+        let published = result?;
+        cleanup?;
+        return Ok(published);
+    }
+    Err(NativeError::new(
+        "RESOURCE_LIMIT",
+        "could not allocate a unique project staging file",
+        "/startup",
+    ))
+}
+
+fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let from = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+    let to = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both pointers remain valid, NUL-terminated C strings for the call.
+    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 pub fn initialization_script(target: &StartupTarget, dev_origin: Option<&str>) -> Result<String> {

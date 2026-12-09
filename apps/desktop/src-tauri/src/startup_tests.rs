@@ -48,6 +48,43 @@ fn concurrent_default_project_publication_never_replaces_a_winner() {
 }
 
 #[test]
+fn publication_retries_staging_collision_without_removing_the_existing_file() {
+    let scratch = Scratch::new();
+    let collision = scratch.0.join(".tmp-stale");
+    let fresh = scratch.0.join(".tmp-fresh");
+    let output = scratch.0.join("project.json");
+    std::fs::write(&collision, b"stale staging data").unwrap();
+    let mut candidates = [collision.clone(), fresh.clone()].into_iter();
+    assert!(
+        startup::publish_with_temporary(&output, b"new project", || Ok(candidates.next().unwrap()))
+            .unwrap()
+    );
+    assert_eq!(std::fs::read(collision).unwrap(), b"stale staging data");
+    assert_eq!(std::fs::read(output).unwrap(), b"new project");
+    assert!(!fresh.exists());
+}
+
+#[test]
+fn startup_script_escapes_json_without_requiring_node() {
+    let scratch = Scratch::new();
+    let root = scratch.0.join("工程'\"</script>\u{2028}\u{2029}");
+    let target = startup::resolve(
+        [OsString::from("--project-root"), root.into_os_string()],
+        |_| None,
+        &scratch.0,
+    )
+    .unwrap();
+    let script = startup::initialization_script(&target, None).unwrap();
+    assert!(!script.contains('<') && !script.contains('\u{2028}') && !script.contains('\u{2029}'));
+    let (_, tail) = script.split_once("Object.freeze(").unwrap();
+    let (payload, _) = tail.split_once(")}").unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(payload).unwrap(),
+        serde_json::to_value(target).unwrap()
+    );
+}
+
+#[test]
 fn startup_cli_overrides_env_and_default_targets_are_persistent_real_projects() {
     let s = Scratch::new();
     let default = startup::resolve([], |_| None, &s.0).unwrap();

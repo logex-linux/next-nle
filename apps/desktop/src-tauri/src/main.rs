@@ -81,6 +81,7 @@ fn main() {
                             && url.port().is_none()
                     }
                 })
+                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                 .initialization_script(script)
                 .build()?;
             Ok(())
