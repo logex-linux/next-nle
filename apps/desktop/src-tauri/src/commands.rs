@@ -85,7 +85,7 @@ async fn blocking<T: Send + 'static>(
         .await
         .map_err(|_| NativeError::new("INTERNAL", "native worker failed", "/job"))?
 }
-fn jobs(app: AppHandle) -> nle_bridge::exports::JobObserver {
+pub(crate) fn jobs(app: AppHandle) -> nle_bridge::exports::JobObserver {
     Arc::new(move |event| {
         if let Err(error) = app.emit("nle://job-progress", event) {
             eprintln!("job event delivery failed: {error}");
