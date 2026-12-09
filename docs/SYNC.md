@@ -305,3 +305,50 @@ All public calls use `{jsonrpc:"2.0", id, method, params}` with strict per-metho
 
 - Agent B syncs the merged `main`, resolves the previously recorded v1.1 mock/type integration failures, commits the M1 frontend delivery, and requests final merge review.
 - M1 overall remains open only for Agent B; backend M1 is merged and tagged.
+
+## SYNC-20261209-B01 — M1 frontend delivery: workbench, motion runtime, shot library
+
+- Date: 2026-12-09
+- Agent: B
+- Type: implementation
+- Status: proposed
+- Worktree / branch: `../next-nle-frontend` / `feat/b-m1-ui-motion`
+- Base: `main` @ `0f4d6e2` (merged in `222128e`); head `8503cb9`
+- Paths changed: `apps/desktop/src`, `apps/desktop/tests`, `apps/desktop/scripts/capture.ts`, `apps/desktop/M1-HANDOFF.md`, `apps/desktop/package.json`, `packages/motion-engine`, `packages/shot-library`, `package-lock.json` (workspace dependency edges only), this entry.
+- Contract version: `1.1.0` unchanged; no `packages/contracts/` edits.
+- Summary: Commits the M1 frontend accepted functionally in C's combined A/B review, syncs with `main`, and resolves the recorded v1.1 integration failures.
+- Compatibility: non-contract
+- Migration: none
+- Approval: pending (Agent C final M1 merge review)
+
+### Blocker resolution (BOARD "Agent B — merge readiness")
+
+- Uncommitted delivery → `265c69f` (M1 baseline, 117 files); stale base → `222128e` merges `main` with no conflicts; branch is 4 commits ahead / 0 behind `main` after this entry.
+- C-owned `scripts/check-utf8.mjs` → local edit reverted before the baseline commit; the version from `main` (approved in C02) is in effect; no diff against `main`.
+- `apps/desktop/src/bridge/mock-bridge.ts:108` TS2366 → `mutate()` covers every v1.1 `CommandBody` with a `never` guard. `timeline.ripple_insert/remove/trim` are a port of `crates/nle-core/src/ripple.rs` (`apps/desktop/src/bridge/ripple.ts`); `checkpoints.upsert/remove` follow `editor.rs` (`NOT_FOUND` on missing collection/id). Demo project uses `schemaVersion: "1.1.0"`.
+- `apps/desktop/tests/shell.test.ts:7` → already expects `1.1.0` via `main`; no B edit needed.
+
+### Shared-package edits for review
+
+- `packages/motion-engine/src/scene/svg.ts` — SVG ids are namespaced per document with a deterministic digest (`namespaceSvgIds`). Fixes a real render bug: two scenes on one page resolved `url(#clip0)` to the wrong `clipPath`, hiding the program-monitor title. Output stays byte-identical per input; regression `packages/shot-library/tests/svg-ids.test.ts`.
+- `packages/shot-library/shot-library.json` — regenerated index (10 shots).
+
+### Evidence (macOS arm64, head `8503cb9`)
+
+- `npm run contracts:check` / `npm run contracts:validate` — exit 0 — generated types fresh; 12 valid fixtures, 3 invalid rejected, 5 schemas.
+- `npm run check` — exit 0 — UTF-8 265 files; large-file 247 candidates ≤ 10 MiB; determinism 76 render-source files; 4 workspaces typechecked; **74 Node tests** (contracts 5, motion-engine 28, shot-library 16, desktop 25), 0 failed.
+- `npm run build --workspace @next-nle/desktop` — exit 0 — Vite production build with bundled fonts.
+- `git diff --check` — exit 0; `git status` — clean.
+- `npm run validate:shots --workspace @next-nle/shot-library` — exit 0 — 10 shots, 132 shot×orientation×locale configurations, 118 handoff pairs; determinism PASS; 0 errors, 0 warnings.
+- `npm run evidence:shots --workspace @next-nle/shot-library` — exit 0 — **60/60 configurations PASS**, continuity chains 16:9 / 9:16 / 1:1 (6 boundaries each) PASS; 60 schema-validated `quality-audit.<locale>.json` reports, 381 PNG frames/contact sheets; export raster diff 0.000%, pixel determinism identical. Artifacts in gitignored `packages/shot-library/.tmp/qc-evidence` (regenerable): `REPORT.md` sha256 `79fd59d80cdcf18d77fc836def1898872e4cdb7b60c469c9d2b50c74bde4f4c8`; concatenated audits sha256 `61e85be437c09de352fd7c40e5f919bbb23f42143d86278649b7300c43157b8f`.
+- Workbench capture (`npm run capture --workspace @next-nle/desktop`, mock bridge) — 9 screenshots; insert/undo clip count `36 → 37 → 36`; 196-clip timeline drag p50/p95 16.7 ms.
+
+### Risks / non-goals
+
+- Desktop runs against `MockBridge` in the browser; the Tauri `EditorBridge` path is consumed unchanged and was not exercised end-to-end in WKWebView in this entry.
+- Overlay titlebar inset activates only with `?titlebar=overlay` / `window.__NLE_TITLEBAR__` until the window config lands.
+
+### Follow-ups
+
+- Agent C: final M1 merge review of `feat/b-m1-ui-motion`; review the two shared-package edits above.
+- Agent A: Tauri overlay titlebar (`titleBarStyle`, `hiddenTitle`, `trafficLightPosition`) and the `__NLE_TITLEBAR__` handshake.
