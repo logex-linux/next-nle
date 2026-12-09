@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{Read, Seek, SeekFrom, Write};
 
+// Epoch 3 binds admission evidence to the encoded artifact's content digest.
+// Bump with the key version so pre-checksum manifests can never be reused.
+const MG_CACHE_EPOCH: u32 = 3;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MgKey {
@@ -66,7 +70,7 @@ impl MgKey {
             key["codec"] = "ffv1".into();
         }
         Ok(crate::digest(&crate::canonical_json(
-            &serde_json::json!({"version":2,"determinants":key}),
+            &serde_json::json!({"version":MG_CACHE_EPOCH,"determinants":key}),
         )?))
     }
     pub fn sequence_duration(&self, count: u64) -> Result<i64> {
@@ -109,6 +113,40 @@ pub struct MgCache {
     pub codec_validation: Value,
 }
 impl MgCache {
+    // Kept inside the existing validation object to preserve MgCache's public
+    // construction API. Old codec-only metadata has neither field and is not
+    // valid reuse evidence.
+    fn encoded_sha256(&self) -> Option<&str> {
+        self.codec_validation
+            .get("encodedSha256")
+            .and_then(Value::as_str)
+    }
+    fn verify_encoded(&self, root: &ProjectRoot) -> Result<()> {
+        if self
+            .codec_validation
+            .get("cacheEpoch")
+            .and_then(Value::as_u64)
+            != Some(u64::from(MG_CACHE_EPOCH))
+        {
+            return Err(MediaError::new(
+                "CACHE_CORRUPT",
+                "MG cache epoch does not match integrity policy",
+            ));
+        }
+        let expected = self.encoded_sha256().ok_or_else(|| {
+            MediaError::new("CACHE_CORRUPT", "MG encoded content digest is missing")
+        })?;
+        let encoded = root.resolve(&self.encoded_relative_path)?;
+        if std::fs::metadata(&encoded)?.len() != self.encoded_bytes
+            || crate::hash_file(&encoded)? != expected
+        {
+            return Err(MediaError::new(
+                "CACHE_CORRUPT",
+                "MG encoded artifact size or content digest mismatch",
+            ));
+        }
+        Ok(())
+    }
     pub fn frame(&self, root: &ProjectRoot, index: u64) -> Result<Frame> {
         if index >= self.frame_count {
             return Err(MediaError::new(
@@ -267,6 +305,10 @@ pub fn bake_frames(
                 "MG artifacts missing or truncated",
             ));
         }
+        // Length equality cannot detect same-size corruption. Admission always
+        // requires the content digest recorded after publication, while reuse
+        // remains immutable: neither artifact nor manifest is rewritten here.
+        existing.verify_encoded(root)?;
         return Ok(existing);
     }
     if raw.exists() {
@@ -389,6 +431,14 @@ pub fn bake_frames(
                     std::fs::remove_file(&staged)?;
                 } else {
                     std::fs::rename(&staged, &encoded)?;
+                }
+                let mut validation = validation;
+                let integrity = serde_json::json!({
+                    "cacheEpoch": MG_CACHE_EPOCH,
+                    "encodedSha256": crate::hash_file(&encoded)?,
+                });
+                for (field, value) in integrity.as_object().unwrap() {
+                    validation[field] = value.clone();
                 }
                 let result = MgCache {
                     key: hash.clone(),

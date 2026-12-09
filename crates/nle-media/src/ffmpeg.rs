@@ -45,6 +45,29 @@ impl Default for MediaConfig {
         }
     }
 }
+/// Exact first-video-stream timing; `pts` are ceil-microsecond timestamps and the
+/// numerator/denominator describe the source stream's timestamp tick.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VideoTiming {
+    pub pts: Vec<i64>,
+    pub timebase_numerator: i64,
+    pub timebase_denominator: i64,
+}
+impl VideoTiming {
+    fn validate(&self) -> Result<()> {
+        if self.timebase_numerator <= 0 || self.timebase_denominator <= 0 {
+            return Err(MediaError::new("UNSUPPORTED_PTS", "nonpositive timebase"));
+        }
+        if self.pts.is_empty() || self.pts.windows(2).any(|p| p[1] <= p[0]) {
+            return Err(MediaError::new(
+                "UNSUPPORTED_PTS",
+                "source PTS must be strictly increasing at microsecond precision",
+            ));
+        }
+        Ok(())
+    }
+}
 struct Pool {
     active: Mutex<usize>,
     available: Condvar,
@@ -425,18 +448,30 @@ impl Ffmpeg {
         Ok(probe)
     }
     pub fn timestamps(&self, root: &ProjectRoot, locator: &str) -> Result<Vec<i64>> {
+        Ok(self.video_timing(root, locator)?.pts)
+    }
+    /// Returns the exact source video timebase and ceil-microsecond PTS,
+    /// cached by source content hash.
+    pub fn video_timing(&self, root: &ProjectRoot, locator: &str) -> Result<VideoTiming> {
         let input = root.resolve(locator)?;
         let source_hash = hash_file(&input)?;
-        let key = crate::digest(format!("pts-v2-ceil:{source_hash}").as_bytes());
-        let path = root.output(&format!(".analysis/{key}.pts.json"))?;
+        let key = crate::digest(format!("video-timing-v1-ceil:{source_hash}").as_bytes());
+        let path = root.output(&format!(".analysis/{key}.timing.json"))?;
         if path.exists() {
-            return Ok(serde_json::from_slice(&std::fs::read(path)?)?);
+            let timing: VideoTiming = serde_json::from_slice(&std::fs::read(path)?)?;
+            timing.validate()?;
+            return Ok(timing);
         }
-        if self.ffprobe.is_none() {
-            let pts = self.timestamps_via_ffmpeg(&input)?;
-            cache::atomic_write(&path, &serde_json::to_vec(&pts)?)?;
-            return Ok(pts);
-        }
+        let timing = if self.ffprobe.is_none() {
+            self.timestamps_via_ffmpeg(&input)?
+        } else {
+            self.timestamps_via_ffprobe(&input)?
+        };
+        timing.validate()?;
+        cache::atomic_write(&path, &serde_json::to_vec(&timing)?)?;
+        Ok(timing)
+    }
+    fn timestamps_via_ffprobe(&self, input: &Path) -> Result<VideoTiming> {
         let executable = self.ffprobe.as_ref().ok_or_else(|| {
             MediaError::new(
                 "FFPROBE_UNAVAILABLE",
@@ -489,14 +524,11 @@ impl Ffmpeg {
             })?;
             pts.push(crate::rational_micros_ceil(t, n, d)?);
         }
-        if pts.is_empty() || pts.windows(2).any(|p| p[1] <= p[0]) {
-            return Err(MediaError::new(
-                "UNSUPPORTED",
-                "source PTS must be strictly increasing at microsecond precision",
-            ));
-        }
-        cache::atomic_write(&path, &serde_json::to_vec(&pts)?)?;
-        Ok(pts)
+        Ok(VideoTiming {
+            pts,
+            timebase_numerator: n,
+            timebase_denominator: d,
+        })
     }
     fn probe_via_ffmpeg(&self, input: &Path) -> Result<Value> {
         let text = self.diagnostic(&[
@@ -608,7 +640,7 @@ impl Ffmpeg {
             .definition("MediaProbe", &result)?;
         Ok(result)
     }
-    fn timestamps_via_ffmpeg(&self, input: &Path) -> Result<Vec<i64>> {
+    fn timestamps_via_ffmpeg(&self, input: &Path) -> Result<VideoTiming> {
         let text = self.diagnostic(&[
             "-protocol_whitelist".into(),
             "file,pipe".into(),
@@ -656,13 +688,13 @@ impl Ffmpeg {
                 pts.push(crate::rational_micros_ceil(value, n, d)?);
             }
         }
-        if pts.is_empty() || pts.windows(2).any(|p| p[1] <= p[0]) {
-            return Err(MediaError::new(
-                "UNSUPPORTED_PTS",
-                "strictly increasing PTS missing",
-            ));
-        }
-        Ok(pts)
+        let (n, d) = timebase
+            .ok_or_else(|| MediaError::new("UNSUPPORTED_PTS", "showinfo timebase missing"))?;
+        Ok(VideoTiming {
+            pts,
+            timebase_numerator: n,
+            timebase_denominator: d,
+        })
     }
     pub fn prepare(
         &self,
