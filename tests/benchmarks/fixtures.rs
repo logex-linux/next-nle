@@ -93,6 +93,7 @@ pub fn mg_key(p: &Value) -> nle_media::mg::MgKey {
         handoff_out: json!({"focusX":0.6,"focusY":0.4,"momentum":0.5}),
         codec: "lossless".into(),
         fps: p["timebase"]["fps"].clone(),
+        duration_micros: Some(next_nle_contracts::I64Micros::from_i64(1_000_000)),
     }
 }
 pub fn add_mg(p: &mut Value, key: &nle_media::mg::MgKey) {

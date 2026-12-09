@@ -188,3 +188,163 @@ fn transparent_cache_preview_frame_and_export_are_byte_identical() {
     .unwrap();
     assert_eq!(imported.frame_hashes, cached.frame_hashes);
 }
+
+#[test]
+fn native_alpha_profile_roundtrip_preserves_corners_and_straight_edges() {
+    let s = Scratch::new();
+    let root = ProjectRoot::new(&s.0).unwrap();
+    let ffmpeg = fixtures::tools();
+    let mut key = fixtures::mg_key(&fixtures::project(64, 64));
+    key.codec = "hevc-alpha".into();
+    key.duration_micros = Some(next_nle_contracts::I64Micros::from_i64(100_000));
+    let frames: Vec<_> = (0..3)
+        .map(|i| {
+            let mut rgba = Vec::new();
+            for y in 0..64 {
+                for x in 0..64 {
+                    let alpha = if !(4..60).contains(&x) || !(4..60).contains(&y) {
+                        0
+                    } else if x < 10 || y < 10 {
+                        128
+                    } else {
+                        255
+                    };
+                    rgba.extend([140, 80 + i * 5, 210, alpha]);
+                }
+            }
+            nle_media::Frame::new(64, 64, rgba).unwrap()
+        })
+        .collect();
+    let cache = nle_media::mg::bake_rgba(&root, &ffmpeg, key.clone(), frames.clone()).unwrap();
+    let before = std::fs::metadata(root.resolve(&cache.encoded_relative_path).unwrap())
+        .unwrap()
+        .modified()
+        .unwrap();
+    let same = nle_media::mg::bake_rgba(&root, &ffmpeg, key, frames.clone()).unwrap();
+    assert_eq!(same.key, cache.key);
+    assert_eq!(
+        before,
+        std::fs::metadata(root.resolve(&same.encoded_relative_path).unwrap())
+            .unwrap()
+            .modified()
+            .unwrap()
+    );
+    let mut args = vec![
+        "-i".into(),
+        root.resolve(&cache.encoded_relative_path).unwrap().into(),
+    ];
+    if cache.encoded_codec != "ffv1" {
+        args.extend([
+            "-vf".into(),
+            "scale=in_color_matrix=bt709:in_range=tv:out_range=pc".into(),
+        ]);
+        assert_eq!(cache.codec_validation["status"], "pass");
+    } else {
+        assert!(!cache.fallbacks.is_empty());
+    }
+    args.extend([
+        "-pix_fmt".into(),
+        "rgba".into(),
+        "-fps_mode".into(),
+        "passthrough".into(),
+        "-f".into(),
+        "rawvideo".into(),
+        "pipe:1".into(),
+    ]);
+    let bytes = ffmpeg.run(&args, None, 64 * 64 * 4 * 3).unwrap();
+    assert_eq!(bytes.len(), 64 * 64 * 4 * 3);
+    for (expected, decoded) in frames.iter().zip(bytes.chunks_exact(64 * 64 * 4)) {
+        let actual = nle_media::Frame::new(64, 64, decoded.to_vec()).unwrap();
+        let metric = nle_media::consistency::compare(expected, &actual, 8).unwrap();
+        assert!(
+            metric.rgb_mae <= 2.0 && metric.alpha_mae <= 1.0,
+            "{metric:?}"
+        );
+        assert_eq!(
+            metric.transparent_pixels,
+            metric.transparent_pixels_preserved
+        );
+        assert!(metric.black_composite_mae <= 2.0 && metric.white_composite_mae <= 2.0);
+    }
+}
+
+#[test]
+fn pipelined_lossless_and_hardware_delivery_report_real_pts_pixel_and_audio_parity() {
+    use nle_media::consistency::ParityRequest;
+    use nle_media::export::{ExportProfile, ExportRequest};
+    let s = Scratch::new();
+    let root = ProjectRoot::new(&s.0).unwrap();
+    let engine = nle_media::RenderEngine::new(root.clone(), fixtures::tools(), 1024);
+    let mut project = fixtures::project(64, 64);
+    let key = fixtures::mg_key(&project);
+    fixtures::add_mg(&mut project, &key);
+    let cache = nle_media::mg::bake_rgba(
+        &root,
+        &engine.ffmpeg,
+        key,
+        fixtures::rgba_frames(64, 64, 30),
+    )
+    .unwrap();
+    engine.bind_mg("55555555-5555-4555-8555-555555555556".into(), cache);
+    let snapshot = engine
+        .snapshot(
+            nle_core::Editor::new(project.clone()).unwrap().snapshot(),
+            None,
+        )
+        .unwrap();
+    let mut changed = project;
+    changed["revision"] = 1.into();
+    let next = engine
+        .snapshot(nle_core::Editor::new(changed).unwrap().snapshot(), None)
+        .unwrap();
+    assert_ne!(snapshot.determinant, next.determinant);
+    assert_eq!(snapshot.project["revision"], 0);
+    for (profile, locator) in [
+        (ExportProfile::Ffv1, "lossless.mkv"),
+        (ExportProfile::H264, "delivery.mkv"),
+    ] {
+        let result = engine
+            .export_profile(
+                ExportRequest {
+                    snapshot: &snapshot,
+                    locator,
+                    start_us: 0,
+                    end_us: 1_000_000,
+                    voice: &[],
+                    profile,
+                },
+                |_, _, _| {},
+            )
+            .unwrap();
+        assert_eq!(result["frameCount"], 30);
+        assert_eq!(result["referenceSpoolBytes"], 0);
+        assert_eq!(result["snapshotHash"], snapshot.determinant);
+        let parity = engine
+            .export_parity(ParityRequest {
+                snapshot: &snapshot,
+                locator,
+                start_us: 0,
+                times_us: &[0, 333334, 966667],
+                profile,
+                audio_end_us: Some(1_000_000),
+            })
+            .unwrap();
+        assert_eq!(parity["frames"].as_array().unwrap().len(), 3);
+        assert_eq!(parity["audio"]["sampleCountDeltaFrames"], 0);
+        assert!(parity["audio"]["sampleOffsetFrames"].is_null());
+        for sample in parity["frames"].as_array().unwrap() {
+            assert_eq!(sample["ptsWithinContainerTick"], true);
+            if profile == ExportProfile::Ffv1 {
+                assert_eq!(sample["pixels"]["rgbMae"], 0.0);
+                assert_eq!(sample["pixels"]["alphaMae"], 0.0);
+                assert_eq!(sample["referenceHash"], sample["decodedHash"]);
+            } else {
+                assert!(sample["pixels"]["rgbMae"].as_f64().unwrap().is_finite());
+            }
+        }
+        assert!(root
+            .resolve(parity["relativePath"].as_str().unwrap())
+            .unwrap()
+            .is_file());
+    }
+}

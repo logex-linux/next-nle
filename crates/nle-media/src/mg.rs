@@ -16,6 +16,8 @@ pub struct MgKey {
     pub handoff_out: Value,
     pub codec: String,
     pub fps: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_micros: Option<next_nle_contracts::I64Micros>,
 }
 impl MgKey {
     pub fn hash(&self) -> Result<String> {
@@ -46,8 +48,48 @@ impl MgKey {
                 "fps must be a positive i64 rational",
             ));
         }
+        if self
+            .duration_micros
+            .as_ref()
+            .is_some_and(|d| d.as_i64() <= 0)
+            || !["preferred", "hevc-alpha", "prores4444", "ffv1", "lossless"]
+                .contains(&self.codec.as_str())
+        {
+            return Err(MediaError::new(
+                "INVALID_MG_KEY",
+                "invalid duration/codec profile",
+            ));
+        }
         crate::render::dimensions(&self.viewport)?;
-        Ok(crate::digest(&serde_json::to_vec(self)?))
+        let mut key = serde_json::to_value(self)?;
+        if self.codec == "lossless" {
+            key["codec"] = "ffv1".into();
+        }
+        Ok(crate::digest(&crate::canonical_json(
+            &serde_json::json!({"version":2,"determinants":key}),
+        )?))
+    }
+    pub fn sequence_duration(&self, count: u64) -> Result<i64> {
+        if let Some(duration) = &self.duration_micros {
+            return Ok(duration.as_i64());
+        }
+        if count == 0 || count > 100_000 {
+            return Err(MediaError::new("INVALID_FRAME", "invalid MG frame count"));
+        }
+        let n = i128::from(
+            self.fps["numerator"]
+                .as_i64()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| MediaError::new("INVALID_MG_KEY", "invalid fps"))?,
+        );
+        let d = i128::from(
+            self.fps["denominator"]
+                .as_i64()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| MediaError::new("INVALID_MG_KEY", "invalid fps"))?,
+        );
+        i64::try_from((i128::from(count) * 1_000_000 * d + n - 1) / n)
+            .map_err(|_| MediaError::new("INVALID_MG_KEY", "duration overflow"))
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,6 +105,8 @@ pub struct MgCache {
     pub encoded_bytes: u64,
     pub frame_hashes: Vec<String>,
     pub fallbacks: Vec<Value>,
+    #[serde(default)]
+    pub codec_validation: Value,
 }
 impl MgCache {
     pub fn frame(&self, root: &ProjectRoot, index: u64) -> Result<Frame> {
@@ -102,6 +146,8 @@ impl MgCache {
             || clip.get("handoffOut").is_some_and(|h| h != &d.handoff_out)
             || canvas != &d.viewport
             || fps != &d.fps
+            || nle_core::timeline::micros(&clip["durationMicros"])?
+                != d.sequence_duration(self.frame_count)?
         {
             return Err(MediaError::new(
                 "MG_CACHE_STALE",
@@ -137,12 +183,13 @@ pub fn bake_video(
 pub fn bake_frames(
     root: &ProjectRoot,
     ffmpeg: &Ffmpeg,
-    key: MgKey,
+    mut key: MgKey,
     frames: impl IntoIterator<Item = Result<Frame>>,
 ) -> Result<MgCache> {
     let hash = key.hash()?;
     let raw = root.output(&format!(".mg-cache/{hash}.rgba"))?;
     let manifest = root.output(&format!(".mg-cache/{hash}.json"))?;
+    let reuse = key.duration_micros.is_some() && manifest.exists();
     let temp = crate::temporary_sibling(&raw)?;
     let mut file = std::fs::OpenOptions::new()
         .create_new(true)
@@ -168,10 +215,14 @@ pub fn bake_frames(
                     "MG bake exceeds 4 GiB/100000 frames",
                 ));
             }
-            file.write_all(&frame.rgba)?;
+            if !reuse {
+                file.write_all(&frame.rgba)?;
+            }
             frame_hashes.push(frame.hash());
         }
-        file.sync_all()?;
+        if !reuse {
+            file.sync_all()?;
+        }
         Ok(())
     })();
     drop(file);
@@ -183,26 +234,58 @@ pub fn bake_frames(
         std::fs::remove_file(&temp)?;
         return Err(MediaError::new("INVALID_FRAME", "empty MG sequence"));
     }
-    if manifest.exists() {
-        let existing: MgCache = serde_json::from_slice(&std::fs::read(&manifest)?)?;
+    let duration = key.sequence_duration(frame_hashes.len() as u64)?;
+    key.duration_micros = Some(next_nle_contracts::I64Micros::from_i64(duration));
+    let n = i128::from(key.fps["numerator"].as_i64().unwrap());
+    let d = i128::from(key.fps["denominator"].as_i64().unwrap()) * 1_000_000;
+    if i128::from(frame_hashes.len() as u64) < (i128::from(duration) * n + d - 1) / d {
         std::fs::remove_file(&temp)?;
-        if existing.frame_hashes != frame_hashes {
+        return Err(MediaError::new(
+            "INVALID_FRAME",
+            "MG sequence does not cover determinant duration",
+        ));
+    }
+    let hash = key.hash()?;
+    let raw = root.output(&format!(".mg-cache/{hash}.rgba"))?;
+    let manifest = root.output(&format!(".mg-cache/{hash}.json"))?;
+    if manifest.exists() {
+        let parsed = serde_json::from_slice::<MgCache>(&std::fs::read(&manifest)?);
+        std::fs::remove_file(&temp)?;
+        let existing = parsed?;
+        if existing.key != hash || existing.frame_hashes != frame_hashes {
             return Err(MediaError::new(
                 "NONDETERMINISTIC_MG",
                 "same determinants produced different RGBA frames",
             ));
         }
+        if std::fs::metadata(root.resolve(&existing.relative_path)?)?.len() != existing.raw_bytes
+            || std::fs::metadata(root.resolve(&existing.encoded_relative_path)?)?.len()
+                != existing.encoded_bytes
+        {
+            return Err(MediaError::new(
+                "CACHE_CORRUPT",
+                "MG artifacts missing or truncated",
+            ));
+        }
         return Ok(existing);
     }
     if raw.exists() {
+        let equal = crate::hash_file(&temp)? == crate::hash_file(&raw)?;
         std::fs::remove_file(&temp)?;
+        if !equal {
+            return Err(MediaError::new(
+                "NONDETERMINISTIC_MG",
+                "concurrent determinants produced different frames",
+            ));
+        }
     } else {
-        std::fs::rename(&temp, &raw)?;
+        std::fs::hard_link(&temp, &raw)?;
+        std::fs::remove_file(&temp)?;
     }
     let encoders = ffmpeg.encoders()?;
     let mut choices = Vec::new();
-    if key.codec == "preferred" {
-        if encoders.iter().any(|e| e == "hevc_videotoolbox") {
+    if ["preferred", "hevc-alpha", "prores4444"].contains(&key.codec.as_str()) {
+        if key.codec != "prores4444" && encoders.iter().any(|e| e == "hevc_videotoolbox") {
             let help = ffmpeg.run(
                 &["-h".into(), "encoder=hevc_videotoolbox".into()],
                 None,
@@ -249,13 +332,31 @@ pub fn bake_frames(
         ];
         if codec == "hevc_videotoolbox" {
             args.extend(
-                ["-allow_sw", "1", "-alpha_quality", "1"]
-                    .iter()
-                    .map(std::ffi::OsString::from),
+                [
+                    "-allow_sw",
+                    if key.codec == "hevc-alpha" { "1" } else { "0" },
+                    "-alpha_quality",
+                    "1",
+                    "-b:v",
+                    "64M",
+                    "-tag:v",
+                    "hvc1",
+                ]
+                .iter()
+                .map(std::ffi::OsString::from),
             );
         }
         if codec == "prores_ks" {
-            args.extend(["-profile:v", "4"].iter().map(std::ffi::OsString::from));
+            args.extend(
+                [
+                    "-profile:v",
+                    "4",
+                    "-vf",
+                    "scale=out_color_matrix=bt709:out_range=tv",
+                ]
+                .iter()
+                .map(std::ffi::OsString::from),
+            );
         }
         args.extend(
             [
@@ -272,6 +373,18 @@ pub fn bake_frames(
         args.push(staged.as_os_str().to_owned());
         match ffmpeg.run(&args, None, 1024) {
             Ok(_) => {
+                let validation = if codec == "hevc_videotoolbox" || codec == "prores_ks" {
+                    match verify_alpha(ffmpeg, &key, &raw, &staged, frame_hashes.len() as u64) {
+                        Ok(metrics) => metrics,
+                        Err(error) => {
+                            std::fs::remove_file(&staged)?;
+                            fallbacks.push(serde_json::json!({"codec":codec,"error":error}));
+                            continue;
+                        }
+                    }
+                } else {
+                    serde_json::json!({"method":"lossless-codec-reference","codec":codec,"roundtrip":"covered-by-external-tools-regression"})
+                };
                 if encoded.exists() {
                     std::fs::remove_file(&staged)?;
                 } else {
@@ -288,6 +401,7 @@ pub fn bake_frames(
                     encoded_bytes: std::fs::metadata(&encoded)?.len(),
                     frame_hashes,
                     fallbacks,
+                    codec_validation: validation,
                 };
                 cache::atomic_write(&manifest, &serde_json::to_vec(&result)?)?;
                 return Ok(result);
@@ -304,4 +418,84 @@ pub fn bake_frames(
         "NO_ALPHA_ENCODER",
         serde_json::to_string(&fallbacks)?,
     ))
+}
+
+fn verify_alpha(
+    ffmpeg: &Ffmpeg,
+    key: &MgKey,
+    raw: &std::path::Path,
+    encoded: &std::path::Path,
+    count: u64,
+) -> Result<Value> {
+    let samples: std::collections::BTreeSet<_> = [0, count / 2, count - 1].into_iter().collect();
+    let select = samples
+        .iter()
+        .map(|n| format!("eq(n,{n})"))
+        .collect::<Vec<_>>()
+        .join("+");
+    let decoded = crate::temporary_sibling(&raw.with_extension("verification.rgba"))?;
+    let result = (|| {
+        // Hardware HEVC decode drops the auxiliary alpha layer; native software decode preserves it.
+        ffmpeg.run(
+            &[
+                "-n".into(),
+                "-protocol_whitelist".into(),
+                "file,pipe".into(),
+                "-i".into(),
+                encoded.as_os_str().to_owned(),
+                "-vf".into(),
+                format!("select='{select}',scale=in_color_matrix=bt709:in_range=tv:out_range=pc")
+                    .into(),
+                "-fps_mode".into(),
+                "passthrough".into(),
+                "-pix_fmt".into(),
+                "rgba".into(),
+                "-f".into(),
+                "rawvideo".into(),
+                decoded.as_os_str().to_owned(),
+            ],
+            None,
+            1024,
+        )?;
+        let (w, h) = crate::render::dimensions(&key.viewport)?;
+        let bytes = crate::render::frame_bytes(w, h)?;
+        if std::fs::metadata(&decoded)?.len() != samples.len() as u64 * bytes as u64 {
+            return Err(MediaError::new(
+                "ALPHA_VALIDATION_FAILED",
+                "decoded sample count differs",
+            ));
+        }
+        let mut input = std::fs::File::open(raw)?;
+        let mut output = std::fs::File::open(&decoded)?;
+        let mut metrics = Vec::new();
+        for n in samples {
+            input.seek(SeekFrom::Start(n * bytes as u64))?;
+            let mut a = vec![0; bytes];
+            let mut b = vec![0; bytes];
+            input.read_exact(&mut a)?;
+            output.read_exact(&mut b)?;
+            let metric =
+                crate::consistency::compare(&Frame::new(w, h, a)?, &Frame::new(w, h, b)?, 8)?;
+            if metric.rgb_mae > 2.0
+                || metric.alpha_mae > 1.0
+                || metric.max_alpha_error > 4
+                || metric.black_composite_mae > 2.0
+                || metric.white_composite_mae > 2.0
+                || metric.transparent_pixels != metric.transparent_pixels_preserved
+            {
+                return Err(MediaError::new(
+                    "ALPHA_VALIDATION_FAILED",
+                    serde_json::to_string(&metric)?,
+                ));
+            }
+            metrics.push(serde_json::json!({"frame":n,"metrics":metric}));
+        }
+        Ok(
+            serde_json::json!({"status":"pass","method":"first-middle-last-real-RGBA-roundtrip","decode":"software-alpha-bt709-tv-to-full","samples":metrics,"rgbMaeLimit":2,"alphaMaeLimit":1,"blackAndWhiteCompositeMaeLimit":2,"hardwarePolicy":if key.codec == "preferred" {"required-for-hevc-alpha"} else {"software-allowed"}}),
+        )
+    })();
+    if decoded.exists() {
+        std::fs::remove_file(decoded)?;
+    }
+    result
 }

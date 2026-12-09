@@ -180,91 +180,148 @@ impl Ffmpeg {
         input: Option<Vec<u8>>,
         max_output: usize,
     ) -> Result<(Vec<u8>, String)> {
-        let _permit = self.pool.acquire();
-        let mut command = Command::new(executable);
-        command
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .stdin(if input.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
+        self.run_with_writer(
+            executable,
+            args,
+            input.map(|bytes| {
+                move |stdin: &mut std::process::ChildStdin| {
+                    stdin.write_all(&bytes)?;
+                    Ok(())
+                }
+            }),
+            max_output,
+        )
+    }
+    pub fn run_stream(
+        &self,
+        args: &[OsString],
+        producer: impl FnOnce(&mut std::process::ChildStdin) -> Result<()> + Send,
+    ) -> Result<()> {
+        let mut options: Vec<OsString> = [
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-threads",
+            "2",
+            "-filter_threads",
+            "1",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        options.extend_from_slice(args);
+        self.run_with_writer(&self.executable, &options, Some(producer), 1024)
+            .map(|_| ())
+    }
+    fn run_with_writer<F>(
+        &self,
+        executable: &Path,
+        args: &[OsString],
+        input: Option<F>,
+        max_output: usize,
+    ) -> Result<(Vec<u8>, String)>
+    where
+        F: FnOnce(&mut std::process::ChildStdin) -> Result<()> + Send,
+    {
+        std::thread::scope(|scope| {
+            let _permit = self.pool.acquire();
+            let mut command = Command::new(executable);
+            command
+                .args(args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .stdin(if input.is_some() {
+                    Stdio::piped()
+                } else {
+                    Stdio::null()
+                });
+            let mut child = ChildGuard(command.spawn()?);
+            let overflow = Arc::new(AtomicBool::new(false));
+            fn reader(
+                mut stream: impl Read,
+                limit: usize,
+                overflow: Arc<AtomicBool>,
+            ) -> std::io::Result<Vec<u8>> {
+                let mut out = Vec::new();
+                let mut buf = [0; 65536];
+                loop {
+                    let n = stream.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    if out.len() + n > limit {
+                        overflow.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    out.extend_from_slice(&buf[..n]);
+                }
+                Ok(out)
+            }
+            let stdout = child.stdout.take().unwrap();
+            let flag = overflow.clone();
+            let out = std::thread::spawn(move || reader(stdout, max_output, flag));
+            let error_limit = max_output.clamp(256 * 1024, 32 * 1024 * 1024);
+            let stderr = child.stderr.take().unwrap();
+            let flag = overflow.clone();
+            let err = std::thread::spawn(move || reader(stderr, error_limit, flag));
+            let feed = input.map(|producer| {
+                let mut stdin = child.stdin.take().unwrap();
+                scope.spawn(move || producer(&mut stdin))
             });
-        let mut child = ChildGuard(command.spawn()?);
-        let overflow = Arc::new(AtomicBool::new(false));
-        fn reader(
-            mut stream: impl Read,
-            limit: usize,
-            overflow: Arc<AtomicBool>,
-        ) -> std::io::Result<Vec<u8>> {
-            let mut out = Vec::new();
-            let mut buf = [0; 65536];
-            loop {
-                let n = stream.read(&mut buf)?;
-                if n == 0 {
-                    break;
+            let start = Instant::now();
+            let mut timed_out = false;
+            let status = loop {
+                if let Some(status) = child.try_wait()? {
+                    break status;
                 }
-                if out.len() + n > limit {
-                    overflow.store(true, Ordering::Relaxed);
-                    break;
+                if start.elapsed() > self.timeout || overflow.load(Ordering::Relaxed) {
+                    timed_out = true;
+                    child.kill()?;
+                    break child.wait()?;
                 }
-                out.extend_from_slice(&buf[..n]);
+                std::thread::sleep(Duration::from_millis(2));
+            };
+            let stdout = out
+                .join()
+                .map_err(|_| MediaError::new("INTERNAL", "stdout worker panicked"))??;
+            let stderr = err
+                .join()
+                .map_err(|_| MediaError::new("INTERNAL", "stderr worker panicked"))??;
+            let feed_result = feed.map(|thread| {
+                thread
+                    .join()
+                    .map_err(|_| MediaError::new("INTERNAL", "media producer panicked"))
+            });
+            if overflow.load(Ordering::Relaxed) {
+                return Err(MediaError::new(
+                    "RESOURCE_LIMIT",
+                    "media process output cap exceeded",
+                ));
             }
-            Ok(out)
-        }
-        let stdout = child.stdout.take().unwrap();
-        let flag = overflow.clone();
-        let out = std::thread::spawn(move || reader(stdout, max_output, flag));
-        let error_limit = max_output.clamp(256 * 1024, 32 * 1024 * 1024);
-        let stderr = child.stderr.take().unwrap();
-        let flag = overflow.clone();
-        let err = std::thread::spawn(move || reader(stderr, error_limit, flag));
-        let feed = input.map(|bytes| {
-            let mut stdin = child.stdin.take().unwrap();
-            std::thread::spawn(move || stdin.write_all(&bytes))
-        });
-        let start = Instant::now();
-        let mut timed_out = false;
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
+            if timed_out {
+                return Err(MediaError::new(
+                    "TIMEOUT",
+                    "media process deadline exceeded",
+                ));
             }
-            if start.elapsed() > self.timeout || overflow.load(Ordering::Relaxed) {
-                timed_out = true;
-                child.kill()?;
-                break child.wait()?;
+            let diagnostic = String::from_utf8(stderr)
+                .map_err(|_| MediaError::new("INVALID_UTF8", "media diagnostics not UTF-8"))?;
+            let feed_error = match feed_result {
+                Some(result) => result?.err(),
+                None => None,
+            };
+            if let Some(error) = feed_error.as_ref().filter(|e| e.code != "IO") {
+                return Err(error.clone());
             }
-            std::thread::sleep(Duration::from_millis(2));
-        };
-        let stdout = out
-            .join()
-            .map_err(|_| MediaError::new("INTERNAL", "stdout worker panicked"))??;
-        let stderr = err
-            .join()
-            .map_err(|_| MediaError::new("INTERNAL", "stderr worker panicked"))??;
-        let feed_error = feed.and_then(|t| t.join().ok()).and_then(|r| r.err());
-        if overflow.load(Ordering::Relaxed) {
-            return Err(MediaError::new(
-                "RESOURCE_LIMIT",
-                "media process output cap exceeded",
-            ));
-        }
-        if timed_out {
-            return Err(MediaError::new(
-                "TIMEOUT",
-                "media process deadline exceeded",
-            ));
-        }
-        let diagnostic = String::from_utf8(stderr)
-            .map_err(|_| MediaError::new("INVALID_UTF8", "media diagnostics not UTF-8"))?;
-        if !status.success() {
-            return Err(MediaError::new("MEDIA_PROCESS_FAILED", diagnostic));
-        }
-        if let Some(error) = feed_error {
-            return Err(error.into());
-        }
-        Ok((stdout, diagnostic))
+            if !status.success() {
+                return Err(MediaError::new("MEDIA_PROCESS_FAILED", diagnostic));
+            }
+            if let Some(error) = feed_error {
+                return Err(error);
+            }
+            Ok((stdout, diagnostic))
+        })
     }
     fn diagnostic(&self, args: &[OsString]) -> Result<String> {
         let mut options = vec![

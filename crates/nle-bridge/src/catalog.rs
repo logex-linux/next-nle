@@ -129,7 +129,7 @@ fn ingest_schema() -> Value {
         json!({
             "shotId":{"type":"string","minLength":1},"sourceHash":{"type":"string","pattern":"^sha256:[a-f0-9]{64}$"},"props":{"type":"object"},
             "viewport":{"$ref":"#/definitions/CanvasSpec"},"seed":{"type":"integer","minimum":0,"maximum":u32::MAX},
-            "handoffIn":{"type":"object"},"handoffOut":{"type":"object"},"codec":{"enum":["preferred","ffv1"]},"fps":{"$ref":"#/definitions/Rational"}
+            "handoffIn":{"type":"object"},"handoffOut":{"type":"object"},"codec":{"enum":["preferred","ffv1","lossless","hevc-alpha","prores4444"]},"fps":{"$ref":"#/definitions/Rational"},"durationMicros":time()
         }),
     );
     let mut schema = object(

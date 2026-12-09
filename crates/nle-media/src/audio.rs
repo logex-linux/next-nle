@@ -185,7 +185,7 @@ pub fn mix_project(
             );
         }
     }
-    for c in snapshot.project["cueToSfx"].as_array().unwrap() {
+    for c in snapshot.cue_sfx.iter() {
         let at = nle_core::timeline::micros(&c["atMicros"])?;
         if at >= end_us {
             continue;
