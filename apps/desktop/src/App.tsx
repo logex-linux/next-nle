@@ -4,11 +4,13 @@ import type { CSSProperties } from 'react';
 import { InspectorPanel } from './inspector/InspectorPanel';
 import { PreviewPanel, stepFrames, togglePlay } from './preview/PreviewPanel';
 import { app, playhead, useStore } from './state/store';
-import { ensureSession, redo, tickJobs, undo } from './state/session';
+import { ensureSession, redo, saveProject, tickJobs, undo, openDemoMock } from './state/session';
 import { deleteSelection, timelineController, TimelinePanel } from './timeline/TimelinePanel';
 import { projectDuration } from './preview/composition';
 import { resolveTheme } from './design-system/tokens';
 import { LeftPanel } from './shell/LeftPanel';
+import { ProjectDialog } from './shell/ProjectDialog';
+import { SyncBanner } from './shell/SyncBanner';
 import { Notices } from './shell/Notices';
 import { Splitter } from './shell/Splitter';
 import { StatusBar } from './shell/StatusBar';
@@ -25,7 +27,8 @@ export default function App() {
   const booting = useStore(app, (s) => s.booting);
   const layout = useStore(app, (s) => s.layout);
   const theme = useStore(app, (s) => s.theme);
-  const notices = useStore(app, (s) => s.notices);
+  const bootIssue = useStore(app, (s) => s.bootIssue);
+  const native = useStore(app, (s) => s.native);
 
   useEffect(() => {
     void ensureSession();
@@ -54,6 +57,9 @@ export default function App() {
         if (key === 'z') {
           e.preventDefault();
           void (e.shiftKey ? redo() : undo());
+        } else if (key === 's') {
+          e.preventDefault();
+          void saveProject();
         } else if (key === '0') {
           e.preventDefault();
           timelineController.fit();
@@ -108,19 +114,31 @@ export default function App() {
 
   if (!project) {
     return (
-      <main className="boot">
+      <main className="boot" data-tauri-drag-region>
         <div className="boot-card">
           <span className="brand">
             <span className="brand-mark">n</span>
             next-nle
           </span>
-          <h1>{booting ? '正在加载工作台…' : '项目未能加载'}</h1>
-          <p className="text-3">{booting ? '连接本地内核（Mock 或 Tauri IPC）并读取项目快照' : '检查后端状态，或使用 ?bridge=mock 打开演示项目'}</p>
-          {!booting && notices.length > 0 && <p className="boot-reason">{notices[notices.length - 1]!.text}</p>}
+          <h1>{booting ? '正在加载工作台…' : native ? '打开或新建工程' : '项目未能加载'}</h1>
+          <p className="text-3">{booting ? '连接本地内核并读取项目快照' : native ? '原生内核已就绪，但没有可用的工程会话。' : '浏览器预览使用内置演示工程。'}</p>
+          {!booting && bootIssue && (
+            <p className="boot-reason" role="alert">
+              {bootIssue}
+            </p>
+          )}
+          {!booting && native && <ProjectDialog />}
           {!booting && (
-            <button type="button" className="btn btn-primary" onClick={() => location.reload()}>
-              重试
-            </button>
+            <div className="boot-actions">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => location.reload()}>
+                重试
+              </button>
+              {native && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void openDemoMock()}>
+                  以离线演示打开（Mock，不写入磁盘）
+                </button>
+              )}
+            </div>
           )}
         </div>
       </main>
@@ -131,7 +149,6 @@ export default function App() {
     '--left-w': `${layout.left}px`,
     '--right-w': `${layout.right}px`,
     '--timeline-h': `${layout.timeline}px`,
-    '--topbar-h': '44px',
   } as CSSProperties;
 
   return (
@@ -140,6 +157,7 @@ export default function App() {
       <LeftPanel />
       <Splitter axis="x" />
       <PreviewPanel />
+      <SyncBanner />
       <Splitter axis="x" side="right" />
       <InspectorPanel />
       <Splitter axis="y" />
