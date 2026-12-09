@@ -80,7 +80,7 @@ export interface AppState {
   theme: ThemePreference;
   leftTab: LeftTab;
   layout: { left: number; right: number; timeline: number };
-  view: { safeArea: boolean; grid: boolean; snap: boolean; loop: boolean };
+  view: { safeArea: boolean; grid: boolean; snap: boolean; loop: boolean; transition: boolean };
   /** Live (uncommitted) MG prop drafts per clip, for preview while scrubbing a control. */
   drafts: Record<string, Record<string, unknown>>;
   jobs: Job[];
@@ -108,7 +108,7 @@ export const app = createStore<AppState>({
   theme: 'studio-dark',
   leftTab: 'shots',
   layout: { left: 288, right: 328, timeline: 312 },
-  view: { safeArea: true, grid: false, snap: true, loop: false },
+  view: { safeArea: true, grid: false, snap: true, loop: false, transition: false },
   drafts: {},
   jobs: [],
   notices: [],

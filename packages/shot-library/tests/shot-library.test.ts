@@ -152,6 +152,15 @@ describe('semantic retrieval', () => {
     assert.equal(searchShots(shotLibrary.shots, { role: 'lower_third' })[0]?.shot.shotId, 'speaker-lower-third');
     assert.equal(searchShots(shotLibrary.shots, { role: 'hook', tags: ['kinetic-type'] })[0]?.shot.shotId, 'hero-kinetic-title');
     assert.ok(searchShots(shotLibrary.shots, { text: '数据演进 metric' }).some((m) => m.shot.shotId === 'metric-evolution-card'));
-    assert.equal(searchShots(shotLibrary.shots, { role: 'handoff' })[0]?.shot.shotId, 'focus-handoff-bridge');
+    // Two shots legitimately carry the handoff role; the tie breaks alphabetically, so a
+    // distinguishing term (not list order) is what must rank the right one first.
+    assert.deepEqual(
+      searchShots(shotLibrary.shots, { role: 'handoff' })
+        .map((m) => m.shot.shotId)
+        .sort(),
+      ['chapter-transition-band', 'focus-handoff-bridge'],
+    );
+    assert.equal(searchShots(shotLibrary.shots, { role: 'handoff', text: 'bridge 接力' })[0]?.shot.shotId, 'focus-handoff-bridge');
+    assert.equal(searchShots(shotLibrary.shots, { role: 'handoff', text: '章节 chapter' })[0]?.shot.shotId, 'chapter-transition-band');
   });
 });

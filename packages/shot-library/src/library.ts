@@ -15,14 +15,17 @@ import {
   type SvgRenderResult,
 } from '@next-nle/motion-engine';
 import { arollSmartCallout } from './shots/aroll-smart-callout';
+import { chapterTransitionBand } from './shots/chapter-transition-band';
 import { causalSystemFlow } from './shots/causal-system-flow';
 import { continuousTimelineCompare } from './shots/continuous-timeline-compare';
 import { focusHandoffBridge } from './shots/focus-handoff-bridge';
 import { heroClosingFrame } from './shots/hero-closing-frame';
 import { heroKineticTitle } from './shots/hero-kinetic-title';
+import { keyDataChecklist } from './shots/key-data-checklist';
 import { kineticHookCard } from './shots/kinetic-hook-card';
 import { metricEvolutionCard } from './shots/metric-evolution-card';
 import { speakerLowerThird } from './shots/speaker-lower-third';
+import { splitScreenCompare } from './shots/split-screen-compare';
 import { uiCodeSpotlight } from './shots/ui-code-spotlight';
 import type { LibraryShot } from './types';
 
@@ -35,7 +38,10 @@ export const LIBRARY_SHOTS: ReadonlyArray<LibraryShot<any>> = [
   uiCodeSpotlight,
   causalSystemFlow,
   continuousTimelineCompare,
+  splitScreenCompare,
   metricEvolutionCard,
+  keyDataChecklist,
+  chapterTransitionBand,
   arollSmartCallout,
   speakerLowerThird,
   heroClosingFrame,

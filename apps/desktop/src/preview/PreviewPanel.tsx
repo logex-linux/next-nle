@@ -3,10 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Project } from '@next-nle/contracts';
 import { safeRect, type Orientation } from '@next-nle/motion-engine';
 import { IconButton } from '../design-system/components';
-import { app, playhead, useStore } from '../state/store';
+import { app, persistUi, playhead, useStore } from '../state/store';
 import { frameAt, frameStart, snapToFrame, timecode } from '../timeline/geometry';
 import { compose, previewVariant, projectDuration } from './composition';
 import { MotionFrame } from './MotionFrame';
+import { TransitionStrip } from './TransitionStrip';
 
 /** Advance the playhead from rAF timestamps (no wall-clock reads in the app). */
 export function usePlayback(project: Project | null) {
@@ -137,6 +138,15 @@ export function PreviewPanel() {
         <span className="viewer-spacer" />
         <IconButton icon="safe" label="Safe area" active={view.safeArea} onClick={() => app.set((s) => ({ ...s, view: { ...s.view, safeArea: !s.view.safeArea } }))} />
         <IconButton icon="grid" label="Thirds grid" active={view.grid} onClick={() => app.set((s) => ({ ...s, view: { ...s.view, grid: !s.view.grid } }))} />
+        <IconButton
+          icon="link"
+          label="Handoff 过渡"
+          active={view.transition}
+          onClick={() => {
+            app.set((s) => ({ ...s, view: { ...s.view, transition: !s.view.transition } }));
+            persistUi();
+          }}
+        />
       </div>
       <div ref={stageRef} className="viewer-stage">
         <div className="frame" style={{ width: fw, height: fh }}>
@@ -159,6 +169,7 @@ export function PreviewPanel() {
           {view.grid && <div className="guide-grid" />}
         </div>
       </div>
+      {view.transition && <TransitionStrip />}
       <Transport project={project} micros={micros} duration={duration} playing={playing} />
     </section>
   );
