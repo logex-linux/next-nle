@@ -3,5 +3,6 @@
   "identifier": "default",
   "description": "Default capability for the next-nle main window.",
   "windows": ["main"],
+  "platforms": ["macOS"],
   "permissions": ["core:default"]
 }

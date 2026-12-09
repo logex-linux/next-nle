@@ -10,3 +10,8 @@ publish.workspace = true
 next-nle-contracts = { path = "../../packages/contracts/rust" }
 serde.workspace = true
 serde_json.workspace = true
+nle-core = { path = "../nle-core" }
+sha2 = "0.11"
+
+[features]
+external-tools = []

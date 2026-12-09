@@ -1,0 +1,162 @@
+{
+  "arch": "aarch64",
+  "artifactProject": "/tmp/next-nle-m1-release-20261208-a02",
+  "batch100": {
+    "max": 5.230125,
+    "p50": 4.825708,
+    "p95": 5.109583,
+    "p99": 5.211958,
+    "quantile": "nearest-rank",
+    "samples": 100,
+    "unit": "ms"
+  },
+  "bridge": {
+    "batch100Rpc": {
+      "max": 6.765541,
+      "p50": 6.469333,
+      "p95": 6.652583,
+      "p99": 6.721708,
+      "quantile": "nearest-rank",
+      "samples": 100,
+      "unit": "ms"
+    },
+    "cliCold": {
+      "definition": "new CLI process: spawn, embedded core.health RPC response, successful exit",
+      "max": 173.26175,
+      "osCache": "not flushed; process-cold, not machine-cold",
+      "p50": 1.743292,
+      "p95": 3.7182500000000003,
+      "p99": 173.26175,
+      "quantile": "nearest-rank",
+      "samples": 30,
+      "unit": "ms"
+    },
+    "mcpCold": {
+      "definition": "new MCP process: spawn, initialize response, stdin EOF, successful exit",
+      "max": 176.26129200000003,
+      "osCache": "not flushed; process-cold, not machine-cold",
+      "p50": 2.0023340000000003,
+      "p95": 4.111917,
+      "p99": 176.26129200000003,
+      "quantile": "nearest-rank",
+      "samples": 30,
+      "unit": "ms"
+    },
+    "rpcDefinition": "resident core.health; framing, UTF-8 JSON, schema validation and IPC round trip included; media remains lazy",
+    "singleResidentRpc": {
+      "max": 0.062375,
+      "p50": 0.034792000000000003,
+      "p95": 0.048374999999999994,
+      "p99": 0.053125,
+      "quantile": "nearest-rank",
+      "samples": 200,
+      "unit": "ms"
+    },
+    "transport": "same-user Unix Socket",
+    "warmup": 10
+  },
+  "decodeSeek64x36MixedWarmCold": {
+    "max": 78.669541,
+    "p50": 0.005417,
+    "p95": 0.061166000000000005,
+    "p99": 78.669541,
+    "quantile": "nearest-rank",
+    "samples": 90,
+    "unit": "ms"
+  },
+  "export": {
+    "frames": 60,
+    "framesPerSecond": 16.669501639549672,
+    "pixelParity": "60/60 hashes equal decoded FFV1",
+    "seconds": 3.59938775
+  },
+  "mgBake": {
+    "codec": "ffv1",
+    "dimensions": [
+      1920,
+      1080
+    ],
+    "encodedBytes": 64889551,
+    "frames": 60,
+    "milliseconds": 2777.736833,
+    "rawBytes": 497664000,
+    "rawToEncodedRatio": 7.669401195271023
+  },
+  "notRun": [
+    "Whisper-model",
+    "semantic-subject-model",
+    "long-hour-soak"
+  ],
+  "platform": "macos",
+  "scopeNote": "Historical M1 macOS measurements unchanged; unsupported-platform notRun entry retired by macOS-only switch",
+  "preferredAlphaCodec": "hevc_videotoolbox",
+  "preferredAlphaFallbacks": [],
+  "probe": {
+    "container": "mov,mp4,m4a,3gp,3g2,mj2",
+    "durationMicros": "1000000",
+    "streams": [
+      {
+        "codec": "h264",
+        "height": 36,
+        "index": 0,
+        "kind": "video",
+        "width": 64
+      },
+      {
+        "channels": 1,
+        "codec": "aac",
+        "index": 1,
+        "kind": "audio",
+        "sampleRate": 48000
+      }
+    ]
+  },
+  "probeBackend": "ffmpeg-diagnostic-degraded",
+  "processResources": {
+    "fdSamplingIntervalMs": 20,
+    "hardware": {
+      "cpu": "Apple M2",
+      "logicalCpus": "8",
+      "memoryBytes": "17179869184",
+      "osVersion": "14.5"
+    },
+    "longDurationSoak": "not_run",
+    "measurementSeconds": 16.604830542,
+    "parentFdPeakSampled": 12,
+    "parentPeakRssBytes": 151781376,
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "scope": "parent process only; sampled FD peak may miss transients; not an aggregate child-process or long-duration soak measurement"
+  },
+  "profile": "release",
+  "proxy": {
+    "contentHash": "sha256:c93f8dd0f3fcb9ab15c7f028c3eee4e62e232420501501e2059b3c49fd6e1dc9",
+    "encoder": "h264_videotoolbox",
+    "fallbacks": [],
+    "relativePath": ".proxies/65074ff710648312157392dd70f5a29130468a1317d29d79b4e16787860ba857.mp4"
+  },
+  "renderFrame1080p60": {
+    "max": 11.088833,
+    "p50": 10.521042,
+    "p95": 10.882166,
+    "p99": 11.050832999999999,
+    "quantile": "nearest-rank",
+    "samples": 120,
+    "unit": "ms"
+  },
+  "resources": {
+    "cache": {
+      "bytes": 276480,
+      "entries": 30,
+      "evictions": 0,
+      "hits": 60,
+      "misses": 30
+    },
+    "decodedFrames": 30,
+    "decoderQueueFramesPerSession": 2,
+    "decoderRestarts": 1,
+    "decoderSessionLimit": 2,
+    "decoderSessionPeak": 1,
+    "decoderSessions": 1,
+    "jobProcessPeak": 1
+  }
+}
