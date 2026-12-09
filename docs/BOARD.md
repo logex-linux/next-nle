@@ -138,11 +138,11 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 ### Agent C combined A/B M1 acceptance — 2026-12-08
 
-**Overall verdict:** Agent A M1 functional gates pass; Agent B M1 UI/runtime gates pass on its working tree, but B is not merge-ready. M1 remains `blocked`; no merge or `v0.2.0-m1-backend` tag was created.
+**Overall verdict:** Agent A M1 is merged into `main` and tagged `v0.2.0-m1-backend`; Agent B M1 UI/runtime gates pass on its working tree, but B is not merge-ready. M1 overall remains `blocked` pending B integration.
 
-#### Agent A — functional acceptance: PASS
+#### Agent A — functional acceptance: PASS; merged
 
-- Reviewed clean M1 commit `aba4313` from a separate archive; active backend worktree is on `feat/a-m2-engine-hardening` with 15 uncommitted M2 entries, which were not included in M1 acceptance.
+- Reviewed clean M1 commit `aba4313` from a separate archive; active backend worktree is on `feat/a-m2-engine-hardening` with 17 uncommitted M2 entries, which were not included in M1 acceptance and were not modified.
 - Boundary check: 0 changes under `apps/desktop/src/`, `packages/motion-engine/`, or `packages/shot-library/`; 0 shared-contract edits.
 - macOS-only cleanup present: no owned `windows-sys`, Named Pipe, Windows identity helper, Windows cfg, or Windows packaging target; Tauri bundle targets are `app` / `dmg`.
 - `cargo fmt --all -- --check` — exit 0.
@@ -157,7 +157,8 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
   - 60-frame 1080p FFV1 bake `2756.386459 ms`, raw/encoded `7.901922×`;
   - export `3.504947584 s` / `17.118658 fps`, `60/60` decoded hashes equal;
   - parent peak RSS `148,881,408 B`, sampled FD peak `12`.
-- Integration note: `feat/a-m1-core-media` is 2 commits ahead and 3 commits behind `main`; it must sync with `main` before final merge.
+- Merged into `main` with `--no-ff` as `a42272b6397d4ea4119445390ff6b43781d04d93`; tag `v0.2.0-m1-backend` points at that merge commit.
+- Post-merge `main` gates all pass: `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo test --workspace --locked` (49 tests); external-tools suite (54 tests); contract validation (12 positive / 3 negative / 5 schemas); generated TypeScript freshness; TypeScript typecheck; 11 Node tests.
 
 #### Agent B — functional UI/runtime acceptance: PASS on working tree; merge readiness: BLOCKED
 
@@ -174,9 +175,9 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 #### Current decision
 
-- **Agent A:** M1 functionality accepted; pending branch sync and final merge review.
+- **Agent A:** M1 backend merged into `main` at `a42272b` and tagged `v0.2.0-m1-backend`.
 - **Agent B:** M1 UI/runtime functionality accepted on the working tree; merge blocked by uncommitted delivery, stale base, and v1.1 integration failures.
-- **M1 overall:** remains `blocked`; no A/B merge has been performed.
+- **M1 overall:** remains `blocked` only on Agent B commit/sync/integration; backend M1 is closed.
 
 ### Agent A — precise acceptance gates
 

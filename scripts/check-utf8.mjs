@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ignoredDirs = new Set(['.git', 'node_modules', 'target', 'dist', '.vite', 'coverage']);
-const binaryExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.icns', '.mp4', '.mov', '.wav', '.mp3', '.pdf']);
+const binaryExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.icns', '.mp4', '.mov', '.wav', '.mp3', '.pdf', '.woff', '.woff2', '.ttf', '.otf']);
 const decoder = new TextDecoder('utf-8', { fatal: true });
 let checked = 0;
 

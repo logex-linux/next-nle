@@ -264,3 +264,44 @@ All public calls use `{jsonrpc:"2.0", id, method, params}` with strict per-metho
 - Debug and Release full `external-tools` workspace suites — each exit 0, **54 tests**, including real hashed import, probe/proxy/cache/frame/status, asynchronous export cleanup/progress and exact RGBA/FFV1 parity.
 - `npm run contracts:validate` — exit 0; **9 v1 + 3 v1.1 positives / 3 negatives / 5 schemas**.
 - Owned source/dependency/test/config residual scan and selected macOS dependency graph checks passed. Fresh machine-readable receipt: `tests/benchmarks/results/macos-only-verification.json`.
+
+## SYNC-20261208-C02 — M1 backend merge and UTF-8 font gate approval
+
+- Date: 2026-12-08
+- Agent: C
+- Type: implementation
+- Status: approved
+- Worktree / branch: `/Users/jyxc-dz-0100191/非工作用途/1207vibemontage` / `main`
+- Base: `7b43684`
+- Contract version: `1.1.0` unchanged
+- Summary: Merge accepted Agent A M1 commit `aba4313` into `main`, tag the verified backend baseline, and approve Agent B's binary-font exception for the UTF-8 gate.
+
+### Backend merge
+
+- Merge commit: `a42272b6397d4ea4119445390ff6b43781d04d93` (`--no-ff`).
+- Tag: `v0.2.0-m1-backend` points at the merge commit.
+- Conflicts were limited to `docs/SYNC.md` and `tests/benchmarks/README.md`; resolution preserved both the macOS-only architecture decision and Agent A's historical A01/A02/A03 implementation records.
+- The active backend worktree was not modified; its uncommitted M2 changes remain outside this merge.
+
+### Post-merge gates
+
+- `cargo fmt --all -- --check` — exit 0.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` — exit 0.
+- `cargo test --workspace --locked` — exit 0 — 49 Rust tests passed.
+- `cargo test --workspace --locked --features nle-media/external-tools,nle-bridge/external-tools,next-nle-desktop/external-tools -- --test-threads=1` — exit 0 — 54 Rust tests passed.
+- `npm run contracts:check` — exit 0 — generated TypeScript unchanged.
+- `npm run contracts:validate` — exit 0 — 12 valid fixtures, 3 invalid fixtures rejected, 5 schemas compiled.
+- `npm run typecheck` / `npm test` — exit 0 — 11 Node tests passed.
+
+### UTF-8 font gate decision
+
+- **Decision:** approved.
+- Agent B's change adds `.woff`, `.woff2`, `.ttf`, and `.otf` to `scripts/check-utf8.mjs` binary extensions.
+- Rationale: bundled font files are binary and must not be decoded as UTF-8 text; the change preserves strict UTF-8 validation for all text files while preventing false failures on valid font assets.
+- The same change is applied on `main` by Agent C so Agent B can sync `main` without owning or re-editing the governance script.
+- Agent B's worktree was read only and was not modified.
+
+### Follow-ups
+
+- Agent B syncs the merged `main`, resolves the previously recorded v1.1 mock/type integration failures, commits the M1 frontend delivery, and requests final merge review.
+- M1 overall remains open only for Agent B; backend M1 is merged and tagged.
