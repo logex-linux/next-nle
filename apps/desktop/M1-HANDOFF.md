@@ -1,6 +1,6 @@
 # M1 handoff — Agent B (desktop workbench)
 
-- Branch: `feat/b-m1-ui-motion` (worktree `next-nle-frontend`), base `v0.1.0-contracts`
+- Branch: `feat/b-m1-ui-motion` (worktree `next-nle-frontend`), merged with `main` @ `0f4d6e2` (contract 1.1.0 + M1 backend)
 - Scope: `apps/desktop/src`, `packages/motion-engine`, `packages/shot-library`, `skills/vibe-motion-director`
 - Decision applied: **DECISION-MACOS-ONLY** — the desktop frontend targets macOS/WKWebView only; the MG runtime and shot library stay platform-neutral Web/SVG/Canvas.
 
@@ -25,7 +25,7 @@ Notable fixes found while wiring the workbench:
 
 ## Evidence
 
-- `npm run check` — exit 0 — contracts fresh, 9 valid fixtures + 3 rejected, UTF-8 (229 files), large files, determinism (75 files), typecheck (4 workspaces), 67 Node tests (4 + 28 + 16 + 19).
+- `npm run check` — exit 0 — contracts fresh, 12 valid fixtures + 3 rejected, UTF-8 (265 files), large files (10 MiB), determinism (76 files), typecheck (4 workspaces), 74 Node tests (contracts 5 + motion-engine 28 + shot-library 16 + desktop 25).
 - `npm run build --workspace @next-nle/desktop` — exit 0 — Vite production build, fonts bundled (CJK 1.8 MB).
 - `npm run capture` with `?bridge=mock&titlebar=overlay` — 9 screenshots: 16:9, 9:16, light/dark, inspector, handoff, jobs, post-undo.
 - Timeline drag on the 196-clip stress project (`?project=stress`), 140 pointer moves: p50 16.7 ms, p95 16.7 ms, max 33.3 ms → 60 fps cadence.
@@ -42,10 +42,14 @@ Notable fixes found while wiring the workbench:
 
 - `packages/motion-engine/src/scene/svg.ts` + `tests/text-svg.test.ts` — id namespacing; test updated to assert reference resolution instead of the literal `clip0`.
 - `packages/shot-library/shot-library.json` — regenerated (stress copy no longer claims Windows support).
-- `scripts/check-utf8.mjs` — woff/woff2/ttf/otf treated as binary; the gate failed on the bundled fonts. Governance follow-up for Agent C.
+
+## Contract v1.1 alignment
+
+- `MockBridge` handles every v1.1 `CommandBody` exhaustively (`never` guard): `timeline.ripple_insert/remove/trim` via `src/bridge/ripple.ts`, a port of `crates/nle-core/src/ripple.rs`, plus `checkpoints.upsert/remove`.
+- The demo project uses `schemaVersion: "1.1.0"`; `tests/v11-commands.test.ts` mirrors the kernel's `v11.rs` cases (gap closing, linked/anchor/checkpoint shifts, source in-point, invalid trims, atomic rollback, exact undo).
 
 ## Open items
 
-- Agent A: Tauri overlay titlebar config + `__NLE_TITLEBAR__` handshake; Windows target removal from `tauri.conf.json`/CI stays deferred to C.
-- Agent C: remove or gate the `windows-latest` CI job and update `CONSTITUTION.md` §2 / `docs/BOARD.md` for macOS-only; record the SYNC entry; review the two non-B-path edits above.
+- Agent A: Tauri overlay titlebar config (`titleBarStyle`, `hiddenTitle`, `trafficLightPosition`) + `__NLE_TITLEBAR__` handshake; not present on `main` yet, so the 78 px inset only activates with `?titlebar=overlay`.
+- Agent C: review the shared-package edits above (`svg.ts` id namespacing, regenerated `shot-library.json`).
 - Mock backend only: media import/proxies are simulated; `Agent A`'s RPC surface is consumed through `EditorBridge` unchanged.

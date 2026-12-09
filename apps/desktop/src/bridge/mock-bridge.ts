@@ -10,6 +10,7 @@
  */
 import { CONTRACT_VERSION, parseI64Micros, type CommandBody, type CommandError, type EditorCommand, type Project } from '@next-nle/contracts';
 import { applyPatch, PatchError, type PatchOp } from './json-patch';
+import { applyRipple, RippleConflict } from './ripple';
 import type { ApplyResult, BridgeEvent, BridgeStatus, EditorBridge, ExportPreset, Job, MediaImportRequest } from './types';
 
 class CommandFailure extends Error {
@@ -160,6 +161,35 @@ function mutate(p: Project, body: CommandBody, coords: number[], depth: number):
       else list.push(structuredClone(item));
       return next;
     }
+    case 'timeline.ripple_insert':
+    case 'timeline.ripple_remove':
+    case 'timeline.ripple_trim': {
+      const next = structuredClone(p);
+      try {
+        applyRipple(next, body);
+      } catch (e) {
+        if (e instanceof RippleConflict) return fail('TRANSACTION_CONFLICT', e.message, { path: e.path });
+        throw e;
+      }
+      return next;
+    }
+    case 'checkpoints.upsert': {
+      const next = structuredClone(p);
+      const list = (next.checkpoints ??= []);
+      const i = list.findIndex((x) => x.id === body.checkpoint.id);
+      if (i >= 0) list[i] = structuredClone(body.checkpoint);
+      else list.push(structuredClone(body.checkpoint));
+      return next;
+    }
+    case 'checkpoints.remove': {
+      if (!p.checkpoints) return fail('NOT_FOUND', 'collection missing', { path: 'checkpoints' });
+      const next = structuredClone(p);
+      const list = next.checkpoints!;
+      const i = list.findIndex((x) => x.id === body.checkpointId);
+      if (i < 0) fail('NOT_FOUND', 'object missing', { id: body.checkpointId });
+      list.splice(i, 1);
+      return next;
+    }
     case 'anchors.remove':
     case 'variants.remove': {
       const next = structuredClone(p);
@@ -173,6 +203,10 @@ function mutate(p: Project, body: CommandBody, coords: number[], depth: number):
     case 'history.undo':
     case 'history.redo':
       return fail('UNSUPPORTED', 'history commands may not appear inside a transaction', { path: '/body/type' });
+    default: {
+      const unknown: never = body;
+      return fail('UNSUPPORTED', 'unknown command body', { type: (unknown as { type?: unknown }).type });
+    }
   }
 }
 

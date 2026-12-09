@@ -158,7 +158,7 @@ export function buildDemoProject(): Project {
   ];
 
   return {
-    schemaVersion: '1.0.0',
+    schemaVersion: '1.1.0',
     id: projectId,
     name: 'next-nle 发布短片',
     revision: 0,
