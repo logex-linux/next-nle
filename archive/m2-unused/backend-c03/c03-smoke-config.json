@@ -1,0 +1,4 @@
+{
+  "productName": "next-nle C03 Probe",
+  "build": { "beforeBuildCommand": null, "frontendDist": "../../../target/c03-smoke-assets" }
+}

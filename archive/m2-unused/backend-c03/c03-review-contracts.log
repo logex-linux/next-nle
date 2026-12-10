@@ -1,0 +1,24 @@
+
+> next-nle@0.1.0 contracts:validate
+> node scripts/validate-contracts.mjs
+
+PASS command-error.valid.json -> command.schema.json
+PASS command-history.valid.json -> command.schema.json
+PASS command-v11.valid.json -> command.schema.json
+REJECT command.invalid.json -> command.schema.json
+PASS command.valid.json -> command.schema.json
+PASS project-v11.valid.json -> project.schema.json
+REJECT project.invalid.json -> project.schema.json
+PASS project.valid.json -> project.schema.json
+PASS quality-audit.valid.json -> quality-audit.schema.json
+PASS rpc-catalog-v11.valid.json -> rpc-mcp.schema.json
+PASS rpc-catalog.valid.json -> rpc-mcp.schema.json
+PASS rpc-request.valid.json -> rpc-mcp.schema.json
+PASS rpc-response.valid.json -> rpc-mcp.schema.json
+REJECT shot.invalid.json -> shot-library.schema.json
+PASS shot.valid.json -> shot-library.schema.json
+PASS project path traversal and absolute-path negative cases
+PASS shot-library.json -> shot-library.schema.json (1 shots)
+PASS MCP v1.0 compatibility and v1.1 full-method coverage
+PASS quality audit motion-window bounds
+Contract validation complete: 12 valid fixtures, 3 invalid fixtures rejected, 5 schemas compiled.

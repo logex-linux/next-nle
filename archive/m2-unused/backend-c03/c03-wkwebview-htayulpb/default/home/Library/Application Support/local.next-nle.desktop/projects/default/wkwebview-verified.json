@@ -1,0 +1,58 @@
+{
+  "assets": [],
+  "canvases": [
+    {
+      "aspectRatio": "16:9",
+      "height": 1080,
+      "id": "22222222-2222-4222-8222-222222222222",
+      "safeArea": {
+        "bottom": 0.05,
+        "left": 0.05,
+        "right": 0.05,
+        "top": 0.05
+      },
+      "width": 1920
+    },
+    {
+      "aspectRatio": "9:16",
+      "height": 1920,
+      "id": "22222222-2222-4222-8222-222222222223",
+      "safeArea": {
+        "bottom": 0.16,
+        "left": 0.08,
+        "right": 0.08,
+        "top": 0.12
+      },
+      "width": 1080
+    },
+    {
+      "aspectRatio": "1:1",
+      "height": 1080,
+      "id": "22222222-2222-4222-8222-222222222224",
+      "safeArea": {
+        "bottom": 0.08,
+        "left": 0.08,
+        "right": 0.08,
+        "top": 0.08
+      },
+      "width": 1080
+    }
+  ],
+  "createdAt": "2026-12-09T11:20:28Z",
+  "cueToSfx": [],
+  "id": "2712d404-be88-461c-89f3-a891fe009205",
+  "name": "默认工程",
+  "revision": 0,
+  "schemaVersion": "1.1.0",
+  "semanticAnchors": [],
+  "timebase": {
+    "fps": {
+      "denominator": 1001,
+      "numerator": 30000
+    },
+    "unit": "microsecond"
+  },
+  "tracks": [],
+  "updatedAt": "2026-12-09T11:20:28Z",
+  "variants": []
+}

@@ -1,0 +1,360 @@
+
+> next-nle@0.1.0 check
+> npm run contracts:check && npm run contracts:validate && npm run check:utf8 && npm run check:large-files && npm run check:determinism && npm run typecheck && npm run test
+
+
+> next-nle@0.1.0 contracts:check
+> node scripts/generate-contracts.mjs --check
+
+up-to-date packages/contracts/src/generated/project.ts
+up-to-date packages/contracts/src/generated/command.ts
+up-to-date packages/contracts/src/generated/rpc_mcp.ts
+up-to-date packages/contracts/src/generated/shot_library.ts
+up-to-date packages/contracts/src/generated/quality_audit.ts
+
+> next-nle@0.1.0 contracts:validate
+> node scripts/validate-contracts.mjs
+
+PASS command-error.valid.json -> command.schema.json
+PASS command-history.valid.json -> command.schema.json
+PASS command-v11.valid.json -> command.schema.json
+REJECT command.invalid.json -> command.schema.json
+PASS command.valid.json -> command.schema.json
+PASS project-v11.valid.json -> project.schema.json
+REJECT project.invalid.json -> project.schema.json
+PASS project.valid.json -> project.schema.json
+PASS quality-audit.valid.json -> quality-audit.schema.json
+PASS rpc-catalog-v11.valid.json -> rpc-mcp.schema.json
+PASS rpc-catalog.valid.json -> rpc-mcp.schema.json
+PASS rpc-request.valid.json -> rpc-mcp.schema.json
+PASS rpc-response.valid.json -> rpc-mcp.schema.json
+REJECT shot.invalid.json -> shot-library.schema.json
+PASS shot.valid.json -> shot-library.schema.json
+PASS project path traversal and absolute-path negative cases
+PASS shot-library.json -> shot-library.schema.json (13 shots)
+PASS MCP v1.0 compatibility and v1.1 full-method coverage
+PASS quality audit motion-window bounds
+Contract validation complete: 12 valid fixtures, 3 invalid fixtures rejected, 5 schemas compiled.
+
+> next-nle@0.1.0 check:utf8
+> node scripts/check-utf8.mjs
+
+UTF-8 check passed for 286 text files.
+
+> next-nle@0.1.0 check:large-files
+> node scripts/check-large-files.mjs
+
+Large-file check passed: 292 candidate files, limit 10 MiB.
+
+> next-nle@0.1.0 check:determinism
+> node scripts/check-determinism.mjs
+
+Determinism static check passed for 91 render-source files.
+
+> next-nle@0.1.0 typecheck
+> npm run typecheck --workspaces --if-present
+
+
+> @next-nle/contracts@0.1.0 typecheck
+> tsc --noEmit -p tsconfig.json
+
+
+> @next-nle/motion-engine@0.1.0 typecheck
+> tsc --noEmit -p tsconfig.json
+
+
+> @next-nle/shot-library@0.1.0 typecheck
+> tsc --noEmit -p tsconfig.json
+
+
+> @next-nle/desktop@0.1.0 typecheck
+> tsc --noEmit -p tsconfig.json
+
+
+> next-nle@0.1.0 test
+> npm run test --workspaces --if-present
+
+
+> @next-nle/contracts@0.1.0 test
+> tsx --test tests/*.test.ts
+
+▶ i64 microsecond wire format
+  ✔ round-trips values beyond JavaScript safe integer range (0.462291ms)
+  ✔ accepts i64 boundaries (0.150959ms)
+  ✔ rejects overflow, leading zeroes, and non-integers (0.210542ms)
+✔ i64 microsecond wire format (1.468459ms)
+▶ generated contract type alignment
+  ✔ loads canonical fixtures through the generated contract types (0.417792ms)
+  ✔ exposes the approved v1.1 additive surface without rejecting v1 fixtures (0.120167ms)
+✔ generated contract type alignment (1.300833ms)
+ℹ tests 5
+ℹ suites 2
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 101.139792
+
+> @next-nle/motion-engine@0.1.0 test
+> tsx --test tests/*.test.ts
+
+▶ deterministic motion input
+  ✔ produces the same key for identical inputs (0.474542ms)
+  ✔ changes the key when any render determinant changes (0.113458ms)
+  ✔ rejects invalid frame and viewport input (0.13525ms)
+✔ deterministic motion input (1.300584ms)
+▶ seeded randomness
+  ✔ is a pure function of seed and keys (0.891917ms)
+  ✔ stays in [0, 1) (1.374208ms)
+✔ seeded randomness (2.901041ms)
+▶ easing and springs
+  ✔ cubic-bezier hits endpoints and matches CSS ease midpoint (0.249792ms)
+  ✔ interpolates and clamps (0.175625ms)
+  ✔ springs settle deterministically and settledSpring lands exactly (0.340666ms)
+✔ easing and springs (0.904209ms)
+▶ time conversion
+  ✔ uses exact rational arithmetic (0.131833ms)
+✔ time conversion (0.267791ms)
+▶ sha256
+  ✔ matches node:crypto for ASCII, CJK and long inputs (0.896875ms)
+  ✔ canonical JSON sorts keys recursively (0.139625ms)
+✔ sha256 (1.165916ms)
+▶ schema-lite validator
+  ✔ agrees with Ajv on pass/fail for representative cases (1.548625ms)
+  ✔ applies defaults without overwriting (0.198625ms)
+✔ schema-lite validator (1.818625ms)
+▶ palettes
+  ✔ meet WCAG ratios for every text role on stage and surfaces (0.319458ms)
+  ✔ ensureContrast reaches the target ratio (0.266875ms)
+✔ palettes (0.645041ms)
+▶ ContinuousStage
+  ✔ starts the hero at the incoming focus and lands exactly on the target (10.318292ms)
+  ✔ carries the previous clip content as an outgoing layer that exits during the carry (4.311709ms)
+  ✔ lengthens the carry for long travel so motion never teleports (0.749208ms)
+✔ ContinuousStage (16.669792ms)
+▶ font metrics
+  ✔ cover GB2312 hanzi, CJK punctuation and Latin (1.640875ms)
+  ✔ reports glyphs no bundled font can render (乱码 guard) (0.513167ms)
+  ✔ tabular digits share one advance (0.110625ms)
+✔ font metrics (3.169625ms)
+▶ mixed CJK/Latin layout
+  ✔ splits runs by script and inserts a boundary gap (0.368125ms)
+  ✔ never starts a line with closing punctuation (kinsoku) (9.09275ms)
+  ✔ keeps Latin words whole and breaks over-long words safely (2.377292ms)
+  ✔ fitText shrinks to fit and flags impossible fits (5.634042ms)
+  ✔ is deterministic for identical inputs (0.214333ms)
+✔ mixed CJK/Latin layout (18.372916ms)
+▶ svg serializer
+  ✔ quantizes numbers and escapes text (0.636667ms)
+  ✔ serializes a scene byte-identically and emits per-run font families (1.590542ms)
+✔ svg serializer (2.551375ms)
+ℹ tests 28
+ℹ suites 11
+ℹ pass 28
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 273.70725
+
+> @next-nle/shot-library@0.1.0 test
+> tsx --test tests/*.test.ts
+
+▶ render determinant
+  ✔ is identical across repeated evaluation and independent of the frame (27.625292ms)
+  ✔ matches an independent canonical-JSON + SHA-256 implementation (2.104166ms)
+  ✔ carries the clip values, not merged shot defaults (3.715917ms)
+  ✔ changes with every determinant input (12.445333ms)
+✔ render determinant (46.657ms)
+▶ MG cache key
+  ✔ is sha256 over {version: 3, determinants} — the exact Rust formula (1.593458ms)
+  ✔ aliases lossless to ffv1 and keeps every other profile distinct (1.182541ms)
+  ✔ changes with the source hash and every frame-independent input (2.455167ms)
+  ✔ keeps integral numbers integral so Rust serde reads them as i64 (2.177875ms)
+✔ MG cache key (19.707125ms)
+▶ RGBA digest
+  ✔ hashes the raw bytes (7.28125ms)
+✔ RGBA digest (7.854292ms)
+▶ deterministic RGBA frames
+  ✔ produces byte-identical frames with an identical digest (922.629583ms)
+  ✔ rejects a rasterizer that drifts between identical inputs (176.484125ms)
+  ✔ rejects a rasterizer with the wrong buffer size (3.078084ms)
+  ✔ differs across frames and clips, and reports transparent vs opaque (181.544084ms)
+✔ deterministic RGBA frames (1284.599916ms)
+▶ shot library index
+  ✔ conforms to the shared shot-library schema (1.637083ms)
+  ✔ is generated from the TypeScript definitions (no drift) (2.642333ms)
+  ✔ contains the eight production shots with contract-valid kebab ids and all launch orientations (0.219167ms)
+  ✔ keeps the M0 hook shot referenced by contract fixtures (0.081917ms)
+  ✔ covers hook / input / action / response / result / callout / handoff and lower-third (0.164041ms)
+✔ shot library index (5.44325ms)
+▶ shared render entry
+  ✔ renders every shot in every orientation deterministically (96.031083ms)
+  ✔ changes output when any determinant changes (3.827042ms)
+  ✔ validates props, handoff and orientation at the trust boundary (0.611292ms)
+  ✔ frame server returns byte-identical SVG to the preview path and streams ranges (1.958291ms)
+✔ shared render entry (102.675833ms)
+▶ continuous handoff
+  ✔ next shot starts exactly where the previous ended — focal object and every element (51.572917ms)
+  ✔ without the outgoing descriptor the boundary check fails (negative control) (2.475667ms)
+  ✔ produced handoff validates against the producing shot schema (16.649667ms)
+✔ continuous handoff (70.839958ms)
+▶ semantic retrieval
+  ✔ ranks by role, tags and bilingual text (8.292208ms)
+✔ semantic retrieval (8.378916ms)
+▶ svg id namespacing
+  ✔ keeps ids disjoint between two different scenes (29.354875ms)
+  ✔ resolves every url(#…) reference inside the same document (8.029042ms)
+  ✔ is byte-identical on re-render (hashable output) (169.182333ms)
+✔ svg id namespacing (208.150458ms)
+ℹ tests 29
+ℹ suites 9
+ℹ pass 29
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1491.22225
+
+> @next-nle/desktop@0.1.0 test
+> tsx --test tests/*.test.ts
+
+▶ asset import pipeline
+  ✔ validates locators before touching the backend (0.6195ms)
+  ✔ flags codecs WKWebView cannot decode (0.504958ms)
+  ✔ natively decodable media: probing → importing → ready, one revision (147.03225ms)
+  ✔ non-native codec: imports, then transcodes and builds a proxy (26.458625ms)
+  ✔ missing file ends in "missing" without a revision change (22.36525ms)
+  ✔ kind follows the probe, not the extension (audio-only .mov) (51.467542ms)
+  ✔ reports needs-proxy when the backend cannot prepare proxies (16.522125ms)
+  ✔ rejects a duplicate import with a structured error (18.190167ms)
+✔ asset import pipeline (284.244875ms)
+▶ asset health and reconnect
+  ✔ detects missing and changed media (20.596958ms)
+  ✔ reconnects to a moved file of identical content with one undoable project.patch (11.815917ms)
+  ✔ requires explicit confirmation before relinking to different content (8.235791ms)
+✔ asset health and reconnect (40.982208ms)
+▶ director audit · schema
+  ✔ validates against the contract schema for every MG clip and canvas (2252.176959ms)
+  ✔ is deterministic: same inputs produce the same auditId, digests and score (113.196166ms)
+  ✔ maps every finding onto a closed schema category and keeps frame/time in sync (44.539041ms)
+  ✔ summarizes by status counts, not by "everything that is not a failure" (19.852708ms)
+✔ director audit · schema (2432.178667ms)
+▶ director audit · findings and fixes
+  ✔ reports the real defects of a deliberately broken handoff, with undoable fixes (6.245875ms)
+  ✔ flags invalid props and offers the shot defaults as the fix (5.114ms)
+  ✔ reports subject occlusion when a critical element sits on the subject box (40.889292ms)
+  ✔ reports a cover frame that has no readable text on frame 0 (20.226084ms)
+  ✔ exposes the canvas and safe rect for the preview highlight (5.268417ms)
+✔ director audit · findings and fixes (78.156917ms)
+▶ clip model
+  ✔ accepts every demo project revision through the mock validator (150.993667ms)
+  ✔ locates clips and reports exact timing (16.296ms)
+  ✔ links an abutting predecessor and carries its outgoing descriptor (19.333333ms)
+  ✔ flags a chained clip whose outgoing descriptor is missing (12.942708ms)
+  ✔ rejects props outside the shot schema (6.152542ms)
+  ✔ warns on short/empty captions and positive gain (15.399875ms)
+  ✔ computes the same outgoing handoff the render path consumes (9.444166ms)
+✔ clip model (232.728292ms)
+▶ shot insertion
+  ✔ inserts into a free MG lane and chains the previous handoffOut (14.629583ms)
+  ✔ skips a busy MG lane instead of failing when another lane is free (10.307834ms)
+  ✔ reports an error when every MG lane is locked (56.831042ms)
+  ✔ derives a stable seed from shot id and time (0.150708ms)
+✔ shot insertion (82.294083ms)
+▶ preview composition
+  ✔ selects the MG layer, footage and caption at a playhead time (17.40125ms)
+  ✔ composes portrait and square canvases without changing the layers (12.906333ms)
+  ✔ previews a variant overlay and reports base-revision drift (7.353625ms)
+  ✔ measures the full programme duration (5.150292ms)
+✔ preview composition (43.023167ms)
+▶ schema controls
+  ✔ maps the hero props schema to typed controls (0.21575ms)
+  ✔ recognises rects, colour lists and bounded ranges (0.248125ms)
+  ✔ derives sensible defaults (0.068208ms)
+✔ schema controls (0.63075ms)
+▶ __NLE_PROJECT__
+  ✔ accepts the structured injection the shell emits (1.362375ms)
+  ✔ accepts a bare root string and an object without locator (0.204292ms)
+  ✔ returns null when nothing was injected (0.088292ms)
+  ✔ rejects relative roots, traversal, absolute or Windows locators and control characters (0.857208ms)
+✔ __NLE_PROJECT__ (3.90275ms)
+▶ __NLE_TITLEBAR__
+  ✔ maps 'overlay' to the traffic-light inset for trafficLightPosition {x:14, y:14} (1.055959ms)
+  ✔ honours structured metrics and clamps nonsense (1.701542ms)
+  ✔ falls back to a native titlebar for absent or unknown values (3.680791ms)
+  ✔ writes the metrics as CSS variables (1.508084ms)
+✔ __NLE_TITLEBAR__ (11.994958ms)
+▶ native environment
+  ✔ reads both injections and detects the Tauri runtime (3.829375ms)
+  ✔ converts dropped Finder paths into project-relative locators only inside the root (3.101458ms)
+✔ native environment (10.589125ms)
+▶ session · native boot
+  ✔ consumes the injected project and never falls back to the mock (135.51775ms)
+  ✔ shows the boot reason (no project, no mock) when nothing is injected (0.454125ms)
+  ✔ rejects an invalid injection with a reason, without invoking the backend (23.33925ms)
+  ✔ uses the mock only in a plain browser or when explicitly forced (47.18025ms)
+  ✔ creates and saves a new project from the boot screen (27.404041ms)
+✔ session · native boot (235.208917ms)
+▶ session · revision safety
+  ✔ keeps a rejected edit for explicit re-apply after REVISION_CONFLICT, never overwriting (22.694708ms)
+  ✔ follows external revisions and drops a selection the other writer removed (28.256583ms)
+  ✔ own edits do not raise the external banner (18.370541ms)
+  ✔ saves with ⌘S semantics and tracks the dirty revision (21.371042ms)
+✔ session · revision safety (91.431417ms)
+▶ session · assets and exports
+  ✔ imports project-relative media through the native commands (26.484667ms)
+  ✔ shows the backend export refusal on the job, with no client-side cap (16.937042ms)
+✔ session · assets and exports (43.987709ms)
+▶ desktop shell baseline
+  ✔ loads the shared contract version (0.722375ms)
+✔ desktop shell baseline (1.523375ms)
+▶ tauri native bridge · session attach
+  ✔ attaches to the session the shell opened at startup without calling open/create (153.112084ms)
+  ✔ opens the injected target when no session is active (22.396333ms)
+  ✔ stays offline with the reason when nothing is injected — it never creates a demo project (0.416584ms)
+  ✔ reports a missing project file with the native code (0.219459ms)
+✔ tauri native bridge · session attach (177.020375ms)
+▶ tauri native bridge · edits and history
+  ✔ dispatches EditorCommand envelopes and routes undo/redo to history commands (19.155708ms)
+  ✔ preserves REVISION_CONFLICT coordinates (9.084459ms)
+  ✔ maps native and Tauri protocol errors (0.165625ms)
+  ✔ emits external revisions as origin=external and ignores stale or foreign events (46.724875ms)
+✔ tauri native bridge · edits and history (75.686959ms)
+▶ tauri native bridge · project files
+  ✔ saves with expectedRevision and the last content hash, and surfaces SOURCE_CHANGED (40.725084ms)
+  ✔ refuses to replace an unsaved session, then creates and saves a new project (49.37325ms)
+✔ tauri native bridge · project files (91.253083ms)
+▶ tauri native bridge · media and frames
+  ✔ probes and imports a project-relative asset atomically (8.363958ms)
+  ✔ renders a frame through render_frame with a decimal-string time and optional selectors only (14.374375ms)
+  ✔ turns a capability off when the shell does not register the command (7.40575ms)
+✔ tauri native bridge · media and frames (30.396709ms)
+▶ tauri native bridge · exports
+  ✔ submits the full programme with no front-end duration cap and follows progress events (9.6055ms)
+  ✔ omits profile for FFV1 so the request stays valid on shells without delivery profiles (10.796875ms)
+  ✔ passes a long programme to the backend and shows its structured refusal verbatim (13.826083ms)
+  ✔ recovers missed progress events through job_status (10.895416ms)
+✔ tauri native bridge · exports (45.523334ms)
+▶ mock bridge · contract v1.1
+  ✔ uses the current schema version in the demo project (83.675917ms)
+  ✔ ripple_remove closes the gap, shifts anchors/checkpoints, and undo restores exactly (21.314709ms)
+  ✔ ripple_trim out-edge shortens the clip and pulls downstream clips (12.258458ms)
+  ✔ ripple_trim in-edge advances the source in-point (24.015375ms)
+  ✔ ripple_insert requires a boundary and rejects invalid trims and locked tracks (35.003542ms)
+  ✔ checkpoints.remove reports NOT_FOUND for unknown ids and rolls back transactions (21.355ms)
+✔ mock bridge · contract v1.1 (203.435333ms)
+▶ wall clock isolation
+  ✔ formats UTC RFC 3339 seconds (36.255709ms)
+  ✔ is imported only by document-metadata modules, never by a render path (10.55425ms)
+  ✔ keeps the audit’s timestamp out of its digest (a re-run is the same audit) (0.206666ms)
+✔ wall clock isolation (47.903917ms)
+ℹ tests 86
+ℹ suites 22
+ℹ pass 86
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3019.77525

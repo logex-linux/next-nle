@@ -1,0 +1,276 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.28s
+     Running unittests src/lib.rs (/tmp/next-nle-a-target/debug/build/next-nle-contracts/c662b52abf10a51e/out/next_nle_contracts-c662b52abf10a51e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/contract_smoke.rs (/tmp/next-nle-a-target/debug/build/next-nle-contracts/34df6c0d6b0c552d/out/contract_smoke-34df6c0d6b0c552d)
+
+running 6 tests
+test command_and_conflict_fixtures_deserialize ... ok
+test command_v11_preserves_every_clip_field_and_unknown_extension ... ok
+test project_fixture_deserializes ... ok
+test project_v11_fixture_deserializes ... ok
+test rpc_fixtures_deserialize ... ok
+test shot_and_quality_fixtures_deserialize ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/tmp/next-nle-a-target/debug/build/next-nle-desktop/32b40b04ffafd096/out/next_nle_desktop-32b40b04ffafd096)
+
+running 18 tests
+test startup_tests::concurrent_default_project_publication_never_replaces_a_winner ... ok
+test startup_tests::initialization_script_is_safe_javascript_and_does_not_leak_to_other_origins ... ok
+test startup_tests::invalid_or_missing_explicit_targets_do_not_create_directories ... ok
+test startup_tests::main_window_waits_for_startup_script_and_uses_approved_overlay ... ok
+test startup_tests::publication_retries_staging_collision_without_removing_the_existing_file ... ok
+test startup_tests::startup_cli_overrides_env_and_default_targets_are_persistent_real_projects ... ok
+test startup_tests::startup_does_not_overwrite_invalid_existing_project ... ok
+test startup_tests::startup_rejects_ambiguous_non_utf8_and_escaping_targets ... ok
+test startup_tests::startup_script_escapes_json_without_requiring_node ... ok
+test tests::active_session_lease_prevents_replacement_from_losing_a_concurrent_edit ... ok
+test tests::actual_media_import_appends_a_hashed_asset_and_advances_revision_once ... ok
+test tests::invocation_dtos_reject_extra_fields_and_numeric_microseconds_with_native_errors ... ok
+test tests::managed_create_save_open_is_lossless_and_rejects_dirty_replacement ... ok
+test tests::managed_motion_capture_audit_and_revision_errors_use_the_native_rpc_envelope ... ok
+test tests::native_errors_preserve_revision_and_transaction_coordinates ... ok
+test tests::native_footage_import_uses_contract_asset_kind_and_validates_before_probe ... ok
+test tests::native_motion_dtos_preserve_defaults_and_reject_unknown_or_numeric_time_fields ... ok
+test tests::revision_event_uses_the_open_receipt_identity_even_if_a_later_session_is_active ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s
+
+     Running unittests src/lib.rs (/tmp/next-nle-a-target/debug/build/nle-bridge/e06ba00cbfe2d505/out/nle_bridge-e06ba00cbfe2d505)
+
+running 20 tests
+test capture_tests::capture_and_audit_reject_stale_revision_outside_samples_and_malformed_dtos ... ok
+test capture_tests::capture_cache_verifies_png_hashes_and_preserves_exact_timestamps_without_rewrites ... ok
+test capture_tests::generated_audit_matches_approved_schema_and_never_certifies_blank_or_unknown_subject ... ok
+test capture_tests::malformed_cached_receipts_are_errors_not_success_or_fabricated_passing_audits ... ok
+test exports_tests::blocked_observer_cannot_hold_export_worker_or_staging_after_timeout ... ok
+test exports_tests::direct_export_and_queue_reject_invalid_voice_before_creating_directories ... ok
+test exports_tests::long_hd_jobs_use_shared_policy_before_queue_admission ... ok
+test exports_tests::queue_reserves_destinations_and_caps_pending_jobs_at_sixteen ... ok
+test exports_tests::queued_notifications_are_reentrant_and_observer_panics_do_not_lose_failure_status ... ok
+test exports_tests::terminal_status_retention_is_bounded_and_expiry_is_explicit ... ok
+test media_rpc_tests::approved_public_media_rpc_import_cache_frame_and_async_export_use_real_tools ... ok
+test media_rpc_tests::export_destination_race_never_overwrites_and_cleans_its_spool ... ok
+test tests::composite_compile_is_deterministic_revision_checked_and_read_only ... ok
+test tests::framed_authenticated_connection_is_resident_and_never_exposes_the_token ... ok
+test tests::framing_rejects_oversize_invalid_utf8_and_truncated_bodies ... ok
+test tests::invalid_arguments_and_legacy_recipe_bypass_are_rejected_without_media_initialization ... ok
+test tests::remote_transport_requires_an_explicit_cli_opt_in ... ok
+test tests::rpc_batch_commits_once_and_failed_nested_batch_has_coordinates_and_no_side_effects ... ok
+test tests::rpc_revision_conflict_has_expected_and_actual_and_does_not_overwrite ... ok
+test tests::tier_catalogs_have_only_approved_methods_and_real_parameter_schemas ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.15s
+
+     Running unittests ../../tests/benchmarks/bench_perf.rs (/tmp/next-nle-a-target/debug/build/nle-bridge/65a17404a9e9295b/out/bench_perf-65a17404a9e9295b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/nle_ctl.rs (/tmp/next-nle-a-target/debug/build/nle-bridge/9af38e450bf6a80d/out/nle_ctl-9af38e450bf6a80d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/nle_daemon.rs (/tmp/next-nle-a-target/debug/build/nle-bridge/8bfb4eef26c6bd10/out/nle_daemon-8bfb4eef26c6bd10)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/nle_mcp.rs (/tmp/next-nle-a-target/debug/build/nle-bridge/f09c00fc16dcf3c1/out/nle_mcp-f09c00fc16dcf3c1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/next-nle-a-target/debug/build/nle-core/63a63c6492b0cc50/out/nle_core-63a63c6492b0cc50)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/anchors.rs (/tmp/next-nle-a-target/debug/build/nle-core/fac51c718f25eadb/out/anchors-fac51c718f25eadb)
+
+running 2 tests
+test source_anchor_mg_and_cue_resolve_through_atomic_patch ... ok
+test variant_rebase_surfaces_path_conflicts_and_is_revision_safe ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/contract_smoke.rs (/tmp/next-nle-a-target/debug/build/nle-core/08bbda126e967b2e/out/contract_smoke-08bbda126e967b2e)
+
+running 2 tests
+test editor_command_requires_expected_revision_at_the_type_boundary ... ok
+test revision_conflict_is_a_typed_contract_error ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/editor.rs (/tmp/next-nle-a-target/debug/build/nle-core/b5cdef25ab3bab1f/out/editor-b5cdef25ab3bab1f)
+
+running 8 tests
+test all_patch_ops_and_failure_atomicity ... ok
+test canonical_microseconds_paths_and_schema_rejections ... ok
+test commands_revision_history_and_log_are_deterministic ... ok
+test full_insert_clip_preserves_source_and_subtitle_fields ... ok
+test locked_tracks_metadata_and_overlaps_cannot_be_bypassed ... ok
+test project_wire_round_trip_is_field_identical ... ok
+test transaction_is_one_revision_and_rolls_back_with_coordinates ... ok
+test variants_checkpoints_and_new_edit_after_undo ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/posix_locators.rs (/tmp/next-nle-a-target/debug/build/nle-core/8b50ef10389f0469/out/posix_locators-8b50ef10389f0469)
+
+running 1 test
+test valid_posix_names_are_not_rejected_as_platform_devices ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/schemas.rs (/tmp/next-nle-a-target/debug/build/nle-core/1ccf7a3ccd0b27b5/out/schemas-1ccf7a3ccd0b27b5)
+
+running 1 test
+test every_approved_schema_fixture_is_checked ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/v11.rs (/tmp/next-nle-a-target/debug/build/nle-core/19beadbc06bb3e22/out/v11-19beadbc06bb3e22)
+
+running 6 tests
+test approved_command_clip_preserves_fields_extensions_and_absence ... ok
+test explicit_source_out_is_bounded_and_canonical ... ok
+test ripple_insert_remove_moves_linked_tracks_anchors_and_checkpoints_atomically ... ok
+test ripple_invalid_negative_overflow_locked_and_missing_anchor_edits_roll_back ... ok
+test ripple_trim_keeps_linked_source_ranges_and_history_exact ... ok
+test v11_round_trip_and_checkpoint_commands_are_revision_safe_and_invertible ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src/lib.rs (/tmp/next-nle-a-target/debug/build/nle-media/26c4dd5b93cf06e5/out/nle_media-26c4dd5b93cf06e5)
+
+running 3 tests
+test audio::tests::fractional_clip_endpoint_carries_into_the_second_programme_sample ... ok
+test capture::tests::minimum_width_sheet_renders_the_last_microsecond_digit ... ok
+test ffmpeg::limits_tests::child_file_limit_rejects_a_real_oversized_write ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/audio_parity.rs (/tmp/next-nle-a-target/debug/build/nle-media/3ff102cb391a5b3e/out/audio_parity-3ff102cb391a5b3e)
+
+running 2 tests
+test a_measured_offset_is_not_automatically_acceptable_audio_parity ... ok
+test stereo_alignment_must_detect_a_muted_right_channel ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/audio_seek.rs (/tmp/next-nle-a-target/debug/build/nle-media/bd8d39c5c9c95c55/out/audio_seek-bd8d39c5c9c95c55)
+
+running 3 tests
+test ebml_export_rejects_truncated_source_and_cleans_preparation ... ok
+test matroska_video_keyframe_seek_preserves_every_audio_sample ... ok
+test short_ebml_cue_sfx_ends_naturally_without_rejecting_a_longer_programme ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+
+     Running tests/capture_e2e.rs (/tmp/next-nle-a-target/debug/build/nle-media/4a4e040aa826eb9f/out/capture_e2e-4a4e040aa826eb9f)
+
+running 2 tests
+test auto_mg_ffv1_capture_orders_exact_times_and_keeps_all_candidates_in_sheets ... ok
+test real_ffv1_alpha_loss_fails_export_parity_and_schema_valid_audit ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.49s
+
+     Running tests/e2e.rs (/tmp/next-nle-a-target/debug/build/nle-media/fdae7e51c5e3a880/out/e2e-fdae7e51c5e3a880)
+
+running 4 tests
+test native_alpha_profile_roundtrip_preserves_corners_and_straight_edges ... ok
+test pipelined_lossless_and_hardware_delivery_report_real_pts_pixel_and_audio_parity ... ok
+test real_probe_hardware_fallback_and_zero_tolerance_pts_seek ... ok
+test transparent_cache_preview_frame_and_export_are_byte_identical ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.26s
+
+     Running tests/export_limits.rs (/tmp/next-nle-a-target/debug/build/nle-media/08e5ba1a3348f935/out/export_limits-08e5ba1a3348f935)
+
+running 3 tests
+test configurable_export_limits_are_checked_not_silently_defaulted ... ok
+test encoder_timeout_reaps_descendants_and_discards_partial_output ... ok
+test hd_long_form_work_is_not_confused_with_resident_raw_frame_memory ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.18s
+
+     Running tests/long_export.rs (/tmp/next-nle-a-target/debug/build/nle-media/92d7aecb323bd420/out/long_export-92d7aecb323bd420)
+
+running 1 test
+test ten_minute_plus_export_keeps_audio_pts_and_bounded_receipts ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 93.86s
+
+     Running tests/m2.rs (/tmp/next-nle-a-target/debug/build/nle-media/6a900de3ff6b87e0/out/m2-6a900de3ff6b87e0)
+
+running 4 tests
+test audio_alignment_measures_real_offsets_without_inventing_silence_alignment ... ok
+test every_render_determinant_changes_the_key_and_aliases_are_canonical ... ok
+test mg_duration_change_invalidates_a_bound_cache ... ok
+test parity_metrics_detect_alpha_loss_and_premultiplied_black_edges ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/media.rs (/tmp/next-nle-a-target/debug/build/nle-media/671e02ea6594f116/out/media-671e02ea6594f116)
+
+running 6 tests
+test cache_lru_is_byte_bounded_and_keeps_recent_frame ... ok
+test canonical_i64_seconds_hash_and_frame_limits ... ok
+test ducking_envelope_and_seeded_sfx_have_fixed_outputs ... ok
+test immutable_disk_cache_detects_conflicts_and_root_confines_unicode ... ok
+test rgba_source_over_is_integer_exact ... ok
+test silence_beats_and_loudness_are_repeatable_and_not_claimed_as_voice ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/mg_integrity.rs (/tmp/next-nle-a-target/debug/build/nle-media/883e98c9260cff41/out/mg_integrity-883e98c9260cff41)
+
+running 2 tests
+test reuse_requires_checksum_metadata_and_never_repairs_in_place ... ok
+test same_length_encoded_corruption_is_rejected_on_reuse_without_rewrites ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests/video_timing.rs (/tmp/next-nle-a-target/debug/build/nle-media/d0f7e72a88ef8b90/out/video_timing-d0f7e72a88ef8b90)
+
+running 2 tests
+test exact_container_timebases_preserve_ceil_pts_and_timestamps_compatibility ... ok
+test timing_cache_is_reused_without_rewrite_and_strictly_validated ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+   Doc-tests next_nle_contracts
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nle_bridge
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nle_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nle_media
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

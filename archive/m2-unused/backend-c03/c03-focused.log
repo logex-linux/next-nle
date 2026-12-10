@@ -1,0 +1,17 @@
+   Compiling nle-media v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/crates/nle-media)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.08s
+     Running tests/audio_seek.rs (/tmp/next-nle-a-target/debug/build/nle-media/b302e4502660da08/out/audio_seek-b302e4502660da08)
+
+running 3 tests
+test ebml_export_rejects_truncated_source_and_cleans_preparation ... ok
+test matroska_video_keyframe_seek_preserves_every_audio_sample ... ok
+test short_ebml_cue_sfx_ends_naturally_without_rejecting_a_longer_programme ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.90s
+
+     Running tests/long_export.rs (/tmp/next-nle-a-target/debug/build/nle-media/8ac9b1aee39d6944/out/long_export-8ac9b1aee39d6944)
+
+running 1 test
+test ten_minute_plus_export_keeps_audio_pts_and_bounded_receipts ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 121.97s

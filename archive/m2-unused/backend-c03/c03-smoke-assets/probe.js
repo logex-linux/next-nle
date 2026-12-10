@@ -1,0 +1,23 @@
+const target = window.__NLE_PROJECT__;
+const titlebar = window.__NLE_TITLEBAR__;
+const result = document.querySelector('#result');
+const locators = { '默认工程': 'project.json', 'C03 CLI': '工程.json', 'C03 ENV': 'nested/env.json' };
+(async () => {
+  if (!target || !Object.isFrozen(target) || titlebar !== 'overlay' || location.protocol !== 'tauri:') throw Error('injection missing at first script');
+  const invoke = (name, input) => window.__TAURI_INTERNALS__.invoke(name, {input});
+  const beforeOpen = await invoke('get_snapshot', {});
+  if (beforeOpen.projectRoot !== target.projectRoot || locators[beforeOpen.project.name] !== target.locator || beforeOpen.project.schemaVersion !== '1.1.0') throw Error('injection does not match the already-opened native project');
+  const reopened = await invoke('project_open', target);
+  if (reopened.projectId !== beforeOpen.projectId || reopened.saved.locator !== target.locator) throw Error('native reopen mismatch');
+  const external = 'http://127.0.0.1:45673';
+  const origin = location.href;
+  const popup = window.open(`${external}/popup`, '_blank');
+  if (popup !== null) throw Error('cross-origin popup was given a window');
+  location.assign(`${external}/navigation`);
+  await new Promise(resolve => setTimeout(resolve, 500));
+  if (location.href !== origin || window.__NLE_PROJECT__ !== target) throw Error('cross-origin navigation replaced the native document');
+  const afterAttempt = await invoke('get_snapshot', {});
+  if (afterAttempt.projectId !== reopened.projectId) throw Error('native project changed after rejected navigation');
+  await invoke('project_save', {locator:'wkwebview-verified.json', expectedRevision: beforeOpen.revision});
+  result.textContent = JSON.stringify({status:'PASS', target, titlebar, protocol:location.protocol, projectId:reopened.projectId, schema:beforeOpen.project.schemaVersion, popupDenied:true, navigationDenied:true}, null, 2);
+})().catch(error => { result.textContent = `FAIL: ${JSON.stringify(error)} ${error}`; console.error(error); });

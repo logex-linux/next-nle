@@ -1,0 +1,30 @@
+
+> @next-nle/desktop@0.1.0 tauri
+> tauri build --bundles app --ci --no-sign -- --locked
+
+        Warn --no-sign flag detected: Signing will be skipped.
+        Info `tauri-build` dependency has workspace inheritance enabled. The features array won't be automatically rewritten. Expected features: []
+        Info `tauri` dependency has workspace inheritance enabled. The features array won't be automatically rewritten. Expected features: []
+        Info Looking up installed tauri packages to check mismatched versions...
+     Running beforeBuildCommand `npm run build`
+
+> @next-nle/desktop@0.1.0 build
+> tsc --noEmit && vite build
+
+vite v6.4.6 building for production...
+transforming...
+✓ 28 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                  0.32 kB │ gzip:  0.23 kB
+dist/assets/index-C_iUfbmW.js  224.31 kB │ gzip: 69.71 kB
+✓ built in 521ms
+   Compiling nle-media v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/crates/nle-media)
+   Compiling next-nle-desktop v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/apps/desktop/src-tauri)
+   Compiling nle-bridge v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/crates/nle-bridge)
+    Finished `release` profile [optimized] target(s) in 1m 33s
+       Built application at: /tmp/next-nle-a-target/release/next-nle-desktop
+    Bundling next-nle.app (/tmp/next-nle-a-target/release/bundle/macos/next-nle.app)
+        Warn Skipping signing due to --no-sign flag.
+    Finished 1 bundle at:
+        /tmp/next-nle-a-target/release/bundle/macos/next-nle.app (10.69 MiB)

@@ -1,0 +1,6 @@
+    Checking nle-media v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/crates/nle-media)
+   Compiling next-nle-desktop v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/apps/desktop/src-tauri)
+    Checking nle-bridge v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/crates/nle-bridge)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.68s
+
+clippy-external exit=0

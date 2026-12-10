@@ -1,0 +1,49 @@
+   Compiling nle-media v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/crates/nle-media)
+   Compiling nle-bridge v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/crates/nle-bridge)
+   Compiling next-nle-desktop v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/apps/desktop/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.66s
+     Running unittests src/main.rs (/tmp/next-nle-a-target/debug/build/next-nle-desktop/f96e04673c216c42/out/next_nle_desktop-f96e04673c216c42)
+
+running 16 tests
+test startup_tests::concurrent_default_project_publication_never_replaces_a_winner ... ok
+test startup_tests::initialization_script_is_safe_javascript_and_does_not_leak_to_other_origins ... ok
+test startup_tests::invalid_or_missing_explicit_targets_do_not_create_directories ... ok
+test startup_tests::main_window_waits_for_startup_script_and_uses_approved_overlay ... ok
+test startup_tests::startup_cli_overrides_env_and_default_targets_are_persistent_real_projects ... ok
+test startup_tests::startup_does_not_overwrite_invalid_existing_project ... ok
+test startup_tests::startup_rejects_ambiguous_non_utf8_and_escaping_targets ... ok
+test tests::active_session_lease_prevents_replacement_from_losing_a_concurrent_edit ... ok
+test tests::actual_media_import_appends_a_hashed_asset_and_advances_revision_once ... ok
+test tests::invocation_dtos_reject_extra_fields_and_numeric_microseconds_with_native_errors ... ok
+test tests::managed_create_save_open_is_lossless_and_rejects_dirty_replacement ... ok
+test tests::managed_motion_capture_audit_and_revision_errors_use_the_native_rpc_envelope ... ok
+test tests::native_errors_preserve_revision_and_transaction_coordinates ... ok
+test tests::native_footage_import_uses_contract_asset_kind_and_validates_before_probe ... ok
+test tests::native_motion_dtos_preserve_defaults_and_reject_unknown_or_numeric_time_fields ... ok
+test tests::revision_event_uses_the_open_receipt_identity_even_if_a_later_session_is_active ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.58s
+
+     Running unittests src/lib.rs (/tmp/next-nle-a-target/debug/build/nle-media/26c4dd5b93cf06e5/out/nle_media-26c4dd5b93cf06e5)
+
+running 2 tests
+test capture::tests::minimum_width_sheet_renders_the_last_microsecond_digit ... ok
+test ffmpeg::limits_tests::child_file_limit_rejects_a_real_oversized_write ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/export_limits.rs (/tmp/next-nle-a-target/debug/build/nle-media/08e5ba1a3348f935/out/export_limits-08e5ba1a3348f935)
+
+running 3 tests
+test configurable_export_limits_are_checked_not_silently_defaulted ... ok
+test encoder_timeout_reaps_descendants_and_discards_partial_output ... ok
+test hd_long_form_work_is_not_confused_with_resident_raw_frame_memory ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+
+     Running tests/long_export.rs (/tmp/next-nle-a-target/debug/build/nle-media/92d7aecb323bd420/out/long_export-92d7aecb323bd420)
+
+running 1 test
+test ten_minute_plus_export_keeps_audio_pts_and_bounded_receipts ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 92.65s

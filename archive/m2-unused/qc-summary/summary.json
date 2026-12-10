@@ -1,0 +1,2929 @@
+{
+  "generatedFrom": {
+    "commit": "c7dd00f20194a890229705d2b1ffa8eef90f1bea",
+    "dirtyWorktree": false,
+    "createdAt": "2026-12-09T12:53:22.000Z",
+    "platform": "macos-arm64",
+    "engine": "0.2.0",
+    "contentDigest": "sha256:efcc68ec22105dc6c987dcd01c75e2e9c57bb124334f0efc6c836b2b69038ba8"
+  },
+  "totals": {
+    "configurations": 78,
+    "pass": 78,
+    "fail": 0,
+    "continuityChains": 3,
+    "continuityFailures": 0,
+    "seconds": 189
+  },
+  "configurations": [
+    {
+      "shotId": "hero-kinetic-title",
+      "orientation": "16:9",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 15,
+          "path": "hero-kinetic-title/16x9/zh-entry.png",
+          "sha256": "sha256:51b58d182d2fc3ce2f530e4bfc4c6dbb3c833ac5b2befa630178a1d269d81495"
+        },
+        "peak": {
+          "frame": 47,
+          "path": "hero-kinetic-title/16x9/zh-peak.png",
+          "sha256": "sha256:95e773df6fb71aea91e06373bc57b903b38c99248fa8281263bc82c0400c324a"
+        },
+        "freeze": {
+          "frame": 107,
+          "path": "hero-kinetic-title/16x9/zh-freeze.png",
+          "sha256": "sha256:9adc1beb13475f27f75dd09ce437a883ed6553dfa9fb5f00f195005c530df1c5"
+        }
+      },
+      "contactSheet": "hero-kinetic-title/16x9/zh-contact-sheet.png",
+      "overlay": "hero-kinetic-title/16x9/zh-freeze-safe-overlay.png",
+      "audit": "hero-kinetic-title/16x9/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 3.0577134808657433,
+        "minPixelContrast": 5.047703337074236,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.2737398726851852,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.09267086695989572,
+        "temporalStability": 0.9867304234770218
+      }
+    },
+    {
+      "shotId": "hero-kinetic-title",
+      "orientation": "16:9",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 15,
+          "path": "hero-kinetic-title/16x9/en-entry.png",
+          "sha256": "sha256:596c58317c1d4a8f1073bacab13c4f5b9a54236c4d5cd3b0b5e4fb7525aba42e"
+        },
+        "peak": {
+          "frame": 47,
+          "path": "hero-kinetic-title/16x9/en-peak.png",
+          "sha256": "sha256:9b916c901c48cdc100d9d8aa25a590342b3661b128de813fe3ba5b5c31199030"
+        },
+        "freeze": {
+          "frame": 107,
+          "path": "hero-kinetic-title/16x9/en-freeze.png",
+          "sha256": "sha256:af43ff00e922a89f9d011354f823414938a6191739268c835e3e594d291b1c26"
+        }
+      },
+      "contactSheet": "hero-kinetic-title/16x9/en-contact-sheet.png",
+      "overlay": "hero-kinetic-title/16x9/en-freeze-safe-overlay.png",
+      "audit": "hero-kinetic-title/16x9/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 3.0577134808657433,
+        "minPixelContrast": 5.10534546446816,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.28922453703703704,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.024870409728529358,
+        "temporalStability": 0.9909617441873246
+      }
+    },
+    {
+      "shotId": "hero-kinetic-title",
+      "orientation": "9:16",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 15,
+          "path": "hero-kinetic-title/9x16/zh-entry.png",
+          "sha256": "sha256:56204d1937e58c46c4a95cfec2a04e76e9a4d375db6306f8821cbdc7bfd03ac1"
+        },
+        "peak": {
+          "frame": 47,
+          "path": "hero-kinetic-title/9x16/zh-peak.png",
+          "sha256": "sha256:ea64f5ccc2ebe615c1ebd84c99ebf518e831f82db1a9909732ef2e282165511f"
+        },
+        "freeze": {
+          "frame": 107,
+          "path": "hero-kinetic-title/9x16/zh-freeze.png",
+          "sha256": "sha256:2fda7bd49e72bb1a86263c08ba49149b9f536ab7f9ed215cb659525e47aa962a"
+        }
+      },
+      "contactSheet": "hero-kinetic-title/9x16/zh-contact-sheet.png",
+      "overlay": "hero-kinetic-title/9x16/zh-freeze-safe-overlay.png",
+      "audit": "hero-kinetic-title/9x16/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 3.3010168945312444,
+        "minPixelContrast": 4.861547866746548,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.29781539351851855,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.03229207526062678,
+        "temporalStability": 0.9911289606030346
+      }
+    },
+    {
+      "shotId": "hero-kinetic-title",
+      "orientation": "9:16",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 15,
+          "path": "hero-kinetic-title/9x16/en-entry.png",
+          "sha256": "sha256:a411cf01461ba64f8fd3dcae3eec912bf3fecbe227b26be62442b9cc1acc051f"
+        },
+        "peak": {
+          "frame": 47,
+          "path": "hero-kinetic-title/9x16/en-peak.png",
+          "sha256": "sha256:00ee81831c5887670b3a660bc1781fa2083e4a7ddc7aab4b2c14757aa0e536ae"
+        },
+        "freeze": {
+          "frame": 107,
+          "path": "hero-kinetic-title/9x16/en-freeze.png",
+          "sha256": "sha256:e806480976884ee1336a00ccb1ba76d3f037436f25b8f1960b22e9f9c8ab7b08"
+        }
+      },
+      "contactSheet": "hero-kinetic-title/9x16/en-contact-sheet.png",
+      "overlay": "hero-kinetic-title/9x16/en-freeze-safe-overlay.png",
+      "audit": "hero-kinetic-title/9x16/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 3.3010168945312444,
+        "minPixelContrast": 5.047703337074236,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.294717399691358,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.02185040283104584,
+        "temporalStability": 0.9926110056164827
+      }
+    },
+    {
+      "shotId": "hero-kinetic-title",
+      "orientation": "1:1",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 15,
+          "path": "hero-kinetic-title/1x1/zh-entry.png",
+          "sha256": "sha256:ba0d7a321bcaa9189766ac71f98b470e30307b6db62c43c2462402db3ee955f7"
+        },
+        "peak": {
+          "frame": 47,
+          "path": "hero-kinetic-title/1x1/zh-peak.png",
+          "sha256": "sha256:33340c699fcebe50c272f622ad2cf3c1fda4a0fb81161fb40468c3b38eef7c9f"
+        },
+        "freeze": {
+          "frame": 107,
+          "path": "hero-kinetic-title/1x1/zh-freeze.png",
+          "sha256": "sha256:dadc5b1954817509f5920fda8809d8f4a1a04411fe11ef94db8d2d0787637bc4"
+        }
+      },
+      "contactSheet": "hero-kinetic-title/1x1/zh-contact-sheet.png",
+      "overlay": "hero-kinetic-title/1x1/zh-freeze-safe-overlay.png",
+      "audit": "hero-kinetic-title/1x1/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 3.0125895214843013,
+        "minPixelContrast": 4.912308152993047,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.3130238340192044,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.03982292806116917,
+        "temporalStability": 0.9911405673822903
+      }
+    },
+    {
+      "shotId": "hero-kinetic-title",
+      "orientation": "1:1",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 15,
+          "path": "hero-kinetic-title/1x1/en-entry.png",
+          "sha256": "sha256:5129611acca51491146f39ee151be1ffe871219ea1bbd23b3be3a0613d53ac92"
+        },
+        "peak": {
+          "frame": 47,
+          "path": "hero-kinetic-title/1x1/en-peak.png",
+          "sha256": "sha256:409ae90dd2fcfac6c0e1ab67c1a090287b33057f18637c24879a41a1129e92a3"
+        },
+        "freeze": {
+          "frame": 107,
+          "path": "hero-kinetic-title/1x1/en-freeze.png",
+          "sha256": "sha256:012b34bd9b68d2fdadf982111b6e90daad8c3acb7c32e712de6d0e78478bc3a3"
+        }
+      },
+      "contactSheet": "hero-kinetic-title/1x1/en-contact-sheet.png",
+      "overlay": "hero-kinetic-title/1x1/en-freeze-safe-overlay.png",
+      "audit": "hero-kinetic-title/1x1/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 3.0125895214843013,
+        "minPixelContrast": 5.097750825203448,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.3185442386831276,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.026515706984697105,
+        "temporalStability": 0.9923394400367224
+      }
+    },
+    {
+      "shotId": "ui-code-spotlight",
+      "orientation": "16:9",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "ui-code-spotlight/16x9/zh-entry.png",
+          "sha256": "sha256:e4c9a5bf23df35b9523370b2bd35b74f7402ea007b1a8b68dc2c74f71dc87b4b"
+        },
+        "peak": {
+          "frame": 99,
+          "path": "ui-code-spotlight/16x9/zh-peak.png",
+          "sha256": "sha256:0866c49489fb7078ac5295a6041d520fa0a92915fcd6f185655aff92cf27f488"
+        },
+        "freeze": {
+          "frame": 161,
+          "path": "ui-code-spotlight/16x9/zh-freeze.png",
+          "sha256": "sha256:da8172fbcb796e71eb2744381bea42eb034e49098e123e1b793f22d54f0261fc"
+        }
+      },
+      "contactSheet": "ui-code-spotlight/16x9/zh-contact-sheet.png",
+      "overlay": "ui-code-spotlight/16x9/zh-freeze-safe-overlay.png",
+      "audit": "ui-code-spotlight/16x9/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.2637744140627092,
+        "minPixelContrast": 5.319503473222427,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.22252025462962963,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.014086369925078546,
+        "temporalStability": 0.9930443394008932
+      }
+    },
+    {
+      "shotId": "ui-code-spotlight",
+      "orientation": "16:9",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "ui-code-spotlight/16x9/en-entry.png",
+          "sha256": "sha256:e4c9a5bf23df35b9523370b2bd35b74f7402ea007b1a8b68dc2c74f71dc87b4b"
+        },
+        "peak": {
+          "frame": 99,
+          "path": "ui-code-spotlight/16x9/en-peak.png",
+          "sha256": "sha256:dc220b43dc94b498c07a21b1ed55874faae0ddfbf74a72cf7916481b02b2e368"
+        },
+        "freeze": {
+          "frame": 161,
+          "path": "ui-code-spotlight/16x9/en-freeze.png",
+          "sha256": "sha256:b200a5b00eec73f2d5d1e65c3e5bd0b5a4462c51863a5ea8b0f67b2059de2957"
+        }
+      },
+      "contactSheet": "ui-code-spotlight/16x9/en-contact-sheet.png",
+      "overlay": "ui-code-spotlight/16x9/en-freeze-safe-overlay.png",
+      "audit": "ui-code-spotlight/16x9/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.2637744140627092,
+        "minPixelContrast": 5.319503473222427,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.2223832947530864,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.014086369925078546,
+        "temporalStability": 0.993141751582272
+      }
+    },
+    {
+      "shotId": "ui-code-spotlight",
+      "orientation": "9:16",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "ui-code-spotlight/9x16/zh-entry.png",
+          "sha256": "sha256:cc55eeabbc6c21546335135c13f308408958b48c82838a04160b68ceb93d0292"
+        },
+        "peak": {
+          "frame": 99,
+          "path": "ui-code-spotlight/9x16/zh-peak.png",
+          "sha256": "sha256:8f57e475fbada2b58012240e96dc6d693bd1632098b5cfbe9301b4b482e179a5"
+        },
+        "freeze": {
+          "frame": 161,
+          "path": "ui-code-spotlight/9x16/zh-freeze.png",
+          "sha256": "sha256:09eba26b7620e5e40d2d0f137bf1996bc95d4c2aaf81b73b4732e0637b78850a"
+        }
+      },
+      "contactSheet": "ui-code-spotlight/9x16/zh-contact-sheet.png",
+      "overlay": "ui-code-spotlight/9x16/zh-freeze-safe-overlay.png",
+      "audit": "ui-code-spotlight/9x16/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.3818719482421216,
+        "minPixelContrast": 5.319503473222427,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.24301456404320987,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.011181345937562632,
+        "temporalStability": 0.9943405234343216
+      }
+    },
+    {
+      "shotId": "ui-code-spotlight",
+      "orientation": "9:16",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "ui-code-spotlight/9x16/en-entry.png",
+          "sha256": "sha256:cc55eeabbc6c21546335135c13f308408958b48c82838a04160b68ceb93d0292"
+        },
+        "peak": {
+          "frame": 99,
+          "path": "ui-code-spotlight/9x16/en-peak.png",
+          "sha256": "sha256:829426924a20ff2e273151369e760b72d8d056210ab8f7c80ee30e0d7ee4acf0"
+        },
+        "freeze": {
+          "frame": 161,
+          "path": "ui-code-spotlight/9x16/en-freeze.png",
+          "sha256": "sha256:093327af99037884955361c63391a5a3b678a3e0204cb3378612bc65c1f83179"
+        }
+      },
+      "contactSheet": "ui-code-spotlight/9x16/en-contact-sheet.png",
+      "overlay": "ui-code-spotlight/9x16/en-freeze-safe-overlay.png",
+      "audit": "ui-code-spotlight/9x16/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.3818719482421216,
+        "minPixelContrast": 5.319503473222427,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.24275704089506173,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.011181345937562632,
+        "temporalStability": 0.9944289810291436
+      }
+    },
+    {
+      "shotId": "ui-code-spotlight",
+      "orientation": "1:1",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "ui-code-spotlight/1x1/zh-entry.png",
+          "sha256": "sha256:f124055267fdd42167253512171418811edb683c0fda41fcfdde124df8ecab5a"
+        },
+        "peak": {
+          "frame": 99,
+          "path": "ui-code-spotlight/1x1/zh-peak.png",
+          "sha256": "sha256:5ee84780577e6c413e84de1d976cdbd6cdceb454ea0fa0c84d83ce2cb2988e22"
+        },
+        "freeze": {
+          "frame": 161,
+          "path": "ui-code-spotlight/1x1/zh-freeze.png",
+          "sha256": "sha256:0fdc2605f1f912b30e93876cb535bff5f04a27da88f38ef028bba062f8eade5c"
+        }
+      },
+      "contactSheet": "ui-code-spotlight/1x1/zh-contact-sheet.png",
+      "overlay": "ui-code-spotlight/1x1/zh-freeze-safe-overlay.png",
+      "audit": "ui-code-spotlight/1x1/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.2637499999999022,
+        "minPixelContrast": 5.319503473222427,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.21363254458161865,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.0111813459375627,
+        "temporalStability": 0.9943405424221986
+      }
+    },
+    {
+      "shotId": "ui-code-spotlight",
+      "orientation": "1:1",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "ui-code-spotlight/1x1/en-entry.png",
+          "sha256": "sha256:f124055267fdd42167253512171418811edb683c0fda41fcfdde124df8ecab5a"
+        },
+        "peak": {
+          "frame": 99,
+          "path": "ui-code-spotlight/1x1/en-peak.png",
+          "sha256": "sha256:6d41730ce375c8490560fee49b062213befe196623c21549ce8418939cf0f08d"
+        },
+        "freeze": {
+          "frame": 161,
+          "path": "ui-code-spotlight/1x1/en-freeze.png",
+          "sha256": "sha256:58491564b031fc90ff2d6f83c9a9ff8b11d7a584eadd28e7ef40a7d481347bc0"
+        }
+      },
+      "contactSheet": "ui-code-spotlight/1x1/en-contact-sheet.png",
+      "overlay": "ui-code-spotlight/1x1/en-freeze-safe-overlay.png",
+      "audit": "ui-code-spotlight/1x1/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.2637499999999022,
+        "minPixelContrast": 5.319503473222427,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.21281207133058985,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.0111813459375627,
+        "temporalStability": 0.9944290148984058
+      }
+    },
+    {
+      "shotId": "causal-system-flow",
+      "orientation": "16:9",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "causal-system-flow/16x9/zh-entry.png",
+          "sha256": "sha256:ad8ef823a2561292c886ad0a5136f92ec3088181e999256a101759e4da433036"
+        },
+        "peak": {
+          "frame": 96,
+          "path": "causal-system-flow/16x9/zh-peak.png",
+          "sha256": "sha256:156fdd19cddaad5a051522092eaaad2013ed901754d5ee1501f16dfa411f027e"
+        },
+        "freeze": {
+          "frame": 179,
+          "path": "causal-system-flow/16x9/zh-freeze.png",
+          "sha256": "sha256:9789b73db9bccb3f9fbdac2a5fa486798cad06424ef1ca59a13ff1b235f6df57"
+        }
+      },
+      "contactSheet": "causal-system-flow/16x9/zh-contact-sheet.png",
+      "overlay": "causal-system-flow/16x9/zh-freeze-safe-overlay.png",
+      "audit": "causal-system-flow/16x9/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.118844798114651,
+        "minPixelContrast": 6.2652743057656375,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.20025028935185185,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.010349124119212526,
+        "temporalStability": 0.9991681293428759
+      }
+    },
+    {
+      "shotId": "causal-system-flow",
+      "orientation": "16:9",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "causal-system-flow/16x9/en-entry.png",
+          "sha256": "sha256:ff10ffd4d827221da4c661bfbfdd89e7b1fed1832efa8a74070d28ae9d77f925"
+        },
+        "peak": {
+          "frame": 96,
+          "path": "causal-system-flow/16x9/en-peak.png",
+          "sha256": "sha256:60cb07af91f57e8eff56b48a8b9d2f98b072313bb0c453afc71fb69320124bf7"
+        },
+        "freeze": {
+          "frame": 179,
+          "path": "causal-system-flow/16x9/en-freeze.png",
+          "sha256": "sha256:b525ca993870e7be418612f7a0ee9cef01cdf6108f1046265916704b115071bf"
+        }
+      },
+      "contactSheet": "causal-system-flow/16x9/en-contact-sheet.png",
+      "overlay": "causal-system-flow/16x9/en-freeze-safe-overlay.png",
+      "audit": "causal-system-flow/16x9/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.3536545703125284,
+        "minPixelContrast": 6.2652743057656375,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.20000385802469137,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.010350493881032137,
+        "temporalStability": 0.9993319273728665
+      }
+    },
+    {
+      "shotId": "causal-system-flow",
+      "orientation": "9:16",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "causal-system-flow/9x16/zh-entry.png",
+          "sha256": "sha256:0a9357b75ae8fd15c6d38ca59913f2da91ee6c9fd229069edcef2345b62a5bd7"
+        },
+        "peak": {
+          "frame": 96,
+          "path": "causal-system-flow/9x16/zh-peak.png",
+          "sha256": "sha256:a07a505570594ea1946fdc46359bacb6d5970a3c2840f67e57f4af8cfd267bc2"
+        },
+        "freeze": {
+          "frame": 179,
+          "path": "causal-system-flow/9x16/zh-freeze.png",
+          "sha256": "sha256:79bd84610acca121a9357ee5ff1dad45df0ec9384810d63319394f56e3728525"
+        }
+      },
+      "contactSheet": "causal-system-flow/9x16/zh-contact-sheet.png",
+      "overlay": "causal-system-flow/9x16/zh-freeze-safe-overlay.png",
+      "audit": "causal-system-flow/9x16/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.201312695312481,
+        "minPixelContrast": 6.2652743057656375,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.13011622299382716,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.009879495815786492,
+        "temporalStability": 0.9990849677772989
+      }
+    },
+    {
+      "shotId": "causal-system-flow",
+      "orientation": "9:16",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "causal-system-flow/9x16/en-entry.png",
+          "sha256": "sha256:3bf8a33db37b71a05bdb609d2ddc3a016f2063658d8a0ceb918cdd22c6fab3dd"
+        },
+        "peak": {
+          "frame": 96,
+          "path": "causal-system-flow/9x16/en-peak.png",
+          "sha256": "sha256:9be7b5e3828bdf2b0e2fdc5cff5eb8024faa02702bd3ad93e09fd919aa7bf667"
+        },
+        "freeze": {
+          "frame": 179,
+          "path": "causal-system-flow/9x16/en-freeze.png",
+          "sha256": "sha256:cf5ba7c7f81b7909fd42e7fd605e6a02a17752b7b1e5d6483fbd444978da8747"
+        }
+      },
+      "contactSheet": "causal-system-flow/9x16/en-contact-sheet.png",
+      "overlay": "causal-system-flow/9x16/en-freeze-safe-overlay.png",
+      "audit": "causal-system-flow/9x16/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.2822494140625622,
+        "minPixelContrast": 6.2652743057656375,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.1348167438271605,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.009881265447976335,
+        "temporalStability": 0.9992067335482658
+      }
+    },
+    {
+      "shotId": "causal-system-flow",
+      "orientation": "1:1",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "causal-system-flow/1x1/zh-entry.png",
+          "sha256": "sha256:1e033113bbf3c2ef1099a87b8947195c5da43b48a9cb590762056596cb60870d"
+        },
+        "peak": {
+          "frame": 96,
+          "path": "causal-system-flow/1x1/zh-peak.png",
+          "sha256": "sha256:1555298c3b92cbb1447f97aec1de9a3363eb1cb34bd4cca37540629dbf0e2743"
+        },
+        "freeze": {
+          "frame": 179,
+          "path": "causal-system-flow/1x1/zh-freeze.png",
+          "sha256": "sha256:04b224236f39f951e44b86236d0106717090c8ee7abbcc624325306e5b8d4aef"
+        }
+      },
+      "contactSheet": "causal-system-flow/1x1/zh-contact-sheet.png",
+      "overlay": "causal-system-flow/1x1/zh-freeze-safe-overlay.png",
+      "audit": "causal-system-flow/1x1/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.1116370078779028,
+        "minPixelContrast": 6.2652743057656375,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.11140089163237311,
+        "exportParityPixelsOver16": 0.000032578875171467765,
+        "layoutJumpScore": 0.008624490864101645,
+        "temporalStability": 0.9992338463578085
+      }
+    },
+    {
+      "shotId": "causal-system-flow",
+      "orientation": "1:1",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "causal-system-flow/1x1/en-entry.png",
+          "sha256": "sha256:d82ae1fd435fff2f163afb2fcfb6211ec01dcdfd5b475ec70072c89da4d6abb4"
+        },
+        "peak": {
+          "frame": 96,
+          "path": "causal-system-flow/1x1/en-peak.png",
+          "sha256": "sha256:2ea0352b831453828d7be8c440208b3d9555d7e4c5b220b0c408c12e35eeb677"
+        },
+        "freeze": {
+          "frame": 179,
+          "path": "causal-system-flow/1x1/en-freeze.png",
+          "sha256": "sha256:e71c69867196194fa42f88f1bd31b4eb0809bf98dc9de7a46035a73852a8541a"
+        }
+      },
+      "contactSheet": "causal-system-flow/1x1/en-contact-sheet.png",
+      "overlay": "causal-system-flow/1x1/en-freeze-safe-overlay.png",
+      "audit": "causal-system-flow/1x1/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.1320869140624836,
+        "minPixelContrast": 6.2652743057656375,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.11006172839506173,
+        "exportParityPixelsOver16": 0.000033436213991769545,
+        "layoutJumpScore": 0.008625975741852492,
+        "temporalStability": 0.9994276024800905
+      }
+    },
+    {
+      "shotId": "continuous-timeline-compare",
+      "orientation": "16:9",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "continuous-timeline-compare/16x9/zh-entry.png",
+          "sha256": "sha256:158b8996cacf6ac45068a0fd37568db354eee1d18f9e846d80b43c2f74779645"
+        },
+        "peak": {
+          "frame": 94,
+          "path": "continuous-timeline-compare/16x9/zh-peak.png",
+          "sha256": "sha256:bda5d1de615e1fd87cd0962c489dbcd29198dfae0ef1b98e2cba6d62ae99b61b"
+        },
+        "freeze": {
+          "frame": 179,
+          "path": "continuous-timeline-compare/16x9/zh-freeze.png",
+          "sha256": "sha256:4e797fb793842f85177da5b1ffaf8cb23caa21b86db7b3198f592568eaa482c2"
+        }
+      },
+      "contactSheet": "continuous-timeline-compare/16x9/zh-contact-sheet.png",
+      "overlay": "continuous-timeline-compare/16x9/zh-freeze-safe-overlay.png",
+      "audit": "continuous-timeline-compare/16x9/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.3600715429687398,
+        "minPixelContrast": 5.0645785442633215,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.27156346450617286,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.10230747922898797,
+        "temporalStability": 0.9885217911280358
+      }
+    },
+    {
+      "shotId": "continuous-timeline-compare",
+      "orientation": "16:9",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "continuous-timeline-compare/16x9/en-entry.png",
+          "sha256": "sha256:edf189e5a99c0b5ebac522c39d0a7e6eaa5e8f23a8cc43d577ed5ffc299b6a6a"
+        },
+        "peak": {
+          "frame": 94,
+          "path": "continuous-timeline-compare/16x9/en-peak.png",
+          "sha256": "sha256:06b08e2feff1f17af3de0ba5c29806973b5f9f40e10d1aba1bbc3f9bd00b8dba"
+        },
+        "freeze": {
+          "frame": 179,
+          "path": "continuous-timeline-compare/16x9/en-freeze.png",
+          "sha256": "sha256:04b21c01462530ecad83a128bcfd5092f50b9255b7ceff84ae9dd69269fdc1ae"
+        }
+      },
+      "contactSheet": "continuous-timeline-compare/16x9/en-contact-sheet.png",
+      "overlay": "continuous-timeline-compare/16x9/en-freeze-safe-overlay.png",
+      "audit": "continuous-timeline-compare/16x9/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.36045890624996,
+        "minPixelContrast": 5.0645785442633215,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.2717848186728395,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.10228850104142707,
+        "temporalStability": 0.98564197044632
+      }
+    },
+    {
+      "shotId": "continuous-timeline-compare",
+      "orientation": "9:16",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "continuous-timeline-compare/9x16/zh-entry.png",
+          "sha256": "sha256:57bfbedc7b3c03acb530853c8f3932a5b28a65f1dd41ebaecd80f59896aa9890"
+        },
+        "peak": {
+          "frame": 94,
+          "path": "continuous-timeline-compare/9x16/zh-peak.png",
+          "sha256": "sha256:9f1e8b9356c661a167ba838a47241bca95ddb4eda26ee702e387dd0a1e335aae"
+        },
+        "freeze": {
+          "frame": 179,
+          "path": "continuous-timeline-compare/9x16/zh-freeze.png",
+          "sha256": "sha256:afd17196c1ed2e53e59e99b7a5ee5f10528a0cffd6e3050b41beee9f7a5f2b82"
+        }
+      },
+      "contactSheet": "continuous-timeline-compare/9x16/zh-contact-sheet.png",
+      "overlay": "continuous-timeline-compare/9x16/zh-freeze-safe-overlay.png",
+      "audit": "continuous-timeline-compare/9x16/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.2835398583984272,
+        "minPixelContrast": 5.039978853578011,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.2806278935185185,
+        "exportParityPixelsOver16": 0.000004340277777777778,
+        "layoutJumpScore": 0.09805285186093132,
+        "temporalStability": 0.9934664215508294
+      }
+    },
+    {
+      "shotId": "continuous-timeline-compare",
+      "orientation": "9:16",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "continuous-timeline-compare/9x16/en-entry.png",
+          "sha256": "sha256:ffad3669cf8f7dda8aa8357c7f2fbfcf876f63082fde785845bcfec2c68e589f"
+        },
+        "peak": {
+          "frame": 94,
+          "path": "continuous-timeline-compare/9x16/en-peak.png",
+          "sha256": "sha256:eb2ca37bbf16a6deb866f6aa18d0be09ffd526dfe7e4954069b2cebc13561623"
+        },
+        "freeze": {
+          "frame": 179,
+          "path": "continuous-timeline-compare/9x16/en-freeze.png",
+          "sha256": "sha256:9c2e89d8db5b52089c91e36e666cc2f28dc2a67f5e2595be836fec12ac66ded9"
+        }
+      },
+      "contactSheet": "continuous-timeline-compare/9x16/en-contact-sheet.png",
+      "overlay": "continuous-timeline-compare/9x16/en-freeze-safe-overlay.png",
+      "audit": "continuous-timeline-compare/9x16/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.285084099121093,
+        "minPixelContrast": 5.039978853578011,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.281220100308642,
+        "exportParityPixelsOver16": 0.00000771604938271605,
+        "layoutJumpScore": 0.09850532345410101,
+        "temporalStability": 0.9919815950111572
+      }
+    },
+    {
+      "shotId": "continuous-timeline-compare",
+      "orientation": "1:1",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "continuous-timeline-compare/1x1/zh-entry.png",
+          "sha256": "sha256:6652ea9de07e7e0e5847301b6db071927647cf7d2bfda70dbdb5f56b9f1b3c59"
+        },
+        "peak": {
+          "frame": 94,
+          "path": "continuous-timeline-compare/1x1/zh-peak.png",
+          "sha256": "sha256:9b8ce90a2351a26f2cb954f8b573d43b075d57cee1e875295fa37bbf88fb85d8"
+        },
+        "freeze": {
+          "frame": 179,
+          "path": "continuous-timeline-compare/1x1/zh-freeze.png",
+          "sha256": "sha256:131cf5d89c5b38b56d9d0d44ad62418054c80945a9cf4574dfd779472c4c3efc"
+        }
+      },
+      "contactSheet": "continuous-timeline-compare/1x1/zh-contact-sheet.png",
+      "overlay": "continuous-timeline-compare/1x1/zh-freeze-safe-overlay.png",
+      "audit": "continuous-timeline-compare/1x1/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.1306469726562796,
+        "minPixelContrast": 4.980175341218217,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.3102160493827161,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.06957563886012309,
+        "temporalStability": 0.9938682585792313
+      }
+    },
+    {
+      "shotId": "continuous-timeline-compare",
+      "orientation": "1:1",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 31,
+          "path": "continuous-timeline-compare/1x1/en-entry.png",
+          "sha256": "sha256:0194ed8043ab0bebdc433943b473f2f3f239fc7f928fac01d07eb4e465792509"
+        },
+        "peak": {
+          "frame": 94,
+          "path": "continuous-timeline-compare/1x1/en-peak.png",
+          "sha256": "sha256:81dbce5f4c89b74c3790999cfc5e43335d9735c01be114eac99bf40812f2dcdc"
+        },
+        "freeze": {
+          "frame": 179,
+          "path": "continuous-timeline-compare/1x1/en-freeze.png",
+          "sha256": "sha256:d950eff41e51b16ed1e87dc2a47c84061e4c20c2223e1509fe54d169535e773e"
+        }
+      },
+      "contactSheet": "continuous-timeline-compare/1x1/en-contact-sheet.png",
+      "overlay": "continuous-timeline-compare/1x1/en-freeze-safe-overlay.png",
+      "audit": "continuous-timeline-compare/1x1/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.1307718261718946,
+        "minPixelContrast": 4.980175341218217,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.31070816186556927,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.06959587570677347,
+        "temporalStability": 0.9924645666386832
+      }
+    },
+    {
+      "shotId": "split-screen-compare",
+      "orientation": "16:9",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 26,
+          "path": "split-screen-compare/16x9/zh-entry.png",
+          "sha256": "sha256:4cfc456886d4efe0fb8726a467f1b76b79ff2cba28e627ed12c09f7d37828e8b"
+        },
+        "peak": {
+          "frame": 62,
+          "path": "split-screen-compare/16x9/zh-peak.png",
+          "sha256": "sha256:2750c008abd5fc264e06d370bd57aa48999634aa56230897d2f6b37848c250e8"
+        },
+        "freeze": {
+          "frame": 137,
+          "path": "split-screen-compare/16x9/zh-freeze.png",
+          "sha256": "sha256:1407cace549ee96ebc5538e4f07d443e8301d8534bd9b19d47df3cd0e3de0076"
+        }
+      },
+      "contactSheet": "split-screen-compare/16x9/zh-contact-sheet.png",
+      "overlay": "split-screen-compare/16x9/zh-freeze-safe-overlay.png",
+      "audit": "split-screen-compare/16x9/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.951875000000001,
+        "minPixelContrast": 4.839567411085608,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.21131462191358025,
+        "exportParityPixelsOver16": 0.000005304783950617284,
+        "layoutJumpScore": 0.04523585863577877,
+        "temporalStability": 0.9940570408974685
+      }
+    },
+    {
+      "shotId": "split-screen-compare",
+      "orientation": "16:9",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 26,
+          "path": "split-screen-compare/16x9/en-entry.png",
+          "sha256": "sha256:ed7c1ff5892d6a22520b03ad823878515cef4328ee21cdbbcc5664cc2f7b75a8"
+        },
+        "peak": {
+          "frame": 62,
+          "path": "split-screen-compare/16x9/en-peak.png",
+          "sha256": "sha256:c20dd417e3595dbc0535347a2e88c159003964b3520c0a031c87d6bb86083805"
+        },
+        "freeze": {
+          "frame": 137,
+          "path": "split-screen-compare/16x9/en-freeze.png",
+          "sha256": "sha256:a03454bf04238b6f14d4550acd55f780ecacc6fcdaf5acec5cb2cd526a717498"
+        }
+      },
+      "contactSheet": "split-screen-compare/16x9/en-contact-sheet.png",
+      "overlay": "split-screen-compare/16x9/en-freeze-safe-overlay.png",
+      "audit": "split-screen-compare/16x9/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.9493750000000887,
+        "minPixelContrast": 4.839567411085608,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.2105661651234568,
+        "exportParityPixelsOver16": 0.0000019290123456790124,
+        "layoutJumpScore": 0.04523585863577877,
+        "temporalStability": 0.9919499546375022
+      }
+    },
+    {
+      "shotId": "split-screen-compare",
+      "orientation": "9:16",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 26,
+          "path": "split-screen-compare/9x16/zh-entry.png",
+          "sha256": "sha256:ee305d673f911164351aa41bfa830280f03c677124548b9b397b2b7dd9150562"
+        },
+        "peak": {
+          "frame": 62,
+          "path": "split-screen-compare/9x16/zh-peak.png",
+          "sha256": "sha256:95d8d46d10dbb3249df1c28d8c6faeb89ef606ee1aaaf33e6e6b8c120961d7b2"
+        },
+        "freeze": {
+          "frame": 137,
+          "path": "split-screen-compare/9x16/zh-freeze.png",
+          "sha256": "sha256:0634a43c6cdd2ae77aa6a3d09f76ed4d5eff71d9bda98dfb594c6360067c642c"
+        }
+      },
+      "contactSheet": "split-screen-compare/9x16/zh-contact-sheet.png",
+      "overlay": "split-screen-compare/9x16/zh-freeze-safe-overlay.png",
+      "audit": "split-screen-compare/9x16/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 3.233743896484384,
+        "minPixelContrast": 4.839567411085608,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.20991801697530865,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.046925081721447715,
+        "temporalStability": 0.9952291439943038
+      }
+    },
+    {
+      "shotId": "split-screen-compare",
+      "orientation": "9:16",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 26,
+          "path": "split-screen-compare/9x16/en-entry.png",
+          "sha256": "sha256:8e6195c110d659e7f68d52a77349045389bc947702ec3ff11425ee1e524beb9f"
+        },
+        "peak": {
+          "frame": 62,
+          "path": "split-screen-compare/9x16/en-peak.png",
+          "sha256": "sha256:79593363f9deebac63baef1c7b041f0c6c19123b67283a75224d9593d7d6d409"
+        },
+        "freeze": {
+          "frame": 137,
+          "path": "split-screen-compare/9x16/en-freeze.png",
+          "sha256": "sha256:94057367b09370225e461c0ba64410c38f440259377a4e60bea6d3a42e880a1b"
+        }
+      },
+      "contactSheet": "split-screen-compare/9x16/en-contact-sheet.png",
+      "overlay": "split-screen-compare/9x16/en-freeze-safe-overlay.png",
+      "audit": "split-screen-compare/9x16/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 3.2324938964843,
+        "minPixelContrast": 4.839567411085608,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.20929494598765433,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.04732925748904159,
+        "temporalStability": 0.9935950157572476
+      }
+    },
+    {
+      "shotId": "split-screen-compare",
+      "orientation": "1:1",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 26,
+          "path": "split-screen-compare/1x1/zh-entry.png",
+          "sha256": "sha256:d139efc56d29d2acc7935a10776c73e7696abc5639d022cc22db3ae196c891f3"
+        },
+        "peak": {
+          "frame": 62,
+          "path": "split-screen-compare/1x1/zh-peak.png",
+          "sha256": "sha256:034afcfcff7e1ad8048b62d6f3780b8c6878831931c01935e63741ceeeb083cb"
+        },
+        "freeze": {
+          "frame": 137,
+          "path": "split-screen-compare/1x1/zh-freeze.png",
+          "sha256": "sha256:ad81502ee14253de9210db9212169ee88acf0c17d35dd6c02cca2afd8f9d5d12"
+        }
+      },
+      "contactSheet": "split-screen-compare/1x1/zh-contact-sheet.png",
+      "overlay": "split-screen-compare/1x1/zh-freeze-safe-overlay.png",
+      "audit": "split-screen-compare/1x1/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.9518688964843705,
+        "minPixelContrast": 4.839567411085608,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.23982253086419753,
+        "exportParityPixelsOver16": 0.000009430727023319617,
+        "layoutJumpScore": 0.0240673336823881,
+        "temporalStability": 0.9960130796900094
+      }
+    },
+    {
+      "shotId": "split-screen-compare",
+      "orientation": "1:1",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 26,
+          "path": "split-screen-compare/1x1/en-entry.png",
+          "sha256": "sha256:24bd09fa54117ff0155ed13902e9e8990679780e57a0e7f78cfe2354d65c62fb"
+        },
+        "peak": {
+          "frame": 62,
+          "path": "split-screen-compare/1x1/en-peak.png",
+          "sha256": "sha256:801f668b9c9708ed4d61caf5e672576d0b13dba890f8e5a3cee07f055b61f822"
+        },
+        "freeze": {
+          "frame": 137,
+          "path": "split-screen-compare/1x1/en-freeze.png",
+          "sha256": "sha256:47746aecc279659ae5174cae7cd9fa1c536ab6fd98ee6deb9f2773c7e783c04d"
+        }
+      },
+      "contactSheet": "split-screen-compare/1x1/en-contact-sheet.png",
+      "overlay": "split-screen-compare/1x1/en-freeze-safe-overlay.png",
+      "audit": "split-screen-compare/1x1/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.9493688964844296,
+        "minPixelContrast": 4.839567411085608,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.23864283264746228,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.0240673336823881,
+        "temporalStability": 0.9947172637189388
+      }
+    },
+    {
+      "shotId": "metric-evolution-card",
+      "orientation": "16:9",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 24,
+          "path": "metric-evolution-card/16x9/zh-entry.png",
+          "sha256": "sha256:bacc9e79f7404a7acdc005291cc598c93d8fd6adf4f0d162fedfabf4419c4cd5"
+        },
+        "peak": {
+          "frame": 57,
+          "path": "metric-evolution-card/16x9/zh-peak.png",
+          "sha256": "sha256:6c4369bf41fd44a070f34b6e2cce48b2d4bbf15c3d4c5cb9e71c13800925dc3f"
+        },
+        "freeze": {
+          "frame": 134,
+          "path": "metric-evolution-card/16x9/zh-freeze.png",
+          "sha256": "sha256:ade9418debb06cd3ffacd30dcec613e43301d1f01677d5cbb788e12c27c9d5b7"
+        }
+      },
+      "contactSheet": "metric-evolution-card/16x9/zh-contact-sheet.png",
+      "overlay": "metric-evolution-card/16x9/zh-freeze-safe-overlay.png",
+      "audit": "metric-evolution-card/16x9/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 6.293315429687482,
+        "minPixelContrast": 8.081900481928967,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.1065798611111111,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.07780829625511328,
+        "temporalStability": 0.9926179545629988
+      }
+    },
+    {
+      "shotId": "metric-evolution-card",
+      "orientation": "16:9",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 24,
+          "path": "metric-evolution-card/16x9/en-entry.png",
+          "sha256": "sha256:5bb345dfd35da09308cf54febf253a1cc01c2d36aabe2c22fb516992534c2712"
+        },
+        "peak": {
+          "frame": 57,
+          "path": "metric-evolution-card/16x9/en-peak.png",
+          "sha256": "sha256:0fbaa2a686d510596f98c6a40c8b908bf50c17aaf0da3396bfa91b167ffc8a25"
+        },
+        "freeze": {
+          "frame": 134,
+          "path": "metric-evolution-card/16x9/en-freeze.png",
+          "sha256": "sha256:4e61a26f3342207f2a19e4af7b73de22b9af8db39b90361d58526a7f1e3cb175"
+        }
+      },
+      "contactSheet": "metric-evolution-card/16x9/en-contact-sheet.png",
+      "overlay": "metric-evolution-card/16x9/en-freeze-safe-overlay.png",
+      "audit": "metric-evolution-card/16x9/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 6.293315429687482,
+        "minPixelContrast": 8.081900481928967,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.1065798611111111,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.07780829625511328,
+        "temporalStability": 0.9917651362038895
+      }
+    },
+    {
+      "shotId": "metric-evolution-card",
+      "orientation": "9:16",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 24,
+          "path": "metric-evolution-card/9x16/zh-entry.png",
+          "sha256": "sha256:e91d32c7a707db05a51c68c078e1b72add9a0c50a4d05cd27aab4299ab82bba9"
+        },
+        "peak": {
+          "frame": 57,
+          "path": "metric-evolution-card/9x16/zh-peak.png",
+          "sha256": "sha256:af93fb96075f9786fda50e1844fcb5d1137978d6b0357c4a4f9a453b6a21af26"
+        },
+        "freeze": {
+          "frame": 134,
+          "path": "metric-evolution-card/9x16/zh-freeze.png",
+          "sha256": "sha256:357fc4bf54d83610f436602ad23c9a996be1ce40c7d3a59dcc8e81bfff55b6b1"
+        }
+      },
+      "contactSheet": "metric-evolution-card/9x16/zh-contact-sheet.png",
+      "overlay": "metric-evolution-card/9x16/zh-freeze-safe-overlay.png",
+      "audit": "metric-evolution-card/9x16/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 5.6905517578125,
+        "minPixelContrast": 8.081900481928967,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.12627170138888888,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.056454194306724235,
+        "temporalStability": 0.9943228532606637
+      }
+    },
+    {
+      "shotId": "metric-evolution-card",
+      "orientation": "9:16",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 24,
+          "path": "metric-evolution-card/9x16/en-entry.png",
+          "sha256": "sha256:84197e4983bee4ff7d91009fd0b14e876d8a958efaf3fb85cb079c73509aa571"
+        },
+        "peak": {
+          "frame": 57,
+          "path": "metric-evolution-card/9x16/en-peak.png",
+          "sha256": "sha256:8207d3bfd0626ac9d681ba76d1b68f627eadc4a9b2983cfba58a412218e1f7b4"
+        },
+        "freeze": {
+          "frame": 134,
+          "path": "metric-evolution-card/9x16/en-freeze.png",
+          "sha256": "sha256:9a4b07ba4d3b1c5f76963b9e9300654ff7bcfde9e2aa6c9bdcb2e7bdebbb30ef"
+        }
+      },
+      "contactSheet": "metric-evolution-card/9x16/en-contact-sheet.png",
+      "overlay": "metric-evolution-card/9x16/en-freeze-safe-overlay.png",
+      "audit": "metric-evolution-card/9x16/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 5.6905517578125,
+        "minPixelContrast": 8.081900481928967,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.12627170138888888,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.056454194306724235,
+        "temporalStability": 0.9933864220886364
+      }
+    },
+    {
+      "shotId": "metric-evolution-card",
+      "orientation": "1:1",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 24,
+          "path": "metric-evolution-card/1x1/zh-entry.png",
+          "sha256": "sha256:2950929dbe5b8296e9269b9ccdd0275147cdc47ba2135b55da26bf10955d7917"
+        },
+        "peak": {
+          "frame": 57,
+          "path": "metric-evolution-card/1x1/zh-peak.png",
+          "sha256": "sha256:2234fd3644bec02b4b902d01eb750033134019bb2c9ba26641096e5c8dcb7f48"
+        },
+        "freeze": {
+          "frame": 134,
+          "path": "metric-evolution-card/1x1/zh-freeze.png",
+          "sha256": "sha256:16b5e9f6676f260f028efe42597f67fcc0b21b538b4dec6ab0ce67f19a4dcb6f"
+        }
+      },
+      "contactSheet": "metric-evolution-card/1x1/zh-contact-sheet.png",
+      "overlay": "metric-evolution-card/1x1/zh-freeze-safe-overlay.png",
+      "audit": "metric-evolution-card/1x1/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 5.0878173828125455,
+        "minPixelContrast": 8.081900481928967,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.0822119341563786,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.04122372535088632,
+        "temporalStability": 0.9956655199825509
+      }
+    },
+    {
+      "shotId": "metric-evolution-card",
+      "orientation": "1:1",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 24,
+          "path": "metric-evolution-card/1x1/en-entry.png",
+          "sha256": "sha256:68d9e84dbdb3fc2f439a7a812b25c21c69d29fb3ee747a2cfa8b549e2db6af76"
+        },
+        "peak": {
+          "frame": 57,
+          "path": "metric-evolution-card/1x1/en-peak.png",
+          "sha256": "sha256:c94a35f972ab1dc986817f29665a0627c486906f8f684bd54dbdb8adf0e062e0"
+        },
+        "freeze": {
+          "frame": 134,
+          "path": "metric-evolution-card/1x1/en-freeze.png",
+          "sha256": "sha256:1bc2feadd203a5dfdd1d7b1e4ccb74ddc5982e4c7d52fe9a8d632fb8a06c3580"
+        }
+      },
+      "contactSheet": "metric-evolution-card/1x1/en-contact-sheet.png",
+      "overlay": "metric-evolution-card/1x1/en-freeze-safe-overlay.png",
+      "audit": "metric-evolution-card/1x1/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 5.0878173828125455,
+        "minPixelContrast": 8.081900481928967,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.0822119341563786,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.04122372535088632,
+        "temporalStability": 0.9948103511395623
+      }
+    },
+    {
+      "shotId": "key-data-checklist",
+      "orientation": "16:9",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 27,
+          "path": "key-data-checklist/16x9/zh-entry.png",
+          "sha256": "sha256:5325bb3d05a8162b429ad6e18e793272a62b217ca579315bc0896dc54068ebc8"
+        },
+        "peak": {
+          "frame": 75,
+          "path": "key-data-checklist/16x9/zh-peak.png",
+          "sha256": "sha256:4918fdd09c4beca5ddc282c3337b2529a4a86ec9151a82b8c7ed35ad1277f515"
+        },
+        "freeze": {
+          "frame": 155,
+          "path": "key-data-checklist/16x9/zh-freeze.png",
+          "sha256": "sha256:4b2911181a20b2e23d16a70ebab687f352443541d8e5a85ec44af5e1cc241cb4"
+        }
+      },
+      "contactSheet": "key-data-checklist/16x9/zh-contact-sheet.png",
+      "overlay": "key-data-checklist/16x9/zh-freeze-safe-overlay.png",
+      "audit": "key-data-checklist/16x9/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.262328945312447,
+        "minPixelContrast": 5.942713842474596,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.07080295138888888,
+        "exportParityPixelsOver16": 0.000003375771604938272,
+        "layoutJumpScore": 0.026475555555555565,
+        "temporalStability": 0.9951470285142556
+      }
+    },
+    {
+      "shotId": "key-data-checklist",
+      "orientation": "16:9",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 27,
+          "path": "key-data-checklist/16x9/en-entry.png",
+          "sha256": "sha256:5450e7bb599c8fae0e5ca28d98d4a1311bbe5806af8fb198ea0796c732b016e1"
+        },
+        "peak": {
+          "frame": 75,
+          "path": "key-data-checklist/16x9/en-peak.png",
+          "sha256": "sha256:2c46f30f1edc79192871c1abee88bdb57ce6ed39c1c949a35d213bafdb9de580"
+        },
+        "freeze": {
+          "frame": 155,
+          "path": "key-data-checklist/16x9/en-freeze.png",
+          "sha256": "sha256:670661ade75e000cf3412b4617d6254da24d9499c437ede98f4a4be72d2a34a5"
+        }
+      },
+      "contactSheet": "key-data-checklist/16x9/en-contact-sheet.png",
+      "overlay": "key-data-checklist/16x9/en-freeze-safe-overlay.png",
+      "audit": "key-data-checklist/16x9/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.7240250000002106,
+        "minPixelContrast": 5.942713842474596,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.06954137731481481,
+        "exportParityPixelsOver16": 0.0000019290123456790124,
+        "layoutJumpScore": 0.019856666666666665,
+        "temporalStability": 0.9930697600115882
+      }
+    },
+    {
+      "shotId": "key-data-checklist",
+      "orientation": "9:16",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 27,
+          "path": "key-data-checklist/9x16/zh-entry.png",
+          "sha256": "sha256:aef5f954b4abac38057494798fd5630a1a64de30f6ec00d9a73862c161b2f625"
+        },
+        "peak": {
+          "frame": 75,
+          "path": "key-data-checklist/9x16/zh-peak.png",
+          "sha256": "sha256:e15fe7eef282f9982081d4f705f04d98e25a280f2cc24398ff35af397e21dc1d"
+        },
+        "freeze": {
+          "frame": 155,
+          "path": "key-data-checklist/9x16/zh-freeze.png",
+          "sha256": "sha256:889c6591b023e9bbca7532aa9692aaada30bae52cff9161481981adb5be63007"
+        }
+      },
+      "contactSheet": "key-data-checklist/9x16/zh-contact-sheet.png",
+      "overlay": "key-data-checklist/9x16/zh-freeze-safe-overlay.png",
+      "audit": "key-data-checklist/9x16/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.0887170410156273,
+        "minPixelContrast": 6.0644374728816555,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.10307484567901234,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.028997037037037036,
+        "temporalStability": 0.9942211596425867
+      }
+    },
+    {
+      "shotId": "key-data-checklist",
+      "orientation": "9:16",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 27,
+          "path": "key-data-checklist/9x16/en-entry.png",
+          "sha256": "sha256:1d605c660472bfe1f9dc8187d4b3653c9f76220ba6ac8bb7552c772573de0adf"
+        },
+        "peak": {
+          "frame": 75,
+          "path": "key-data-checklist/9x16/en-peak.png",
+          "sha256": "sha256:08cc77dcedca934d196612f68df0c60b3fc6a9fea876f6506cefd357bc5edb08"
+        },
+        "freeze": {
+          "frame": 155,
+          "path": "key-data-checklist/9x16/en-freeze.png",
+          "sha256": "sha256:b470c9882ffe89cb57ff33d381bf9cfa0443501b66a80b170e3d4298ea26f4e9"
+        }
+      },
+      "contactSheet": "key-data-checklist/9x16/en-contact-sheet.png",
+      "overlay": "key-data-checklist/9x16/en-freeze-safe-overlay.png",
+      "audit": "key-data-checklist/9x16/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.9529515258780066,
+        "minPixelContrast": 6.030856370779276,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.1105078125,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.026318992410513904,
+        "temporalStability": 0.9919455273409847
+      }
+    },
+    {
+      "shotId": "key-data-checklist",
+      "orientation": "1:1",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 27,
+          "path": "key-data-checklist/1x1/zh-entry.png",
+          "sha256": "sha256:3f9905316b0692dddf4323e3bd28dfee7e7c54003e6219cbf57475a88999bcda"
+        },
+        "peak": {
+          "frame": 75,
+          "path": "key-data-checklist/1x1/zh-peak.png",
+          "sha256": "sha256:50a4447f2b179e48be6e9292726381f2cecf14b3170887169b1a05a2ea608603"
+        },
+        "freeze": {
+          "frame": 155,
+          "path": "key-data-checklist/1x1/zh-freeze.png",
+          "sha256": "sha256:9e918cb4736b0803ac046faa0d1b598835c583b1e598afbbca43ad4e79c08075"
+        }
+      },
+      "contactSheet": "key-data-checklist/1x1/zh-contact-sheet.png",
+      "overlay": "key-data-checklist/1x1/zh-freeze-safe-overlay.png",
+      "audit": "key-data-checklist/1x1/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.8697521972656546,
+        "minPixelContrast": 5.93765626902641,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.10056069958847737,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.026475555555555537,
+        "temporalStability": 0.9959253118746337
+      }
+    },
+    {
+      "shotId": "key-data-checklist",
+      "orientation": "1:1",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 27,
+          "path": "key-data-checklist/1x1/en-entry.png",
+          "sha256": "sha256:1a9d87acabfce6d5af2ace2993017fbc7c815f3316322263dd24641521bea2e8"
+        },
+        "peak": {
+          "frame": 75,
+          "path": "key-data-checklist/1x1/en-peak.png",
+          "sha256": "sha256:fb24d4ebbea3b1f90dc426a6e9c172ebaf9995c655b05e4a1b5103856dfd53cb"
+        },
+        "freeze": {
+          "frame": 155,
+          "path": "key-data-checklist/1x1/en-freeze.png",
+          "sha256": "sha256:0faf1783e1c09c9757afd6153e671c99493e8e8609fd79180774dd7c6d524c13"
+        }
+      },
+      "contactSheet": "key-data-checklist/1x1/en-contact-sheet.png",
+      "overlay": "key-data-checklist/1x1/en-freeze-safe-overlay.png",
+      "audit": "key-data-checklist/1x1/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.7240265258791396,
+        "minPixelContrast": 5.93765626902641,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.09969650205761317,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.019856666666666772,
+        "temporalStability": 0.9941774303969899
+      }
+    },
+    {
+      "shotId": "chapter-transition-band",
+      "orientation": "16:9",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 12,
+          "path": "chapter-transition-band/16x9/zh-entry.png",
+          "sha256": "sha256:914c9c997d6b2118f122382d319605dc6696f9c8217852bcfac66867575681ae"
+        },
+        "peak": {
+          "frame": 31,
+          "path": "chapter-transition-band/16x9/zh-peak.png",
+          "sha256": "sha256:116a193c35f53c57f358b1f85450ee48410ce207841494202cf32a8e2fffd6f7"
+        },
+        "freeze": {
+          "frame": 89,
+          "path": "chapter-transition-band/16x9/zh-freeze.png",
+          "sha256": "sha256:cf981ab81e7d97918d1d16974226c481363c207a862c6890d2a5f39ada9b1508"
+        }
+      },
+      "contactSheet": "chapter-transition-band/16x9/zh-contact-sheet.png",
+      "overlay": "chapter-transition-band/16x9/zh-freeze-safe-overlay.png",
+      "audit": "chapter-transition-band/16x9/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.9463439941406477,
+        "minPixelContrast": 5.376134571421068,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.20365403163580248,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.08161071473741074,
+        "temporalStability": 0.9525126138859691
+      }
+    },
+    {
+      "shotId": "chapter-transition-band",
+      "orientation": "16:9",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 12,
+          "path": "chapter-transition-band/16x9/en-entry.png",
+          "sha256": "sha256:914c9c997d6b2118f122382d319605dc6696f9c8217852bcfac66867575681ae"
+        },
+        "peak": {
+          "frame": 31,
+          "path": "chapter-transition-band/16x9/en-peak.png",
+          "sha256": "sha256:59cfcffb0a5c7f8bf93c57ea835a2081f55ec2adb44b806dd3f4691f2caace7c"
+        },
+        "freeze": {
+          "frame": 89,
+          "path": "chapter-transition-band/16x9/en-freeze.png",
+          "sha256": "sha256:c1027b17f33edb02d5452e1b4ca5b53aa64473a204bcd4c69c56a2fa9780a16d"
+        }
+      },
+      "contactSheet": "chapter-transition-band/16x9/en-contact-sheet.png",
+      "overlay": "chapter-transition-band/16x9/en-freeze-safe-overlay.png",
+      "audit": "chapter-transition-band/16x9/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.9463439941406477,
+        "minPixelContrast": 5.376134571421068,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.20365403163580248,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.08161071473741074,
+        "temporalStability": 0.9525126138859691
+      }
+    },
+    {
+      "shotId": "chapter-transition-band",
+      "orientation": "9:16",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 12,
+          "path": "chapter-transition-band/9x16/zh-entry.png",
+          "sha256": "sha256:5fe580fdf1d014974bf8d3189dab11a8addb2ab2d9276a56923c58ab61d9c969"
+        },
+        "peak": {
+          "frame": 31,
+          "path": "chapter-transition-band/9x16/zh-peak.png",
+          "sha256": "sha256:604a8115056d4a72099683807de8cf4e74ed2fdc3744c8d092ad4cf25409f2ab"
+        },
+        "freeze": {
+          "frame": 89,
+          "path": "chapter-transition-band/9x16/zh-freeze.png",
+          "sha256": "sha256:3ced4dd755324ec6fbb4e9e5a0106eea1757e723d4e2bbad76f01b66299ac5bb"
+        }
+      },
+      "contactSheet": "chapter-transition-band/9x16/zh-contact-sheet.png",
+      "overlay": "chapter-transition-band/9x16/zh-freeze-safe-overlay.png",
+      "audit": "chapter-transition-band/9x16/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 3.2231188964843795,
+        "minPixelContrast": 5.376134571421068,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.22000434027777777,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.038203931216528375,
+        "temporalStability": 0.9763306363116611
+      }
+    },
+    {
+      "shotId": "chapter-transition-band",
+      "orientation": "9:16",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 12,
+          "path": "chapter-transition-band/9x16/en-entry.png",
+          "sha256": "sha256:5fe580fdf1d014974bf8d3189dab11a8addb2ab2d9276a56923c58ab61d9c969"
+        },
+        "peak": {
+          "frame": 31,
+          "path": "chapter-transition-band/9x16/en-peak.png",
+          "sha256": "sha256:cc534850db80a8ab742710895a160f41e5861da358898fc7a4a084b163515fcb"
+        },
+        "freeze": {
+          "frame": 89,
+          "path": "chapter-transition-band/9x16/en-freeze.png",
+          "sha256": "sha256:8ed17508b0024d3e2b6210b5014643f182dd91ff724fd2903967eb280c2f4250"
+        }
+      },
+      "contactSheet": "chapter-transition-band/9x16/en-contact-sheet.png",
+      "overlay": "chapter-transition-band/9x16/en-freeze-safe-overlay.png",
+      "audit": "chapter-transition-band/9x16/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 3.2231188964843795,
+        "minPixelContrast": 5.376134571421068,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.22000434027777777,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.038203931216528375,
+        "temporalStability": 0.9763306363116611
+      }
+    },
+    {
+      "shotId": "chapter-transition-band",
+      "orientation": "1:1",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 12,
+          "path": "chapter-transition-band/1x1/zh-entry.png",
+          "sha256": "sha256:cda276af66c02ed422f442310add430939adda450eb2ff0b0f13ccbbd2e52b15"
+        },
+        "peak": {
+          "frame": 31,
+          "path": "chapter-transition-band/1x1/zh-peak.png",
+          "sha256": "sha256:faabddc0d087e9b65c6a6b3f44c938b06660cf15326e15749c47760a00ff5bab"
+        },
+        "freeze": {
+          "frame": 89,
+          "path": "chapter-transition-band/1x1/zh-freeze.png",
+          "sha256": "sha256:68f4088615395058d36d15228095fea8834da88b6c24ad021366daad074775c8"
+        }
+      },
+      "contactSheet": "chapter-transition-band/1x1/zh-contact-sheet.png",
+      "overlay": "chapter-transition-band/1x1/zh-freeze-safe-overlay.png",
+      "audit": "chapter-transition-band/1x1/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.9465234375001046,
+        "minPixelContrast": 5.376134571421068,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.23050068587105624,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.0382038261620877,
+        "temporalStability": 0.9734243029594052
+      }
+    },
+    {
+      "shotId": "chapter-transition-band",
+      "orientation": "1:1",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 12,
+          "path": "chapter-transition-band/1x1/en-entry.png",
+          "sha256": "sha256:cda276af66c02ed422f442310add430939adda450eb2ff0b0f13ccbbd2e52b15"
+        },
+        "peak": {
+          "frame": 31,
+          "path": "chapter-transition-band/1x1/en-peak.png",
+          "sha256": "sha256:e9fe7f1a714809e5b9d7f976eeef5d3cb089cdfec715f14e90bf5f589c6b756b"
+        },
+        "freeze": {
+          "frame": 89,
+          "path": "chapter-transition-band/1x1/en-freeze.png",
+          "sha256": "sha256:eb979e6c136bc0de1bb6ee683026b2724e5e450b0ca96d9431983ccf4726cb5b"
+        }
+      },
+      "contactSheet": "chapter-transition-band/1x1/en-contact-sheet.png",
+      "overlay": "chapter-transition-band/1x1/en-freeze-safe-overlay.png",
+      "audit": "chapter-transition-band/1x1/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.9465234375001046,
+        "minPixelContrast": 5.376134571421068,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.23050068587105624,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.0382038261620877,
+        "temporalStability": 0.9734244846555461
+      }
+    },
+    {
+      "shotId": "aroll-smart-callout",
+      "orientation": "16:9",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 28,
+          "path": "aroll-smart-callout/16x9/zh-entry.png",
+          "sha256": "sha256:c1ea721c62d66db1ddfed96a81098d8e4f7198b88186062a79044f5c4f2ffca3"
+        },
+        "peak": {
+          "frame": 68,
+          "path": "aroll-smart-callout/16x9/zh-peak.png",
+          "sha256": "sha256:60c687d2736ee159cede77d99e3ca802b05dccf923c3fc61cac480c67c069972"
+        },
+        "freeze": {
+          "frame": 134,
+          "path": "aroll-smart-callout/16x9/zh-freeze.png",
+          "sha256": "sha256:9739f0481482aa14c5447a4913780d0c740471deeff84a2d74a267628d4c5339"
+        }
+      },
+      "contactSheet": "aroll-smart-callout/16x9/zh-contact-sheet.png",
+      "overlay": "aroll-smart-callout/16x9/zh-freeze-safe-overlay.png",
+      "audit": "aroll-smart-callout/16x9/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.6956494140627,
+        "minPixelContrast": 9.898575474218474,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.018315292633476622,
+        "temporalStability": 0.9981435400518851
+      }
+    },
+    {
+      "shotId": "aroll-smart-callout",
+      "orientation": "16:9",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 28,
+          "path": "aroll-smart-callout/16x9/en-entry.png",
+          "sha256": "sha256:c1ea721c62d66db1ddfed96a81098d8e4f7198b88186062a79044f5c4f2ffca3"
+        },
+        "peak": {
+          "frame": 68,
+          "path": "aroll-smart-callout/16x9/en-peak.png",
+          "sha256": "sha256:46744079e35ab85edaa50565aeee9af9e77dc491378e53f2e7a1d32517dccf5c"
+        },
+        "freeze": {
+          "frame": 134,
+          "path": "aroll-smart-callout/16x9/en-freeze.png",
+          "sha256": "sha256:40acd7fd891b30e5f317f076da55801dd6d1ad2cff7661f11c3a3c1f9b23416d"
+        }
+      },
+      "contactSheet": "aroll-smart-callout/16x9/en-contact-sheet.png",
+      "overlay": "aroll-smart-callout/16x9/en-freeze-safe-overlay.png",
+      "audit": "aroll-smart-callout/16x9/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.9406494140628183,
+        "minPixelContrast": 9.898575474218474,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.01451111126174251,
+        "temporalStability": 0.9979206810897711
+      }
+    },
+    {
+      "shotId": "aroll-smart-callout",
+      "orientation": "9:16",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 28,
+          "path": "aroll-smart-callout/9x16/zh-entry.png",
+          "sha256": "sha256:86cb0937db7788cffd2082ebafaaabd7dabaec1141daa2a58bd405d593a98af7"
+        },
+        "peak": {
+          "frame": 68,
+          "path": "aroll-smart-callout/9x16/zh-peak.png",
+          "sha256": "sha256:ab305a9de530835d62191881a7bf49765624e5d9aa329382d7cc24096cb3e6c0"
+        },
+        "freeze": {
+          "frame": 134,
+          "path": "aroll-smart-callout/9x16/zh-freeze.png",
+          "sha256": "sha256:675682aaa3e1dbc818c9e28fdd01ea2dc0c8ad23ea2cb924442aea1c613dcf12"
+        }
+      },
+      "contactSheet": "aroll-smart-callout/9x16/zh-contact-sheet.png",
+      "overlay": "aroll-smart-callout/9x16/zh-freeze-safe-overlay.png",
+      "audit": "aroll-smart-callout/9x16/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.855600585937509,
+        "minPixelContrast": 9.832461049951807,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.02005603337421736,
+        "temporalStability": 0.9979682130618391
+      }
+    },
+    {
+      "shotId": "aroll-smart-callout",
+      "orientation": "9:16",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 28,
+          "path": "aroll-smart-callout/9x16/en-entry.png",
+          "sha256": "sha256:86cb0937db7788cffd2082ebafaaabd7dabaec1141daa2a58bd405d593a98af7"
+        },
+        "peak": {
+          "frame": 68,
+          "path": "aroll-smart-callout/9x16/en-peak.png",
+          "sha256": "sha256:ae027d6334e495623c268e198292109336d5e7dd2b8d647da9f3aaaa44b11781"
+        },
+        "freeze": {
+          "frame": 134,
+          "path": "aroll-smart-callout/9x16/en-freeze.png",
+          "sha256": "sha256:24a4ef9e6886cab2bedf75e42228c9826e1907e4cdacfb8c932d37265969318e"
+        }
+      },
+      "contactSheet": "aroll-smart-callout/9x16/en-contact-sheet.png",
+      "overlay": "aroll-smart-callout/9x16/en-freeze-safe-overlay.png",
+      "audit": "aroll-smart-callout/9x16/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 3.2281005859374545,
+        "minPixelContrast": 9.832461049951807,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.015881481632113004,
+        "temporalStability": 0.9979520403401336
+      }
+    },
+    {
+      "shotId": "aroll-smart-callout",
+      "orientation": "1:1",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 28,
+          "path": "aroll-smart-callout/1x1/zh-entry.png",
+          "sha256": "sha256:66606b847f1945c789502f218dcbe5ffab904cf3677de6d7bb4592e17f4db5ca"
+        },
+        "peak": {
+          "frame": 68,
+          "path": "aroll-smart-callout/1x1/zh-peak.png",
+          "sha256": "sha256:26d06fdada72a0bc18f6ba8cbca14364ebe93a6ac8f365672b502da364aaad5d"
+        },
+        "freeze": {
+          "frame": 134,
+          "path": "aroll-smart-callout/1x1/zh-freeze.png",
+          "sha256": "sha256:493d9f23210461c7febeb85f29ddefc6555f16df61b8c923ff714723bfa6eff9"
+        }
+      },
+      "contactSheet": "aroll-smart-callout/1x1/zh-contact-sheet.png",
+      "overlay": "aroll-smart-callout/1x1/zh-freeze-safe-overlay.png",
+      "audit": "aroll-smart-callout/1x1/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.695600585937541,
+        "minPixelContrast": 9.832461049951807,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.018315292633476622,
+        "temporalStability": 0.9981437364537801
+      }
+    },
+    {
+      "shotId": "aroll-smart-callout",
+      "orientation": "1:1",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 28,
+          "path": "aroll-smart-callout/1x1/en-entry.png",
+          "sha256": "sha256:66606b847f1945c789502f218dcbe5ffab904cf3677de6d7bb4592e17f4db5ca"
+        },
+        "peak": {
+          "frame": 68,
+          "path": "aroll-smart-callout/1x1/en-peak.png",
+          "sha256": "sha256:e1fb864677b5805f6f68cd6e5dc1e1aa110ba59b8cbeff3c2aab8593637c754a"
+        },
+        "freeze": {
+          "frame": 134,
+          "path": "aroll-smart-callout/1x1/en-freeze.png",
+          "sha256": "sha256:236b5cf58fc4aa67ddb3978ae23898e2c999e997e958b0897653188742509d04"
+        }
+      },
+      "contactSheet": "aroll-smart-callout/1x1/en-contact-sheet.png",
+      "overlay": "aroll-smart-callout/1x1/en-freeze-safe-overlay.png",
+      "audit": "aroll-smart-callout/1x1/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.9406005859375455,
+        "minPixelContrast": 9.832461049951807,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.014511111261742616,
+        "temporalStability": 0.9979208774916661
+      }
+    },
+    {
+      "shotId": "speaker-lower-third",
+      "orientation": "16:9",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 21,
+          "path": "speaker-lower-third/16x9/zh-entry.png",
+          "sha256": "sha256:4868c987314145e96c28c901551fcec961487e758cf7d7a65090b14d13f92ce2"
+        },
+        "peak": {
+          "frame": 47,
+          "path": "speaker-lower-third/16x9/zh-peak.png",
+          "sha256": "sha256:62cb9744cd08a2581b3361edc4d967ed4aa364cf9aaff0de849ae15740e55bdc"
+        },
+        "freeze": {
+          "frame": 119,
+          "path": "speaker-lower-third/16x9/zh-freeze.png",
+          "sha256": "sha256:885db94a15e22bf70f9b169e6fb2e65bec158e80a6987f5980e767e50578a57f"
+        }
+      },
+      "contactSheet": "speaker-lower-third/16x9/zh-contact-sheet.png",
+      "overlay": "speaker-lower-third/16x9/zh-freeze-safe-overlay.png",
+      "audit": "speaker-lower-third/16x9/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.271250000000009,
+        "minPixelContrast": 9.157965861004904,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.10192475746069986,
+        "temporalStability": 0.9868151030647877
+      }
+    },
+    {
+      "shotId": "speaker-lower-third",
+      "orientation": "16:9",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 21,
+          "path": "speaker-lower-third/16x9/en-entry.png",
+          "sha256": "sha256:ea9ce9b44e93a88effae0908c36ed2118e077dc3df097ad38188f130a5bae9b0"
+        },
+        "peak": {
+          "frame": 47,
+          "path": "speaker-lower-third/16x9/en-peak.png",
+          "sha256": "sha256:235d6ddf9c7d279d7e75d48804b83374306ddd2aba84e75e0468f205dd8e0e81"
+        },
+        "freeze": {
+          "frame": 119,
+          "path": "speaker-lower-third/16x9/en-freeze.png",
+          "sha256": "sha256:74e45252bda6297cc8dc8df00780f42bd610158de030d22685254b18339704e2"
+        }
+      },
+      "contactSheet": "speaker-lower-third/16x9/en-contact-sheet.png",
+      "overlay": "speaker-lower-third/16x9/en-freeze-safe-overlay.png",
+      "audit": "speaker-lower-third/16x9/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.100009765625032,
+        "minPixelContrast": 9.139274473624852,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.1022735732284398,
+        "temporalStability": 0.9852537343275818
+      }
+    },
+    {
+      "shotId": "speaker-lower-third",
+      "orientation": "9:16",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 21,
+          "path": "speaker-lower-third/9x16/zh-entry.png",
+          "sha256": "sha256:e3b9e070fe003e2abb6fbe2703f6c62a1a6457c599d79fac890ec3abe0e30cd4"
+        },
+        "peak": {
+          "frame": 47,
+          "path": "speaker-lower-third/9x16/zh-peak.png",
+          "sha256": "sha256:fe1cb6c47b18ce35618d084f473835b60c8e7b2a4d435fc4a6550ca3e66285d0"
+        },
+        "freeze": {
+          "frame": 119,
+          "path": "speaker-lower-third/9x16/zh-freeze.png",
+          "sha256": "sha256:1a07989d31634e3faba470cab6d222dcff47c7ca71359bd54b194c059b9380fa"
+        }
+      },
+      "contactSheet": "speaker-lower-third/9x16/zh-contact-sheet.png",
+      "overlay": "speaker-lower-third/9x16/zh-freeze-safe-overlay.png",
+      "audit": "speaker-lower-third/9x16/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.3856188964843454,
+        "minPixelContrast": 9.054162557188318,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.09931317440993138,
+        "temporalStability": 0.9896138040593455
+      }
+    },
+    {
+      "shotId": "speaker-lower-third",
+      "orientation": "9:16",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 21,
+          "path": "speaker-lower-third/9x16/en-entry.png",
+          "sha256": "sha256:4f64e6f1d5721717c884fa75b6e92c49da9bf9a63d545a68a82c3204fb5a658d"
+        },
+        "peak": {
+          "frame": 47,
+          "path": "speaker-lower-third/9x16/en-peak.png",
+          "sha256": "sha256:987970ec54b578e87c5c4198a863ab61eac2530f5a8e0da144a3886e38cffd10"
+        },
+        "freeze": {
+          "frame": 119,
+          "path": "speaker-lower-third/9x16/en-freeze.png",
+          "sha256": "sha256:93de39fa8c62fc921f080b944c9d607da3d9e5b004b569210f7925a034e415b3"
+        }
+      },
+      "contactSheet": "speaker-lower-third/9x16/en-contact-sheet.png",
+      "overlay": "speaker-lower-third/9x16/en-freeze-safe-overlay.png",
+      "audit": "speaker-lower-third/9x16/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.300029296874982,
+        "minPixelContrast": 9.129851906707133,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.10016426918103823,
+        "temporalStability": 0.9884156459278102
+      }
+    },
+    {
+      "shotId": "speaker-lower-third",
+      "orientation": "1:1",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 21,
+          "path": "speaker-lower-third/1x1/zh-entry.png",
+          "sha256": "sha256:7ba0c3d11713446809e35c2adc97b08149f925ba7f20fc3d7dbf902fa119a0eb"
+        },
+        "peak": {
+          "frame": 47,
+          "path": "speaker-lower-third/1x1/zh-peak.png",
+          "sha256": "sha256:b523ab28e6f1d1338eaa6914ee5d11c3384ab57fa05f82bd28e7dcd5b107bfa8"
+        },
+        "freeze": {
+          "frame": 119,
+          "path": "speaker-lower-third/1x1/zh-freeze.png",
+          "sha256": "sha256:de73f299cbe14effdb91c716eaca753ba2dce6097d3336b86bb74dc03d8227c1"
+        }
+      },
+      "contactSheet": "speaker-lower-third/1x1/zh-contact-sheet.png",
+      "overlay": "speaker-lower-third/1x1/zh-freeze-safe-overlay.png",
+      "audit": "speaker-lower-third/1x1/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.2712438964843784,
+        "minPixelContrast": 9.054162557188318,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.0940729971974124,
+        "temporalStability": 0.9915547444747627
+      }
+    },
+    {
+      "shotId": "speaker-lower-third",
+      "orientation": "1:1",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 21,
+          "path": "speaker-lower-third/1x1/en-entry.png",
+          "sha256": "sha256:310064fc2064be41536881943bc6a0a9e119522fb633140a319f2e547b304c9e"
+        },
+        "peak": {
+          "frame": 47,
+          "path": "speaker-lower-third/1x1/en-peak.png",
+          "sha256": "sha256:99845808ab2b869dfa1e90b3c4052d6ebf7d07c14ffeda333ad6b8b5a92f79ea"
+        },
+        "freeze": {
+          "frame": 119,
+          "path": "speaker-lower-third/1x1/en-freeze.png",
+          "sha256": "sha256:948de8bcb94883c0bd21d829c1d85eeb333023cf3930f3d2c386d7ebce7007d0"
+        }
+      },
+      "contactSheet": "speaker-lower-third/1x1/en-contact-sheet.png",
+      "overlay": "speaker-lower-third/1x1/en-freeze-safe-overlay.png",
+      "audit": "speaker-lower-third/1x1/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.1000341796875546,
+        "minPixelContrast": 9.148504733086313,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.0948057224761947,
+        "temporalStability": 0.99060927570074
+      }
+    },
+    {
+      "shotId": "hero-closing-frame",
+      "orientation": "16:9",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 21,
+          "path": "hero-closing-frame/16x9/zh-entry.png",
+          "sha256": "sha256:88f62111dd152d2463a115729896c23c08277627c26b590d4c54febb4a50bc1f"
+        },
+        "peak": {
+          "frame": 53,
+          "path": "hero-closing-frame/16x9/zh-peak.png",
+          "sha256": "sha256:e7de4b80e8b5a080f679d54b8a8c36919e7d240898dd7c4d603fa6805ec76bee"
+        },
+        "freeze": {
+          "frame": 119,
+          "path": "hero-closing-frame/16x9/zh-freeze.png",
+          "sha256": "sha256:024830734c3c4f81b2a48c5174a181e12c7d948373737d5906e2064bc50fa411"
+        }
+      },
+      "contactSheet": "hero-closing-frame/16x9/zh-contact-sheet.png",
+      "overlay": "hero-closing-frame/16x9/zh-freeze-safe-overlay.png",
+      "audit": "hero-closing-frame/16x9/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.956392086815754,
+        "minPixelContrast": 7.969365218257178,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.2984895833333333,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.03115285285878618,
+        "temporalStability": 0.9872877772478552
+      }
+    },
+    {
+      "shotId": "hero-closing-frame",
+      "orientation": "16:9",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 21,
+          "path": "hero-closing-frame/16x9/en-entry.png",
+          "sha256": "sha256:2de06963c504b69edec1c68fffd56a767376afc87e4374ce2f23e5cdd39f8fcc"
+        },
+        "peak": {
+          "frame": 53,
+          "path": "hero-closing-frame/16x9/en-peak.png",
+          "sha256": "sha256:7f2dafb3a20a6db79ee8df61a2627355893e4767d34a915702fadc27d7c17bad"
+        },
+        "freeze": {
+          "frame": 119,
+          "path": "hero-closing-frame/16x9/en-freeze.png",
+          "sha256": "sha256:f90b9ba67a868465f1e77d5df43163e144748084065d96ed8466b1b418c61511"
+        }
+      },
+      "contactSheet": "hero-closing-frame/16x9/en-contact-sheet.png",
+      "overlay": "hero-closing-frame/16x9/en-freeze-safe-overlay.png",
+      "audit": "hero-closing-frame/16x9/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.956392086815754,
+        "minPixelContrast": 8.152460096486042,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.2957200038580247,
+        "exportParityPixelsOver16": 9.645061728395062e-7,
+        "layoutJumpScore": 0.037003462641272716,
+        "temporalStability": 0.9880602534885058
+      }
+    },
+    {
+      "shotId": "hero-closing-frame",
+      "orientation": "9:16",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 21,
+          "path": "hero-closing-frame/9x16/zh-entry.png",
+          "sha256": "sha256:b1f2833e70a3b18563a136ce0c62ca27ffc4d2d15b4c639558c06a5b4a144b2b"
+        },
+        "peak": {
+          "frame": 53,
+          "path": "hero-closing-frame/9x16/zh-peak.png",
+          "sha256": "sha256:e676e3c32f6fa8ec2d67a2e9dd5f9b7bfaf68e532cd7851a8475db11654515e0"
+        },
+        "freeze": {
+          "frame": 119,
+          "path": "hero-closing-frame/9x16/zh-freeze.png",
+          "sha256": "sha256:743c657e03434ac8b71a6a94e8e5630e3445c1c83eafffa223c98713dff285bf"
+        }
+      },
+      "contactSheet": "hero-closing-frame/9x16/zh-contact-sheet.png",
+      "overlay": "hero-closing-frame/9x16/zh-freeze-safe-overlay.png",
+      "audit": "hero-closing-frame/9x16/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 3.2414830547018028,
+        "minPixelContrast": 8.247293588672587,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.3008733603395062,
+        "exportParityPixelsOver16": 0.0000014467592592592592,
+        "layoutJumpScore": 0.04367404424933507,
+        "temporalStability": 0.9866345577424248
+      }
+    },
+    {
+      "shotId": "hero-closing-frame",
+      "orientation": "9:16",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 21,
+          "path": "hero-closing-frame/9x16/en-entry.png",
+          "sha256": "sha256:1694706b3711e8ae1c657afd4c2b83a382067a3c9d36cd6c51d972be14d6f88b"
+        },
+        "peak": {
+          "frame": 53,
+          "path": "hero-closing-frame/9x16/en-peak.png",
+          "sha256": "sha256:62b764f4519b78bc44b638588d8405fb3553d9e24597e5d3868a6b84210f6cc9"
+        },
+        "freeze": {
+          "frame": 119,
+          "path": "hero-closing-frame/9x16/en-freeze.png",
+          "sha256": "sha256:139a21c14190c54bb81eaaa952d00afe88f1de7ed7b73a0f0a1325a707497d34"
+        }
+      },
+      "contactSheet": "hero-closing-frame/9x16/en-contact-sheet.png",
+      "overlay": "hero-closing-frame/9x16/en-freeze-safe-overlay.png",
+      "audit": "hero-closing-frame/9x16/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 3.2414830547018028,
+        "minPixelContrast": 8.237178892427337,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.29961757330246913,
+        "exportParityPixelsOver16": 0.00000771604938271605,
+        "layoutJumpScore": 0.04180442790011069,
+        "temporalStability": 0.9868963298165397
+      }
+    },
+    {
+      "shotId": "hero-closing-frame",
+      "orientation": "1:1",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 21,
+          "path": "hero-closing-frame/1x1/zh-entry.png",
+          "sha256": "sha256:f0af0b29d78ef710d79b33c2c8542f2305870098bd15c0764a8924142e18072c"
+        },
+        "peak": {
+          "frame": 53,
+          "path": "hero-closing-frame/1x1/zh-peak.png",
+          "sha256": "sha256:8c7d1fca705bcc82ce47beaee3cc1f3f8295ba93ed320f73365d2476e305b107"
+        },
+        "freeze": {
+          "frame": 119,
+          "path": "hero-closing-frame/1x1/zh-freeze.png",
+          "sha256": "sha256:c2aee1330f573f00b5ead7787328def6b347de56b36bcd36bcadbe73b3b6fdcd"
+        }
+      },
+      "contactSheet": "hero-closing-frame/1x1/zh-contact-sheet.png",
+      "overlay": "hero-closing-frame/1x1/zh-freeze-safe-overlay.png",
+      "audit": "hero-closing-frame/1x1/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.95639208681564,
+        "minPixelContrast": 8.034815329669835,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.32449331275720167,
+        "exportParityPixelsOver16": 0.000012002743484224965,
+        "layoutJumpScore": 0.028396000608574237,
+        "temporalStability": 0.9878890957163675
+      }
+    },
+    {
+      "shotId": "hero-closing-frame",
+      "orientation": "1:1",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 21,
+          "path": "hero-closing-frame/1x1/en-entry.png",
+          "sha256": "sha256:00fe7e62fb5b216eb2c3c44419b10f52176f35a263c9e31d6ab8df92ab660e94"
+        },
+        "peak": {
+          "frame": 53,
+          "path": "hero-closing-frame/1x1/en-peak.png",
+          "sha256": "sha256:2ff072e05d037b22c01f5838eaa8bb07c80c8e1b7ab5d733b159c5798a7bf78a"
+        },
+        "freeze": {
+          "frame": 119,
+          "path": "hero-closing-frame/1x1/en-freeze.png",
+          "sha256": "sha256:c0d3742d2145f37224bdedf460e8fea3c13db37dbf995cf3c691dfd64fa70178"
+        }
+      },
+      "contactSheet": "hero-closing-frame/1x1/en-contact-sheet.png",
+      "overlay": "hero-closing-frame/1x1/en-freeze-safe-overlay.png",
+      "audit": "hero-closing-frame/1x1/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.95639208681564,
+        "minPixelContrast": 8.142092757367429,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.3213263031550069,
+        "exportParityPixelsOver16": 0.000014574759945130316,
+        "layoutJumpScore": 0.03300557195235149,
+        "temporalStability": 0.9887622746139347
+      }
+    },
+    {
+      "shotId": "focus-handoff-bridge",
+      "orientation": "16:9",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 7,
+          "path": "focus-handoff-bridge/16x9/zh-entry.png",
+          "sha256": "sha256:02d24db992caf845498991693646ed6a63770e0325f3642ff5fb6905749a99de"
+        },
+        "peak": {
+          "frame": 19,
+          "path": "focus-handoff-bridge/16x9/zh-peak.png",
+          "sha256": "sha256:22d11d9d51c02f45c690b3a1f1fca8dd3a0b89a616e41a4df780752e2aa52603"
+        },
+        "freeze": {
+          "frame": 59,
+          "path": "focus-handoff-bridge/16x9/zh-freeze.png",
+          "sha256": "sha256:0e7a6f9a964c66aa2a6d948febacf3bdd851ebbf1540ebe03f19f60246db1ac3"
+        }
+      },
+      "contactSheet": "focus-handoff-bridge/16x9/zh-contact-sheet.png",
+      "overlay": "focus-handoff-bridge/16x9/zh-freeze-safe-overlay.png",
+      "audit": "focus-handoff-bridge/16x9/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 0.024491210937640062,
+        "minPixelContrast": 5.945915066927828,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.3025467785493827,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.07347576635081349,
+        "temporalStability": 0.8982222222222223
+      }
+    },
+    {
+      "shotId": "focus-handoff-bridge",
+      "orientation": "16:9",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 7,
+          "path": "focus-handoff-bridge/16x9/en-entry.png",
+          "sha256": "sha256:a74b2820e60d034ba0c2e73c995b03784ae4fed14409b9848db0175b0f73117f"
+        },
+        "peak": {
+          "frame": 19,
+          "path": "focus-handoff-bridge/16x9/en-peak.png",
+          "sha256": "sha256:63791f028d4b4e5e93761efc588b817f5f55dbd77d67327b1d12c1f4de5482b0"
+        },
+        "freeze": {
+          "frame": 59,
+          "path": "focus-handoff-bridge/16x9/en-freeze.png",
+          "sha256": "sha256:1829c2658d077026b25d675804142bcad7bd3a151c70f166dad2350b675b4250"
+        }
+      },
+      "contactSheet": "focus-handoff-bridge/16x9/en-contact-sheet.png",
+      "overlay": "focus-handoff-bridge/16x9/en-freeze-safe-overlay.png",
+      "audit": "focus-handoff-bridge/16x9/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.3999228515626783,
+        "minPixelContrast": 5.945915066927828,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.3018672839506173,
+        "exportParityPixelsOver16": 0.0000019290123456790124,
+        "layoutJumpScore": 0.07347576635081339,
+        "temporalStability": 0.8982222222222223
+      }
+    },
+    {
+      "shotId": "focus-handoff-bridge",
+      "orientation": "9:16",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 7,
+          "path": "focus-handoff-bridge/9x16/zh-entry.png",
+          "sha256": "sha256:319eef6952b70ff79691ce59ea8c84c37e30d066166d02c6bb5cc27d5455c709"
+        },
+        "peak": {
+          "frame": 19,
+          "path": "focus-handoff-bridge/9x16/zh-peak.png",
+          "sha256": "sha256:923d0fe3138a0177b99861d2f87711f73b9dfd22570f131449ab656285bb4928"
+        },
+        "freeze": {
+          "frame": 59,
+          "path": "focus-handoff-bridge/9x16/zh-freeze.png",
+          "sha256": "sha256:d3c32b230a4db4d7b4f3503e1ad20bac0744fe4dd2d0b3ff67ad84dfd65aca4b"
+        }
+      },
+      "contactSheet": "focus-handoff-bridge/9x16/zh-contact-sheet.png",
+      "overlay": "focus-handoff-bridge/9x16/zh-freeze-safe-overlay.png",
+      "audit": "focus-handoff-bridge/9x16/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 0.021600097656346406,
+        "minPixelContrast": 5.945915066927828,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.3051032021604938,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.038744492952808365,
+        "temporalStability": 0.9442224646507802
+      }
+    },
+    {
+      "shotId": "focus-handoff-bridge",
+      "orientation": "9:16",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 7,
+          "path": "focus-handoff-bridge/9x16/en-entry.png",
+          "sha256": "sha256:357f0acb186efbe5d99b32a10a273ab1b07ae95c4312eab1e29e414d305c045d"
+        },
+        "peak": {
+          "frame": 19,
+          "path": "focus-handoff-bridge/9x16/en-peak.png",
+          "sha256": "sha256:39e5dbc5d28c50183e51384799ee2186ef1c900e56da1e710fa350af40691978"
+        },
+        "freeze": {
+          "frame": 59,
+          "path": "focus-handoff-bridge/9x16/en-freeze.png",
+          "sha256": "sha256:c31c74e56f5155197fcd173248f4d36d220a6e5c786c58598344bd42757bef93"
+        }
+      },
+      "contactSheet": "focus-handoff-bridge/9x16/en-contact-sheet.png",
+      "overlay": "focus-handoff-bridge/9x16/en-freeze-safe-overlay.png",
+      "audit": "focus-handoff-bridge/9x16/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.5264790039063882,
+        "minPixelContrast": 5.945915066927828,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.30365740740740743,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.038744492952808414,
+        "temporalStability": 0.9442224646507802
+      }
+    },
+    {
+      "shotId": "focus-handoff-bridge",
+      "orientation": "1:1",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 7,
+          "path": "focus-handoff-bridge/1x1/zh-entry.png",
+          "sha256": "sha256:eeba3b19b37fe24f6fea558935ca991dfc090d61e3c754936cbf61d943576705"
+        },
+        "peak": {
+          "frame": 19,
+          "path": "focus-handoff-bridge/1x1/zh-peak.png",
+          "sha256": "sha256:4461f3f5c65e3a93dda530310f17560bb103c2f8e2eb1e7e5f5a68902e3dfc5d"
+        },
+        "freeze": {
+          "frame": 59,
+          "path": "focus-handoff-bridge/1x1/zh-freeze.png",
+          "sha256": "sha256:569da9db8b7eea1c813c454ab56b4efadfeac4b9409858700d9ac70cc427c0ce"
+        }
+      },
+      "contactSheet": "focus-handoff-bridge/1x1/zh-contact-sheet.png",
+      "overlay": "focus-handoff-bridge/1x1/zh-freeze-safe-overlay.png",
+      "audit": "focus-handoff-bridge/1x1/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 0.024502441406298203,
+        "minPixelContrast": 5.945915066927828,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.33992626886145405,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.03862129878301914,
+        "temporalStability": 0.9444
+      }
+    },
+    {
+      "shotId": "focus-handoff-bridge",
+      "orientation": "1:1",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 7,
+          "path": "focus-handoff-bridge/1x1/en-entry.png",
+          "sha256": "sha256:fc9a3cedd841d2c2d83c80836f084d255515ba55540d7f7ea40505c595a9a1fe"
+        },
+        "peak": {
+          "frame": 19,
+          "path": "focus-handoff-bridge/1x1/en-peak.png",
+          "sha256": "sha256:59566baaf064e81c55734dc5ee7b025f5cd9673daeac4eaeaa54ae48a394d470"
+        },
+        "freeze": {
+          "frame": 59,
+          "path": "focus-handoff-bridge/1x1/en-freeze.png",
+          "sha256": "sha256:d0d9080c73fd61743a9feee0609737a6e08710c8e69fd10549cbfec68f009d8b"
+        }
+      },
+      "contactSheet": "focus-handoff-bridge/1x1/en-contact-sheet.png",
+      "overlay": "focus-handoff-bridge/1x1/en-freeze-safe-overlay.png",
+      "audit": "focus-handoff-bridge/1x1/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.3998730468749727,
+        "minPixelContrast": 5.945915066927828,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.33847822359396434,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.038621298783019245,
+        "temporalStability": 0.9444
+      }
+    },
+    {
+      "shotId": "kinetic-hook-card",
+      "orientation": "16:9",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 8,
+          "path": "kinetic-hook-card/16x9/zh-entry.png",
+          "sha256": "sha256:58457c9f114f18f727e6fc06c1da646bf237699956a81163117692b272c853aa"
+        },
+        "peak": {
+          "frame": 24,
+          "path": "kinetic-hook-card/16x9/zh-peak.png",
+          "sha256": "sha256:f877ee6efe684a30f7c8c1dea71974ca5df96de63e80c68d5ba211d8d87b9907"
+        },
+        "freeze": {
+          "frame": 59,
+          "path": "kinetic-hook-card/16x9/zh-freeze.png",
+          "sha256": "sha256:d9b8122bbaf4277f42de6527ac9b17c6417e74d7f8c19a05b374bb20a02a1b95"
+        }
+      },
+      "contactSheet": "kinetic-hook-card/16x9/zh-contact-sheet.png",
+      "overlay": "kinetic-hook-card/16x9/zh-freeze-safe-overlay.png",
+      "audit": "kinetic-hook-card/16x9/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.4489012204844585,
+        "minPixelContrast": 14.11815549118259,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.3079639274691358,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.04601025240087104,
+        "temporalStability": 0.9769377660868064
+      }
+    },
+    {
+      "shotId": "kinetic-hook-card",
+      "orientation": "16:9",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 8,
+          "path": "kinetic-hook-card/16x9/en-entry.png",
+          "sha256": "sha256:e65aeca333b442e15906b9c6f7532fd3d97e3622d63401e785b7e9df45f77d19"
+        },
+        "peak": {
+          "frame": 24,
+          "path": "kinetic-hook-card/16x9/en-peak.png",
+          "sha256": "sha256:a962e356f7c84e40918eadf9c626206f5e8ec563e882233937f720890e994f58"
+        },
+        "freeze": {
+          "frame": 59,
+          "path": "kinetic-hook-card/16x9/en-freeze.png",
+          "sha256": "sha256:ef963811e9c27a18205011a60440e02e55e4e92b5bab14c8b4c64a97fd10f28a"
+        }
+      },
+      "contactSheet": "kinetic-hook-card/16x9/en-contact-sheet.png",
+      "overlay": "kinetic-hook-card/16x9/en-freeze-safe-overlay.png",
+      "audit": "kinetic-hook-card/16x9/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.976025073588403,
+        "minPixelContrast": 14.315053827163235,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.30757378472222224,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.051357223756537576,
+        "temporalStability": 0.9732714982595829
+      }
+    },
+    {
+      "shotId": "kinetic-hook-card",
+      "orientation": "9:16",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 8,
+          "path": "kinetic-hook-card/9x16/zh-entry.png",
+          "sha256": "sha256:5ef46db4a63f7942134c324cf8cd8a9483542171118d580d8296d233545c9796"
+        },
+        "peak": {
+          "frame": 24,
+          "path": "kinetic-hook-card/9x16/zh-peak.png",
+          "sha256": "sha256:6516de76e0b90c1074b04d6068a9ac2d59c9f5c8f741bbaf0da2d6cb878a3365"
+        },
+        "freeze": {
+          "frame": 59,
+          "path": "kinetic-hook-card/9x16/zh-freeze.png",
+          "sha256": "sha256:f26f47a9f7303d3c4e1b588be42780bc8de069a5924e0a1a93d87c9a6cab0c3a"
+        }
+      },
+      "contactSheet": "kinetic-hook-card/9x16/zh-contact-sheet.png",
+      "overlay": "kinetic-hook-card/9x16/zh-freeze-safe-overlay.png",
+      "audit": "kinetic-hook-card/9x16/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.2781596426225406,
+        "minPixelContrast": 14.068062648012368,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.3066729359567901,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.03353969943890171,
+        "temporalStability": 0.9812436599731104
+      }
+    },
+    {
+      "shotId": "kinetic-hook-card",
+      "orientation": "9:16",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 8,
+          "path": "kinetic-hook-card/9x16/en-entry.png",
+          "sha256": "sha256:4d107baf747eda7954b80cd47fc1097546b29db73f55f076046d1b4450a245a6"
+        },
+        "peak": {
+          "frame": 24,
+          "path": "kinetic-hook-card/9x16/en-peak.png",
+          "sha256": "sha256:a794e47311b8c9d1176e462b2a627e6554036a8c0fd1a1bdff54df50dbb63f54"
+        },
+        "freeze": {
+          "frame": 59,
+          "path": "kinetic-hook-card/9x16/en-freeze.png",
+          "sha256": "sha256:e536dc40689cc2818aa601b7d5f2e929a49a70afa4165f0dabe8b2bed21a3318"
+        }
+      },
+      "contactSheet": "kinetic-hook-card/9x16/en-contact-sheet.png",
+      "overlay": "kinetic-hook-card/9x16/en-freeze-safe-overlay.png",
+      "audit": "kinetic-hook-card/9x16/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.616372124623922,
+        "minPixelContrast": 14.242841062551589,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.304813850308642,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.03891708796598769,
+        "temporalStability": 0.9785540718185515
+      }
+    },
+    {
+      "shotId": "kinetic-hook-card",
+      "orientation": "1:1",
+      "locale": "zh",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 8,
+          "path": "kinetic-hook-card/1x1/zh-entry.png",
+          "sha256": "sha256:37c9bffeb4359bccc6215e58e86bd062be79bc874983fcea631160b047076c96"
+        },
+        "peak": {
+          "frame": 24,
+          "path": "kinetic-hook-card/1x1/zh-peak.png",
+          "sha256": "sha256:6a2ab3d189e5821f125a6bd05f56722c7c269ca05fc88cea85cc66563223606a"
+        },
+        "freeze": {
+          "frame": 59,
+          "path": "kinetic-hook-card/1x1/zh-freeze.png",
+          "sha256": "sha256:bab058284d7c7f80c585c9ca441ae62c1e1b7d259d2109d861cdf34df4fdc05f"
+        }
+      },
+      "contactSheet": "kinetic-hook-card/1x1/zh-contact-sheet.png",
+      "overlay": "kinetic-hook-card/1x1/zh-freeze-safe-overlay.png",
+      "audit": "kinetic-hook-card/1x1/quality-audit.zh.json",
+      "metrics": {
+        "maxMetricDeviationPx": 1.1421078537574658,
+        "minPixelContrast": 14.095665708974064,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.33859739368998626,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.03936053039101723,
+        "temporalStability": 0.9811482022664347
+      }
+    },
+    {
+      "shotId": "kinetic-hook-card",
+      "orientation": "1:1",
+      "locale": "en",
+      "status": "pass",
+      "errors": 0,
+      "warnings": 0,
+      "frames": {
+        "entry": {
+          "frame": 8,
+          "path": "kinetic-hook-card/1x1/en-entry.png",
+          "sha256": "sha256:ded093c8fe1f57c0ff23e0f9712704e4f4850107b76e6e008ec96dfa085c35ad"
+        },
+        "peak": {
+          "frame": 24,
+          "path": "kinetic-hook-card/1x1/en-peak.png",
+          "sha256": "sha256:133ddfc8aebf330c73f623f4f79cc4c88ca9d0a7134f37d5123f5eb0094ce1fb"
+        },
+        "freeze": {
+          "frame": 59,
+          "path": "kinetic-hook-card/1x1/en-freeze.png",
+          "sha256": "sha256:b32360532a60f2bc81cf3e4922114fe0d051510a07831ef90da2468a4a429fb3"
+        }
+      },
+      "contactSheet": "kinetic-hook-card/1x1/en-contact-sheet.png",
+      "overlay": "kinetic-hook-card/1x1/en-freeze-safe-overlay.png",
+      "audit": "kinetic-hook-card/1x1/quality-audit.en.json",
+      "metrics": {
+        "maxMetricDeviationPx": 2.3433746614355186,
+        "minPixelContrast": 14.292784164664386,
+        "pixelDeterminism": 1,
+        "exportParityMeanDiff": 0.3355564128943759,
+        "exportParityPixelsOver16": 0,
+        "layoutJumpScore": 0.04327156639110534,
+        "temporalStability": 0.9780179848016084
+      }
+    }
+  ],
+  "continuity": [
+    {
+      "orientation": "16:9",
+      "path": "continuity/16x9-chain.png",
+      "sha256": "sha256:96418acae73ae49c11eda22eddb712a2f6d18455e08554bb9bf2b164247fbc3a",
+      "pairs": 6,
+      "failures": []
+    },
+    {
+      "orientation": "9:16",
+      "path": "continuity/9x16-chain.png",
+      "sha256": "sha256:4162c30f30e397b1041d47d3d81072969e321b20c00c72083e09562717eaf6ae",
+      "pairs": 6,
+      "failures": []
+    },
+    {
+      "orientation": "1:1",
+      "path": "continuity/1x1-chain.png",
+      "sha256": "sha256:9efafcf9595ae9e93c4efd5809b207564b3e7ad68f7f2cc181db2e56d8452d7f",
+      "pairs": 6,
+      "failures": []
+    }
+  ]
+}

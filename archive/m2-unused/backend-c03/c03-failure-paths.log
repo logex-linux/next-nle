@@ -1,0 +1,104 @@
+   Compiling nle-media v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/crates/nle-media)
+   Compiling nle-bridge v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/crates/nle-bridge)
+   Compiling next-nle-desktop v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/apps/desktop/src-tauri)
+error[E0282]: type annotations needed for `std::result::Result<bool, _>`
+   --> apps/desktop/src-tauri/src/startup.rs:208:9
+    |
+208 |     let result = (|| {
+    |         ^^^^^^
+...
+212 |             Ok(()) => Ok(true),
+    |                       -------- type must be known at this point
+    |
+help: consider giving `result` an explicit type, where the type for type parameter `E` is specified
+    |
+208 |     let result: std::result::Result<_, _> = (|| {
+    |               +++++++++++++++++++++++++++
+
+error[E0283]: type annotations needed for `std::result::Result<bool, _>`
+   --> apps/desktop/src-tauri/src/startup.rs:208:9
+    |
+208 |     let result = (|| {
+    |         ^^^^^^
+...
+214 |             Err(error) => Err(error.into()),
+    |                                     ---- type must be known at this point
+    |
+note: multiple `impl`s satisfying `_: From<std::io::Error>` found
+   --> apps/desktop/src-tauri/src/backend.rs:41:1
+    |
+ 41 | impl From<std::io::Error> for NativeError {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: and more `impl`s found in the following crates: `nle_media`, `png`, `quick_xml`, `tauri_utils`, `tauri`, `time`, `wry`:
+            - impl From<std::io::Error> for MediaError;
+            - impl From<std::io::Error> for png::decoder::stream::DecodingError;
+            - impl From<std::io::Error> for png::encoder::EncodingError;
+            - impl From<std::io::Error> for quick_xml::errors::Error;
+            - impl From<std::io::Error> for tauri::Error;
+            - impl From<std::io::Error> for tauri::tauri_utils::Error;
+            - impl From<std::io::Error> for tauri::webview::cookie::time::error::Format;
+            - impl From<std::io::Error> for wry::error::Error;
+    = note: required for `std::io::Error` to implement `Into<_>`
+help: consider giving `result` an explicit type, where the type for type parameter `T` is specified
+    |
+208 |     let result: std::result::Result<_, _> = (|| {
+    |               +++++++++++++++++++++++++++
+
+error[E0283]: type annotations needed for `std::result::Result<bool, _>`
+   --> apps/desktop/src-tauri/src/startup.rs:208:9
+    |
+208 |     let result = (|| {
+    |         ^^^^^^
+209 |         file.write_all(bytes)?;
+    |                              - type must be known at this point
+    |
+note: multiple `impl`s satisfying `_: From<std::io::Error>` found
+   --> apps/desktop/src-tauri/src/backend.rs:41:1
+    |
+ 41 | impl From<std::io::Error> for NativeError {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: and more `impl`s found in the following crates: `nle_media`, `png`, `quick_xml`, `tauri_utils`, `tauri`, `time`, `wry`:
+            - impl From<std::io::Error> for MediaError;
+            - impl From<std::io::Error> for png::decoder::stream::DecodingError;
+            - impl From<std::io::Error> for png::encoder::EncodingError;
+            - impl From<std::io::Error> for quick_xml::errors::Error;
+            - impl From<std::io::Error> for tauri::Error;
+            - impl From<std::io::Error> for tauri::tauri_utils::Error;
+            - impl From<std::io::Error> for tauri::webview::cookie::time::error::Format;
+            - impl From<std::io::Error> for wry::error::Error;
+help: consider giving `result` an explicit type, where the placeholders `_` are specified
+    |
+208 |     let result: std::result::Result<_, _> = (|| {
+    |               +++++++++++++++++++++++++++
+
+error[E0283]: type annotations needed for `std::result::Result<bool, _>`
+   --> apps/desktop/src-tauri/src/startup.rs:208:9
+    |
+208 |     let result = (|| {
+    |         ^^^^^^
+209 |         file.write_all(bytes)?;
+210 |         file.sync_all()?;
+    |                        - type must be known at this point
+    |
+note: multiple `impl`s satisfying `_: From<std::io::Error>` found
+   --> apps/desktop/src-tauri/src/backend.rs:41:1
+    |
+ 41 | impl From<std::io::Error> for NativeError {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: and more `impl`s found in the following crates: `nle_media`, `png`, `quick_xml`, `tauri_utils`, `tauri`, `time`, `wry`:
+            - impl From<std::io::Error> for MediaError;
+            - impl From<std::io::Error> for png::decoder::stream::DecodingError;
+            - impl From<std::io::Error> for png::encoder::EncodingError;
+            - impl From<std::io::Error> for quick_xml::errors::Error;
+            - impl From<std::io::Error> for tauri::Error;
+            - impl From<std::io::Error> for tauri::tauri_utils::Error;
+            - impl From<std::io::Error> for tauri::webview::cookie::time::error::Format;
+            - impl From<std::io::Error> for wry::error::Error;
+help: consider giving `result` an explicit type, where the placeholders `_` are specified
+    |
+208 |     let result: std::result::Result<_, _> = (|| {
+    |               +++++++++++++++++++++++++++
+
+Some errors have detailed explanations: E0282, E0283.
+For more information about an error, try `rustc --explain E0282`.
+error: could not compile `next-nle-desktop` (bin "next-nle-desktop" test) due to 4 previous errors

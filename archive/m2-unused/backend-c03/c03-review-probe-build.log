@@ -1,0 +1,32 @@
+
+> @next-nle/desktop@0.1.0 tauri
+> tauri build --bundles app --ci --no-sign --config /Users/jyxc-dz-0100191/非工作用途/next-nle-backend/target/c03-smoke-config.json -- --locked
+
+        Warn --no-sign flag detected: Signing will be skipped.
+        Info `tauri-build` dependency has workspace inheritance enabled. The features array won't be automatically rewritten. Expected features: []
+        Info `tauri` dependency has workspace inheritance enabled. The features array won't be automatically rewritten. Expected features: []
+        Info Looking up installed tauri packages to check mismatched versions...
+    Blocking waiting for file lock on build directory
+   Compiling objc2-exception-helper v0.1.1
+   Compiling objc2 v0.6.5
+   Compiling next-nle-desktop v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/next-nle-backend/apps/desktop/src-tauri)
+   Compiling objc2-foundation v0.3.2
+   Compiling block2 v0.6.2
+   Compiling objc2-core-foundation v0.3.2
+   Compiling wry v0.58.2
+   Compiling dispatch2 v0.3.1
+   Compiling objc2-quartz-core v0.3.2
+   Compiling objc2-app-kit v0.3.2
+   Compiling objc2-web-kit v0.3.2
+   Compiling tao v0.38.0
+   Compiling muda v0.22.2
+   Compiling window-vibrancy v0.8.1
+   Compiling tauri-runtime v2.13.0
+   Compiling tauri-runtime-wry v2.13.0
+   Compiling tauri v2.13.0
+    Finished `release` profile [optimized] target(s) in 3m 23s
+       Built application at: /tmp/next-nle-a-target/release/next-nle-desktop
+    Bundling next-nle C03 Probe.app (/tmp/next-nle-a-target/release/bundle/macos/next-nle C03 Probe.app)
+        Warn Skipping signing due to --no-sign flag.
+    Finished 1 bundle at:
+        /tmp/next-nle-a-target/release/bundle/macos/next-nle C03 Probe.app (10.62 MiB)

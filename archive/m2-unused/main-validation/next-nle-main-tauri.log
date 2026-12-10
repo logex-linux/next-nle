@@ -1,0 +1,60 @@
+
+> @next-nle/desktop@0.1.0 tauri
+> tauri build --bundles app --ci --no-sign -- --locked
+
+        Warn --no-sign flag detected: Signing will be skipped.
+        Info `tauri-build` dependency has workspace inheritance enabled. The features array won't be automatically rewritten. Expected features: []
+        Info `tauri` dependency has workspace inheritance enabled. The features array won't be automatically rewritten. Expected features: []
+        Info Looking up installed tauri packages to check mismatched versions...
+     Running beforeBuildCommand `npm run build`
+
+> @next-nle/desktop@0.1.0 build
+> tsc --noEmit && vite build
+
+vite v6.4.6 building for production...
+transforming...
+✓ 129 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                 0.39 kB │ gzip:   0.26 kB
+dist/assets/NLE-Text-400-VKa93MQt.woff2        18.23 kB
+dist/assets/NLE-Display-700-BjHP20EU.woff2     18.73 kB
+dist/assets/NLE-Text-500-DQDbL6UO.woff2        18.77 kB
+dist/assets/NLE-Text-600-PceMJVSK.woff2        18.80 kB
+dist/assets/NLE-Display-800-ZwuJiyHQ.woff2     18.88 kB
+dist/assets/NLE-Display-600-DF56F5HN.woff2     18.88 kB
+dist/assets/NLE-Mono-VF-B8uHfsB3.woff2         31.98 kB
+dist/assets/NLE-CJK-VF-BVTt_zw1.woff2       1,873.07 kB
+dist/assets/index-CHYBzj3U.css                 37.87 kB │ gzip:   7.16 kB
+dist/assets/core-BEOw45JP.js                    0.20 kB │ gzip:   0.15 kB
+dist/assets/event-lmqrH_TB.js                   1.15 kB │ gzip:   0.61 kB
+dist/assets/index-CmUyrg8P.js                 820.03 kB │ gzip: 227.75 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 949ms
+   Compiling objc2-exception-helper v0.1.1
+   Compiling objc2 v0.6.5
+   Compiling objc2-foundation v0.3.2
+   Compiling block2 v0.6.2
+   Compiling objc2-core-foundation v0.3.2
+   Compiling wry v0.58.2
+   Compiling dispatch2 v0.3.1
+   Compiling objc2-quartz-core v0.3.2
+   Compiling objc2-app-kit v0.3.2
+   Compiling objc2-web-kit v0.3.2
+   Compiling tao v0.38.0
+   Compiling muda v0.22.2
+   Compiling window-vibrancy v0.8.1
+   Compiling tauri-runtime v2.13.0
+   Compiling tauri-runtime-wry v2.13.0
+   Compiling tauri v2.13.0
+   Compiling next-nle-desktop v0.1.0 (/Users/jyxc-dz-0100191/非工作用途/1207vibemontage/apps/desktop/src-tauri)
+    Finished `release` profile [optimized] target(s) in 1m 28s
+       Built application at: /tmp/next-nle-a-target/release/next-nle-desktop
+    Bundling next-nle.app (/tmp/next-nle-a-target/release/bundle/macos/next-nle.app)
+        Warn Skipping signing due to --no-sign flag.
+    Finished 1 bundle at:
+        /tmp/next-nle-a-target/release/bundle/macos/next-nle.app (12.84 MiB)

@@ -1,0 +1,5 @@
+evidence: /Users/jyxc-dz-0100191/非工作用途/next-nle-backend/target/c03-wkwebview-i4d0ci32
+{"mode": "default", "status": "PASS", "locator": "project.json", "projectId": "52ab9545-7afc-4375-8fcf-2252a6eb537f", "windowAX": "next-nle, 0, 25, 1440, 802", "windowAXExit": 0, "crossOriginRequests": 0}
+{"mode": "cli", "status": "PASS", "locator": "工程.json", "projectId": "11111111-1111-4111-8111-111111111111", "windowAX": "next-nle, 0, 25, 1440, 802", "windowAXExit": 0, "crossOriginRequests": 0}
+screenshot exit: 0
+{"mode": "env", "status": "PASS", "locator": "nested/env.json", "projectId": "11111111-1111-4111-8111-111111111111", "windowAX": "next-nle, 0, 25, 1440, 802", "windowAXExit": 0, "crossOriginRequests": 0}
