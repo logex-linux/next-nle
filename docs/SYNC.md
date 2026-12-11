@@ -750,7 +750,9 @@ C approves additive native-only selector arguments. `get_snapshot({ input })` ac
 
 ### Integration plan and evidence boundary
 
-The checked-out A06 and the two uncommitted C04 documents are distinct inputs. Assemble C04 against `2217e10` away from `main`, then A06 via `--no-ff` and C05 as a governance-only commit. Resolve the overlapping append by restoring C04 and A06 in that order and verify their bytes. Keep the result as a candidate until §7.5 evidence exists for that integrated tree, including the macOS workflow. Then fast-forward `main` and run the requested local post-integration diff, contract, Clippy and locked Rust checks. Neither historical A06 local receipts nor a post-integration smoke substitute for candidate macOS CI. No workflow, release or packaged workbench pass is claimed here.
+The checked-out A06 and the two uncommitted C04 documents are distinct inputs. Assemble C04 against `2217e10` away from `main`, then A06 via `--no-ff` and C05 as a governance-only commit. Resolve the overlapping append by restoring C04 and A06 in that order and verify their bytes. Keep the result as a candidate until §7.5 evidence exists for that integrated tree, including the macOS workflow. Then fast-forward `main` and run the requested local post-integration diff, contract, Clippy and locked Rust checks. Neither historical A06 local receipts nor a post-integration smoke substitute for candidate macOS CI. No release or packaged workbench pass is claimed here.
+
+The first hosted workflow run `48815634877` failed the existing Tauri native audit test with `TOOL_NOT_FOUND` for FFmpeg. The test predates A06. C corrected the runner provisioning to install and version-check FFmpeg and ffprobe and pass the executable paths to the unchanged locked Rust gate. The original failure remains in the workflow history. Only a green run for the corrected candidate can advance `main`.
 
 ### Independent review disposition
 

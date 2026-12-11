@@ -62,6 +62,14 @@ jobs:
       - name: Rust format
         run: cargo fmt --all -- --check
 
+      - name: Install FFmpeg for native Rust tests
+        run: |
+          brew list --versions ffmpeg >/dev/null || brew install --formula ffmpeg
+          ffmpeg_bin="$(brew --prefix ffmpeg)/bin"
+          "$ffmpeg_bin/ffmpeg" -version
+          "$ffmpeg_bin/ffprobe" -version
+          printf 'NLE_FFMPEG=%s\nNLE_FFPROBE=%s\n' "$ffmpeg_bin/ffmpeg" "$ffmpeg_bin/ffprobe" >> "$GITHUB_ENV"
+
       - name: Rust tests
         run: cargo test --workspace --locked
 
