@@ -228,48 +228,43 @@ pub fn bake_frames(
     let raw = root.output(&format!(".mg-cache/{hash}.rgba"))?;
     let manifest = root.output(&format!(".mg-cache/{hash}.json"))?;
     let reuse = key.duration_micros.is_some() && manifest.exists();
-    let temp = crate::temporary_sibling(&raw)?;
+    let directory = crate::temporary_sibling(&raw)?;
+    std::fs::create_dir(&directory)?;
+    let staging = BakeStaging(directory);
+    let temp = staging.0.join("frames.rgba");
     let mut file = std::fs::OpenOptions::new()
         .create_new(true)
         .write(true)
         .open(&temp)?;
     let mut frame_hashes = Vec::new();
     let mut raw_bytes = 0u64;
-    let written = (|| -> Result<()> {
-        for frame in frames {
-            let frame = frame?;
-            if u64::from(frame.width) != key.viewport["width"].as_u64().unwrap()
-                || u64::from(frame.height) != key.viewport["height"].as_u64().unwrap()
-            {
-                return Err(MediaError::new(
-                    "INVALID_FRAME",
-                    "MG dimensions differ from viewport",
-                ));
-            }
-            raw_bytes += frame.rgba.len() as u64;
-            if raw_bytes > 4 * 1024 * 1024 * 1024 || frame_hashes.len() >= 100_000 {
-                return Err(MediaError::new(
-                    "RESOURCE_LIMIT",
-                    "MG bake exceeds 4 GiB/100000 frames",
-                ));
-            }
-            if !reuse {
-                file.write_all(&frame.rgba)?;
-            }
-            frame_hashes.push(frame.hash());
+    for frame in frames {
+        let frame = frame?;
+        if u64::from(frame.width) != key.viewport["width"].as_u64().unwrap()
+            || u64::from(frame.height) != key.viewport["height"].as_u64().unwrap()
+        {
+            return Err(MediaError::new(
+                "INVALID_FRAME",
+                "MG dimensions differ from viewport",
+            ));
+        }
+        raw_bytes += frame.rgba.len() as u64;
+        if raw_bytes > 4 * 1024 * 1024 * 1024 || frame_hashes.len() >= 100_000 {
+            return Err(MediaError::new(
+                "RESOURCE_LIMIT",
+                "MG bake exceeds 4 GiB/100000 frames",
+            ));
         }
         if !reuse {
-            file.sync_all()?;
+            file.write_all(&frame.rgba)?;
         }
-        Ok(())
-    })();
-    drop(file);
-    if let Err(e) = written {
-        std::fs::remove_file(&temp)?;
-        return Err(e);
+        frame_hashes.push(frame.hash());
     }
+    if !reuse {
+        file.sync_all()?;
+    }
+    drop(file);
     if frame_hashes.is_empty() {
-        std::fs::remove_file(&temp)?;
         return Err(MediaError::new("INVALID_FRAME", "empty MG sequence"));
     }
     let duration = key.sequence_duration(frame_hashes.len() as u64)?;
@@ -277,7 +272,6 @@ pub fn bake_frames(
     let n = i128::from(key.fps["numerator"].as_i64().unwrap());
     let d = i128::from(key.fps["denominator"].as_i64().unwrap()) * 1_000_000;
     if i128::from(frame_hashes.len() as u64) < (i128::from(duration) * n + d - 1) / d {
-        std::fs::remove_file(&temp)?;
         return Err(MediaError::new(
             "INVALID_FRAME",
             "MG sequence does not cover determinant duration",
@@ -286,10 +280,9 @@ pub fn bake_frames(
     let hash = key.hash()?;
     let raw = root.output(&format!(".mg-cache/{hash}.rgba"))?;
     let manifest = root.output(&format!(".mg-cache/{hash}.json"))?;
-    if manifest.exists() {
-        let parsed = serde_json::from_slice::<MgCache>(&std::fs::read(&manifest)?);
-        std::fs::remove_file(&temp)?;
-        let existing = parsed?;
+    let _lock = cache::lock_entry(&manifest)?;
+    if manifest.try_exists()? {
+        let existing = serde_json::from_slice::<MgCache>(&std::fs::read(&manifest)?)?;
         if existing.key != hash || existing.frame_hashes != frame_hashes {
             return Err(MediaError::new(
                 "NONDETERMINISTIC_MG",
@@ -311,18 +304,17 @@ pub fn bake_frames(
         existing.verify_encoded(root)?;
         return Ok(existing);
     }
-    if raw.exists() {
-        let equal = crate::hash_file(&temp)? == crate::hash_file(&raw)?;
-        std::fs::remove_file(&temp)?;
-        if !equal {
-            return Err(MediaError::new(
-                "NONDETERMINISTIC_MG",
-                "concurrent determinants produced different frames",
-            ));
-        }
-    } else {
-        std::fs::hard_link(&temp, &raw)?;
-        std::fs::remove_file(&temp)?;
+    if reuse {
+        return Err(MediaError::new(
+            "CACHE_CORRUPT",
+            "MG manifest disappeared during bake",
+        ));
+    }
+    if raw.try_exists()? && crate::hash_file(&temp)? != crate::hash_file(&raw)? {
+        return Err(MediaError::new(
+            "NONDETERMINISTIC_MG",
+            "same determinants produced different RGBA frames",
+        ));
     }
     let encoders = ffmpeg.encoders()?;
     let mut choices = Vec::new();
@@ -352,7 +344,7 @@ pub fn bake_frames(
     let mut fallbacks = Vec::new();
     for (codec, pixfmt, extension) in choices {
         let encoded = root.output(&format!(".mg-cache/{hash}.{extension}"))?;
-        let staged = crate::temporary_sibling(&encoded)?;
+        let staged = staging.0.join(format!("encoded.{extension}"));
         let mut args = vec![
             "-n".into(),
             "-f".into(),
@@ -364,7 +356,7 @@ pub fn bake_frames(
             "-framerate".into(),
             format!("{}/{}", key.fps["numerator"], key.fps["denominator"]).into(),
             "-i".into(),
-            raw.as_os_str().to_owned(),
+            temp.as_os_str().to_owned(),
             "-c:v".into(),
             codec.into(),
             "-pix_fmt".into(),
@@ -416,7 +408,7 @@ pub fn bake_frames(
         match ffmpeg.run(&args, None, 1024) {
             Ok(_) => {
                 let validation = if codec == "hevc_videotoolbox" || codec == "prores_ks" {
-                    match verify_alpha(ffmpeg, &key, &raw, &staged, frame_hashes.len() as u64) {
+                    match verify_alpha(ffmpeg, &key, &temp, &staged, frame_hashes.len() as u64) {
                         Ok(metrics) => metrics,
                         Err(error) => {
                             std::fs::remove_file(&staged)?;
@@ -427,11 +419,25 @@ pub fn bake_frames(
                 } else {
                     serde_json::json!({"method":"lossless-codec-reference","codec":codec,"roundtrip":"covered-by-external-tools-regression"})
                 };
-                if encoded.exists() {
-                    std::fs::remove_file(&staged)?;
-                } else {
-                    std::fs::rename(&staged, &encoded)?;
+                let mut published = PendingBakeFiles::default();
+                if !raw.try_exists()? {
+                    published.publish(&temp, &raw)?;
                 }
+                // Without a manifest this slot has never been admitted. Replace only
+                // a regular orphan under the per-key lock, after verifying the raw
+                // frames and the newly staged encode.
+                match std::fs::symlink_metadata(&encoded) {
+                    Ok(metadata) if metadata.is_file() => std::fs::remove_file(&encoded)?,
+                    Ok(_) => {
+                        return Err(MediaError::new(
+                            "IO",
+                            "MG encode slot is not a regular file",
+                        ))
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(error) => return Err(error.into()),
+                }
+                published.publish(&staged, &encoded)?;
                 let mut validation = validation;
                 let integrity = serde_json::json!({
                     "cacheEpoch": MG_CACHE_EPOCH,
@@ -453,7 +459,12 @@ pub fn bake_frames(
                     fallbacks,
                     codec_validation: validation,
                 };
-                cache::atomic_write(&manifest, &serde_json::to_vec(&result)?)?;
+                let commit = cache::atomic_write(&manifest, &serde_json::to_vec(&result)?);
+                // A cleanup error does not undo a visible manifest.
+                if !matches!(&commit, Err(error) if error.code != "CACHE_CLEANUP_FAILED") {
+                    published.0.clear();
+                }
+                commit?;
                 return Ok(result);
             }
             Err(e) => {
@@ -468,6 +479,31 @@ pub fn bake_frames(
         "NO_ALPHA_ENCODER",
         serde_json::to_string(&fallbacks)?,
     ))
+}
+
+struct BakeStaging(std::path::PathBuf);
+impl Drop for BakeStaging {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Default)]
+struct PendingBakeFiles(Vec<std::path::PathBuf>);
+impl PendingBakeFiles {
+    fn publish(&mut self, staged: &std::path::Path, path: &std::path::Path) -> Result<()> {
+        cache::publish_new(staged, path)?;
+        self.0.push(path.to_owned());
+        Ok(())
+    }
+}
+impl Drop for PendingBakeFiles {
+    fn drop(&mut self) {
+        // The manifest is the admission record. Roll back only files this bake published.
+        for path in &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 fn verify_alpha(

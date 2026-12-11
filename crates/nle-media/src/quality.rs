@@ -42,6 +42,19 @@ impl QualityOptions {
         serde_json::from_value(json!({})).unwrap()
     }
 }
+fn audit_time() -> Result<String> {
+    let date = std::process::Command::new("/bin/date")
+        .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
+        .output()?;
+    if !date.status.success() {
+        return Err(MediaError::new(
+            "CLOCK_FAILED",
+            "could not read UTC audit time",
+        ));
+    }
+    String::from_utf8(date.stdout)
+        .map_err(|_| MediaError::new("INVALID_UTF8", "audit clock not UTF8"))
+}
 fn audit_id(hash: &str) -> String {
     format!(
         "{}-{}-4{}-8{}-{}",
@@ -67,6 +80,15 @@ impl RenderEngine {
         &self,
         snapshot: &RenderSnapshot,
         options: &QualityOptions,
+    ) -> Result<Value> {
+        self.quality_audit_with_clock(snapshot, options, audit_time)
+    }
+
+    fn quality_audit_with_clock(
+        &self,
+        snapshot: &RenderSnapshot,
+        options: &QualityOptions,
+        created_at: impl FnOnce() -> Result<String>,
     ) -> Result<Value> {
         if !(0.0..=1.0).contains(&options.max_layout_jump)
             || !(0.0..=1.0).contains(&options.max_subject_overlap)
@@ -137,43 +159,9 @@ impl RenderEngine {
         )?);
         let path = format!(".analysis/{}/audit-{key}.json", snapshot.determinant);
         let output = self.root.output(&path)?;
-        if output.exists() {
+        if output.try_exists()? {
             let cached = crate::cache::read_receipt(&output)?;
-            let report = &cached["audit"];
-            let corrupt = || {
-                MediaError::new(
-                    "CACHE_CORRUPT",
-                    "audit receipt structure or identity differs",
-                )
-            };
-            nle_core::schema::contract(nle_core::schema::Contract::Audit)
-                .validate(report)
-                .map_err(|_| corrupt())?;
-            if cached["snapshotHash"] != snapshot.determinant
-                || cached["relativePath"] != path
-                || cached["capture"]["captureHash"] != capture["captureHash"]
-                || report["projectId"] != snapshot.project["id"]
-                || report["revision"] != snapshot.project["revision"]
-                || report["auditId"] != audit_id(&key)
-            {
-                return Err(corrupt());
-            }
-            for frame in report["representativeFrames"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .chain(report["contactSheets"].as_array().unwrap())
-                .chain(std::iter::once(&report["finalFreezeFrame"]))
-            {
-                if crate::hash_file(
-                    &self
-                        .root
-                        .resolve(frame["path"].as_str().ok_or_else(corrupt)?)?,
-                )? != frame["sha256"].as_str().ok_or_else(corrupt)?
-                {
-                    return Err(corrupt());
-                }
-            }
+            self.validate_audit_receipt(&cached, snapshot, &capture, &key, &path)?;
             return Ok(cached);
         }
         let mut checks = Vec::new();
@@ -345,17 +333,7 @@ impl RenderEngine {
             .iter()
             .filter(|c| c["severity"] == "warning" && c["status"] != "pass")
             .count();
-        let date = std::process::Command::new("/bin/date")
-            .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
-            .output()?;
-        if !date.status.success() {
-            return Err(MediaError::new(
-                "CLOCK_FAILED",
-                "could not read UTC audit time",
-            ));
-        }
-        let created = String::from_utf8(date.stdout)
-            .map_err(|_| MediaError::new("INVALID_UTF8", "audit clock not UTF8"))?;
+        let created = created_at()?;
         let fps = &snapshot.project["timebase"]["fps"];
         let seed = snapshot.project["tracks"]
             .as_array()
@@ -366,8 +344,65 @@ impl RenderEngine {
             .unwrap_or(0);
         let report = json!({"schemaVersion":"1.1.0","auditId":audit_id(&key),"projectId":snapshot.project["id"],"revision":snapshot.project["revision"],"createdAt":created.trim(),"renderer":{"version":"next-nle-media-m2","platform":"macos-arm64","fpsNumerator":fps["numerator"],"fpsDenominator":fps["denominator"],"seed":seed,"handoffDigest":format!("sha256:{}",snapshot.determinant),"pipeline":"preview-frame-export-shared"},"status":if failed>0{"fail"}else if blocked>0{"blocked"}else{"pass"},"summary":{"passed":passed,"failed":failed,"warnings":warnings,"score":100.0*passed as f64/checks.len()as f64},"representativeFrames":representatives,"motionWindows":windows,"contactSheets":capture["contactSheets"],"finalFreezeFrame":capture["finalFreezeFrame"],"checks":checks});
         let result = json!({"audit":report,"snapshotHash":snapshot.determinant,"relativePath":path,"capture":capture,"exportParity":parity,"methodology":"thumbnail-alpha-safe-area + sampled-RGB-jump + nonblack-opening + optional supplied/contrast subject candidate; no OCR or semantic subject model"});
-        crate::cache::write_receipt(&output, &result)?;
+        if let Some(winner) = crate::cache::publish_receipt(&output, &result)? {
+            self.validate_audit_receipt(&winner, snapshot, &result["capture"], &key, &path)?;
+            let mut comparable = result;
+            comparable["audit"]["createdAt"] = winner["audit"]["createdAt"].clone();
+            comparable["capture"]["cacheHit"] = winner["capture"]["cacheHit"].clone();
+            if comparable != winner {
+                return Err(MediaError::new(
+                    "CACHE_CONFLICT",
+                    "same audit key produced different evidence",
+                ));
+            }
+            return Ok(winner);
+        }
         Ok(result)
+    }
+    fn validate_audit_receipt(
+        &self,
+        cached: &Value,
+        snapshot: &RenderSnapshot,
+        capture: &Value,
+        key: &str,
+        path: &str,
+    ) -> Result<()> {
+        let report = &cached["audit"];
+        let corrupt = || {
+            MediaError::new(
+                "CACHE_CORRUPT",
+                "audit receipt structure or identity differs",
+            )
+        };
+        nle_core::schema::contract(nle_core::schema::Contract::Audit)
+            .validate(report)
+            .map_err(|_| corrupt())?;
+        if cached["snapshotHash"] != snapshot.determinant
+            || cached["relativePath"] != path
+            || cached["capture"].get("captureHash") != capture.get("captureHash")
+            || report["projectId"] != snapshot.project["id"]
+            || report["revision"] != snapshot.project["revision"]
+            || report["auditId"] != audit_id(key)
+        {
+            return Err(corrupt());
+        }
+        for frame in report["representativeFrames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(report["contactSheets"].as_array().unwrap())
+            .chain(std::iter::once(&report["finalFreezeFrame"]))
+        {
+            if crate::hash_file(
+                &self
+                    .root
+                    .resolve(frame["path"].as_str().ok_or_else(corrupt)?)?,
+            )? != frame["sha256"].as_str().ok_or_else(corrupt)?
+            {
+                return Err(corrupt());
+            }
+        }
+        Ok(())
     }
     fn mg_subject_overlap(
         &self,
@@ -424,5 +459,87 @@ impl RenderEngine {
             coverage = 1.0 - (1.0 - coverage) * (1.0 - ratio);
         }
         Ok(coverage.clamp(0.0, 1.0))
+    }
+}
+
+#[cfg(all(test, target_arch = "aarch64"))]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn concurrent_cold_audits_reuse_the_same_verified_receipt() {
+        let path = crate::temporary_sibling(&std::env::temp_dir().join("nle-audit")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                std::fs::remove_dir_all(&self.0).unwrap();
+            }
+        }
+        let scratch = Scratch(path);
+        let root = crate::ProjectRoot::new(&scratch.0).unwrap();
+        let ffmpeg = crate::Ffmpeg::discover(crate::MediaConfig {
+            ffmpeg: Some("/usr/bin/true".into()),
+            ..crate::MediaConfig::default()
+        })
+        .unwrap();
+        let engine = RenderEngine::new(root, ffmpeg, 1024 * 1024);
+        let mut project: Value = serde_json::from_str(include_str!(
+            "../../../packages/contracts/fixtures/project.valid.json"
+        ))
+        .unwrap();
+        project["tracks"] = json!([]);
+        project["canvases"] = json!([project["canvases"][0].clone()]);
+        project["canvases"][0]["width"] = 96.into();
+        project["canvases"][0]["height"] = 54.into();
+        let snapshot = engine.snapshot(project.into(), None).unwrap();
+        let options: QualityOptions = serde_json::from_value(json!({
+            "capture": {"startMicros":"0", "endMicros":"100000", "sampleCount":2, "thumbnailWidth":96}
+        }))
+        .unwrap();
+        let deadline = Duration::from_secs(10);
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let winner = std::thread::scope(|scope| {
+            let (release_tx, release_rx) = mpsc::channel();
+            let first_ready = ready_tx.clone();
+            let snapshot = &snapshot;
+            let options = &options;
+            let engine = &engine;
+            let first = scope.spawn(move || {
+                engine.quality_audit_with_clock(snapshot, options, || {
+                    first_ready.send(()).unwrap();
+                    release_rx.recv_timeout(deadline).unwrap();
+                    Ok("2026-12-11T12:00:00Z".into())
+                })
+            });
+            ready_rx.recv_timeout(deadline).unwrap();
+            // Both calls miss the audit cache before either publishes.
+            let second = engine
+                .quality_audit_with_clock(snapshot, options, || Ok("2026-12-11T12:00:01Z".into()));
+            release_tx.send(()).unwrap();
+            let first = first.join().unwrap().unwrap();
+            let second = second.unwrap();
+            assert_eq!(first, second);
+            assert_eq!(second["audit"]["createdAt"], "2026-12-11T12:00:01Z");
+            second
+        });
+        assert_eq!(engine.quality_audit(&snapshot, &options).unwrap(), winner);
+
+        // Model an interruption after publishing the checksum, before the JSON.
+        let receipt = engine
+            .root
+            .resolve(winner["relativePath"].as_str().unwrap())
+            .unwrap();
+        std::fs::remove_file(&receipt).unwrap();
+        let recovered = engine
+            .quality_audit_with_clock(&snapshot, &options, || Ok("2026-12-11T12:00:02Z".into()))
+            .unwrap();
+        assert_eq!(recovered["audit"]["createdAt"], "2026-12-11T12:00:02Z");
+        assert_eq!(
+            engine.quality_audit(&snapshot, &options).unwrap(),
+            recovered
+        );
     }
 }
