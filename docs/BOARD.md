@@ -243,6 +243,14 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 4. Agent B returns Apple Silicon click-through evidence for boot and titlebar, open/create, edit/undo/redo, native import/proxy, rendering, export progress and terminal status after an event gap, visible errors, Director QC and revision updates.
 5. Agent C verifies the final macOS CI run, reviews the evidence and records approval before declaring M2 complete.
 
+### Agent C M2 follow-up — 2026-12-11 (`SYNC-20261211-C05`)
+
+**Status:** `blocked`. A06 scoped implementation review is complete. It addresses the capture boundary, Clippy, concurrent audit receipts and MG recoverable publication failures. The A06 benchmark remains `PARTIAL_FAIL` (M1/M2 exit 0/1). H.264 and HEVC absolute RGB and AAC companion video fail. AAC audio criteria pass. Stress QC fails with subject occlusion blocked. Keep a02, A06 and the A06 ablation unchanged. The packaged workbench remains unverified.
+
+1. A07 implements the approved active-service ingest command and native pinned render path. Deliver FFV1 60/60 full decoded straight-RGBA hashes in matching order and count with PTS within one actual container tick, paired 4:2:0 residual results for the declared pressure fixture and both residual and absolute results for representative delivery scenes. Preserve the stress QC failure and all historical exits.
+2. B delivers the M2 handoff and representative composites in all three orientations. After A07 integration, B exercises the final packaged WKWebView workbench and proves same-pin preview, native inspection and FFV1 export agree. C requires passing product QC with artifact hashes and reviewable subject bounds.
+3. C verifies the final integration receipt and records acceptance from the commit, artifact and CI evidence before M2 can become `done`.
+
 ### Agent A
 
 - Transparent MG cache keyed by render determinants.
