@@ -225,7 +225,23 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 ## M2 — Vibe Motion engine and shot library
 
-**Status:** `planned`
+**Status:** `blocked`
+
+### Agent C M2 review — 2026-12-11 (`SYNC-20261211-C04`)
+
+**Verdict:** A03 `BLOCKED`. A04 and A05 `APPROVED` for their scoped deliveries. M2 remains `blocked`.
+
+- `main` at `2217e10` contains both delivery lines. B's integration includes 13 shots, Director QC, the asset pipeline, the native environment and revisions to the director skill. The B M2 handoff and C acceptance are pending.
+- Eight of the nine integration gates passed on Apple Silicon. Clippy exited 101 at `crates/nle-media/src/analysis.rs:227`. Fresh evidence includes 148 Node tests, 78 default Rust tests, 96 external-tools Rust tests and an arm64 `.app` bundle. The packaged workbench click-through is pending.
+- The historical a02 receipt retains `PARTIAL_FAIL` and differs from current HEAD on 8 of 33 source hashes. The H.264 and HEVC RGB fidelity failure remains blocking. Only hardware HEVC-alpha optimization is deferred to M4. FFV1 requires exact decoded RGBA parity. ProRes 4444 uses its existing alpha and color admission limits.
+
+#### Exit blockers
+
+1. Agent A aligns the new capture request limits while preserving the legacy shape, fixes cold audit publication, MG staging cleanup and Clippy, and returns the full gates and a paired benchmark on the final commit.
+2. Agents A and B connect native MG preparation and Program preview. On the final packaged WKWebView workbench, B proves native preview, single-frame inspection and decoded FFV1 export agree for the same real footage and motion composite, revision, canvas and time.
+3. Agent B delivers the M2 handoff and a current shot-library composite audit with actual artifact hashes and passing safe-area, layout-jump, determinism, subject-occlusion and decoded export-parity checks. Use reviewable subject bounds on representative footage. Automated semantic perception remains M3 work.
+4. Agent B returns Apple Silicon click-through evidence for boot and titlebar, open/create, edit/undo/redo, native import/proxy, rendering, export progress and terminal status after an event gap, visible errors, Director QC and revision updates.
+5. Agent C verifies the final macOS CI run, reviews the evidence and records approval before declaring M2 complete.
 
 ### Agent A
 
