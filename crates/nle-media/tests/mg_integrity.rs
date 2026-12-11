@@ -164,3 +164,189 @@ fn reuse_requires_checksum_metadata_and_never_repairs_in_place() {
     );
     assert_eq!(mtime(&manifest), before);
 }
+fn temp_files(directory: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(directory)
+        .unwrap()
+        .filter_map(|entry| {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            name.starts_with(".tmp-").then_some(name)
+        })
+        .collect()
+}
+#[test]
+fn same_key_manifest_publication_failure_reports_error_without_temp_residue() {
+    let scratch = Scratch::new();
+    let root = ProjectRoot::new(&scratch.0).unwrap();
+    let ffmpeg = Ffmpeg::discover(MediaConfig::default()).unwrap();
+    let first = bake_rgba(&root, &ffmpeg, key(), frames()).unwrap();
+    let manifest = root
+        .output(&format!(".mg-cache/{}.json", first.key))
+        .unwrap();
+    let raw = root.resolve(&first.relative_path).unwrap();
+    let raw_before = std::fs::read(&raw).unwrap();
+    std::fs::remove_file(&manifest).unwrap();
+    std::fs::create_dir(&manifest).unwrap();
+
+    let error = bake_rgba(&root, &ffmpeg, first.determinants.clone(), frames()).unwrap_err();
+    assert_eq!(error.code, "IO", "{}", error.message);
+    assert!(manifest.is_dir());
+    assert_eq!(std::fs::read(&raw).unwrap(), raw_before);
+    let cache_dir = root
+        .output(".mg-cache/.sentinel")
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    assert!(temp_files(&cache_dir).is_empty());
+}
+
+#[test]
+fn raw_path_publication_failure_reports_error_without_temp_residue() {
+    let scratch = Scratch::new();
+    let root = ProjectRoot::new(&scratch.0).unwrap();
+    let ffmpeg = Ffmpeg::discover(MediaConfig::default()).unwrap();
+    let first = bake_rgba(&root, &ffmpeg, key(), frames()).unwrap();
+    let raw = root.resolve(&first.relative_path).unwrap();
+    let manifest = root
+        .output(&format!(".mg-cache/{}.json", first.key))
+        .unwrap();
+    let encoded = root.resolve(&first.encoded_relative_path).unwrap();
+    let encoded_before = std::fs::read(&encoded).unwrap();
+    std::fs::remove_file(&manifest).unwrap();
+    std::fs::remove_file(&raw).unwrap();
+    std::fs::create_dir(&raw).unwrap();
+
+    let error = bake_rgba(&root, &ffmpeg, first.determinants.clone(), frames()).unwrap_err();
+    assert_eq!(error.code, "IO", "{}", error.message);
+    assert!(raw.is_dir());
+    assert!(!manifest.exists());
+    assert_eq!(std::fs::read(&encoded).unwrap(), encoded_before);
+    let cache_dir = root
+        .output(".mg-cache/.sentinel")
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    assert!(temp_files(&cache_dir).is_empty());
+}
+
+#[test]
+fn competing_bakes_do_not_replace_the_first_admitted_frames() {
+    use nle_media::mg::bake_frames;
+    use std::sync::Barrier;
+
+    let scratch = Scratch::new();
+    let root = ProjectRoot::new(&scratch.0).unwrap();
+    let ffmpeg = Ffmpeg::discover(MediaConfig::default()).unwrap();
+    let ready = Barrier::new(2);
+    let run = |offset: u8| {
+        let input = frames().into_iter().map(|frame| {
+            let mut rgba = frame.rgba.to_vec();
+            rgba[0] += offset;
+            Frame::new(frame.width, frame.height, rgba)
+        });
+        bake_frames(
+            &root,
+            &ffmpeg,
+            key(),
+            input.chain(std::iter::from_fn(|| {
+                ready.wait();
+                None
+            })),
+        )
+    };
+    let (a, b) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| run(0));
+        let b = run(1);
+        (a.join().unwrap(), b)
+    });
+    let (winner, loser) = match (a, b) {
+        (Ok(winner), Err(loser)) | (Err(loser), Ok(winner)) => (winner, loser),
+        other => panic!("expected one admitted bake and one conflict: {other:?}"),
+    };
+    assert_eq!(loser.code, "NONDETERMINISTIC_MG");
+    let bytes = std::fs::read(root.resolve(&winner.relative_path).unwrap()).unwrap();
+    assert_eq!(
+        winner.frame(&root, 0).unwrap().rgba.as_ref(),
+        &bytes[..8 * 8 * 4]
+    );
+    assert!(temp_files(&root.path().join(".mg-cache")).is_empty());
+}
+
+#[test]
+fn interrupted_manifest_publication_can_recover_the_same_key() {
+    let scratch = Scratch::new();
+    let root = ProjectRoot::new(&scratch.0).unwrap();
+    let ffmpeg = Ffmpeg::discover(MediaConfig::default()).unwrap();
+    let first = bake_rgba(&root, &ffmpeg, key(), frames()).unwrap();
+    let manifest = root
+        .output(&format!(".mg-cache/{}.json", first.key))
+        .unwrap();
+    let raw = root.resolve(&first.relative_path).unwrap();
+    let encoded = root.resolve(&first.encoded_relative_path).unwrap();
+    std::fs::remove_file(&manifest).unwrap();
+    std::fs::write(&encoded, b"interrupted uncommitted encode").unwrap();
+    let before = mtime(&raw);
+    let recovered = bake_rgba(&root, &ffmpeg, first.determinants, frames()).unwrap();
+    assert_eq!(recovered.key, first.key);
+    assert_eq!(recovered.frame_hashes, first.frame_hashes);
+    assert_eq!(mtime(&raw), before);
+    assert!(manifest.is_file());
+    assert_ne!(
+        std::fs::read(encoded).unwrap(),
+        b"interrupted uncommitted encode"
+    );
+    assert!(temp_files(&root.path().join(".mg-cache")).is_empty());
+}
+
+#[test]
+fn encoded_publication_error_rolls_back_new_raw_and_permits_retry() {
+    let scratch = Scratch::new();
+    let root = ProjectRoot::new(&scratch.0).unwrap();
+    let ffmpeg = Ffmpeg::discover(MediaConfig::default()).unwrap();
+    let mut key = key();
+    key.duration_micros = Some(next_nle_contracts::I64Micros::from_i64(1_000_000));
+    let hash = key.hash().unwrap();
+    let raw = root.output(&format!(".mg-cache/{hash}.rgba")).unwrap();
+    let manifest = root.output(&format!(".mg-cache/{hash}.json")).unwrap();
+    let encoded = root.output(&format!(".mg-cache/{hash}.mkv")).unwrap();
+    std::fs::create_dir(&encoded).unwrap();
+    let error = bake_rgba(&root, &ffmpeg, key.clone(), frames()).unwrap_err();
+    assert_eq!(error.code, "IO");
+    assert!(encoded.is_dir());
+    assert!(!raw.exists());
+    assert!(!manifest.exists());
+    assert!(temp_files(&root.path().join(".mg-cache")).is_empty());
+    std::fs::remove_dir(&encoded).unwrap();
+    assert_eq!(bake_rgba(&root, &ffmpeg, key, frames()).unwrap().key, hash);
+}
+
+#[test]
+fn failed_encoder_does_not_leave_partial_or_admitted_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = Scratch::new();
+    let root = ProjectRoot::new(&scratch.0).unwrap();
+    let encoder = root.path().join("fake-encoder");
+    std::fs::write(
+        &encoder,
+        b"#!/bin/sh\nfor arg; do [ \"$arg\" != -encoders ] || { echo 'V ffv1'; exit 0; }; done\nprintf partial > \"$arg\"\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&encoder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let ffmpeg = Ffmpeg::discover(MediaConfig {
+        ffmpeg: Some(encoder),
+        ..MediaConfig::default()
+    })
+    .unwrap();
+    let error = bake_rgba(&root, &ffmpeg, key(), frames()).unwrap_err();
+    assert_eq!(error.code, "NO_ALPHA_ENCODER");
+    let cache = root.path().join(".mg-cache");
+    assert!(temp_files(&cache).is_empty());
+    let files: Vec<_> = std::fs::read_dir(cache)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].ends_with(".lock"), "{files:?}");
+}

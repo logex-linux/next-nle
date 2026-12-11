@@ -171,3 +171,107 @@ fn capture_and_audit_reject_stale_revision_outside_samples_and_malformed_dtos() 
     let legacy = call(&s, "motion.preview.window", json!({"timesMicros":["0"]}));
     assert_eq!(legacy["result"]["frames"].as_array().unwrap().len(), 1);
 }
+fn explicit_times(count: usize) -> Value {
+    json!((0..count)
+        .map(|index| (index * 1_000).to_string())
+        .collect::<Vec<_>>())
+}
+#[test]
+fn new_capture_shape_accepts_sorted_24_explicit_times_and_rejects_25_at_schema_validation() {
+    let scratch = Scratch::new();
+    let s = setup(&scratch);
+    let accepted = call(
+        &s,
+        "motion.preview.window",
+        json!({
+            "startMicros": "0",
+            "endMicros": "100000",
+            "timesMicros": explicit_times(24),
+            "thumbnailWidth": 96,
+            "columns": 2,
+            "expectedRevision": 0
+        }),
+    );
+    assert!(accepted.get("error").is_none(), "{accepted}");
+    let frames = accepted["result"]["representativeFrames"]
+        .as_array()
+        .unwrap();
+    assert_eq!(frames.len(), 24);
+    assert_eq!(
+        frames
+            .iter()
+            .map(|frame| frame["timeMicros"].clone())
+            .collect::<Vec<_>>(),
+        explicit_times(24).as_array().unwrap().clone()
+    );
+
+    let rejected = call(
+        &s,
+        "motion.preview.window",
+        json!({
+            "startMicros": "0",
+            "endMicros": "100000",
+            "timesMicros": explicit_times(25),
+            "thumbnailWidth": 96,
+            "columns": 2,
+            "expectedRevision": 0
+        }),
+    );
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+}
+#[test]
+fn legacy_capture_shape_returns_exact_frames_for_64_times_and_rejects_65_at_schema_validation() {
+    let scratch = Scratch::new();
+    let s = setup(&scratch);
+    let accepted = call(
+        &s,
+        "motion.preview.window",
+        json!({"timesMicros": explicit_times(64)}),
+    );
+    assert!(accepted.get("error").is_none(), "{accepted}");
+    let frames = accepted["result"]["frames"].as_array().unwrap();
+    assert_eq!(frames.len(), 64);
+    assert_eq!(
+        frames
+            .iter()
+            .map(|frame| frame["timeMicros"].clone())
+            .collect::<Vec<_>>(),
+        explicit_times(64).as_array().unwrap().clone()
+    );
+
+    let rejected = call(
+        &s,
+        "motion.preview.window",
+        json!({"timesMicros": explicit_times(65)}),
+    );
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+}
+#[test]
+fn new_capture_shape_without_times_remains_valid() {
+    let scratch = Scratch::new();
+    let s = setup(&scratch);
+    let accepted = call(
+        &s,
+        "motion.preview.window",
+        json!({
+            "startMicros": "0",
+            "endMicros": "100000",
+            "sampleCount": 2,
+            "thumbnailWidth": 96,
+            "columns": 2,
+            "expectedRevision": 0
+        }),
+    );
+    assert!(accepted.get("error").is_none(), "{accepted}");
+    let frames = accepted["result"]["representativeFrames"]
+        .as_array()
+        .unwrap();
+    assert_eq!(frames.len(), 2);
+    assert!(frames.iter().all(|frame| {
+        frame["timeMicros"]
+            .as_str()
+            .unwrap()
+            .parse::<i64>()
+            .is_ok_and(|time| (0..100_000).contains(&time))
+    }));
+}

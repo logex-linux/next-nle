@@ -59,11 +59,16 @@ pub fn input_schema(method: &str) -> Value {
         "motion.preview.frame" | "perception.analyze.frame" => {
             json!({"type":"object","required":["timeMicros"],"properties":{"timeMicros":{"type":"string","pattern":"^-?(0|[1-9][0-9]*)$"},"variantId":{"type":"string","format":"uuid"},"canvasId":{"type":"string","format":"uuid"},"inline":{"type":"boolean"}},"additionalProperties":false})
         }
-        "motion.preview.window" => {
-            let mut schema = capture_schema();
-            schema["properties"]["timesMicros"]["maxItems"] = 64.into();
-            schema
-        }
+        "motion.preview.window" => json!({
+            "type":"object",
+            "anyOf":[
+                capture_schema(),
+                object(&["timesMicros"], json!({
+                    "timesMicros":{"type":"array","minItems":1,"maxItems":64,"items":time()},
+                    "variantId":uuid(), "canvasId":uuid()
+                }))
+            ]
+        }),
         "motion.audit.run" => quality_schema(),
         "motion.shots.get" => {
             json!({"type":"object","required":["shotId"],"properties":{"shotId":{"type":"string"}},"additionalProperties":false})

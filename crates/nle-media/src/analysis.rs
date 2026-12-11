@@ -224,8 +224,8 @@ pub fn analyze_frame(frame: &Frame) -> Value {
                 (u16::from(c[0] >> 4) << 8) | (u16::from(c[1] >> 4) << 4) | u16::from(c[2] >> 4);
             let b = colors.entry(key).or_insert((0, [0; 3]));
             b.0 += 1;
-            for k in 0..3 {
-                b.1[k] += u64::from(c[k]);
+            for (sum, &channel) in b.1.iter_mut().zip(c) {
+                *sum += u64::from(channel);
             }
             let gradient = if x > 0 {
                 (0..3)

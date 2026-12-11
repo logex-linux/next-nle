@@ -1,9 +1,12 @@
 use crate::{Frame, MediaError, ProjectRoot, Result};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
+use std::ffi::CString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,42 +75,88 @@ impl FrameCache {
         s
     }
 }
-pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
-    static ID: AtomicU64 = AtomicU64::new(0);
+pub(crate) fn publish_new(staged: &Path, path: &Path) -> io::Result<()> {
+    let c_path = |path: &Path| {
+        CString::new(path.as_os_str().as_bytes())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
+    };
+    let from = c_path(staged)?;
+    let to = c_path(path)?;
+    // Both C strings remain live for the call. RENAME_EXCL never replaces the target.
+    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if matches!(error.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) {
+        fs::hard_link(staged, path)
+    } else {
+        Err(error)
+    }
+}
+
+pub(crate) fn lock_entry(path: &Path) -> Result<File> {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| MediaError::new("INVALID_UTF8", "cache filename"))?;
-    let temp = path.with_file_name(format!(
-        ".tmp-{}-{}-{name}",
-        std::process::id(),
-        ID.fetch_add(1, Ordering::Relaxed)
-    ));
-    let result = (|| {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        drop(f);
-        if path.exists() {
-            if std::fs::read(path)? != bytes {
-                return Err(MediaError::new(
-                    "CACHE_CONFLICT",
-                    "immutable cache key has different bytes",
-                ));
-            }
-            std::fs::remove_file(&temp)?;
-        } else {
-            std::fs::rename(&temp, path)?;
-        }
-        Ok(())
-    })();
-    if result.is_err() && temp.exists() {
-        std::fs::remove_file(&temp)?;
+        .ok_or_else(|| MediaError::new("INVALID_UTF8", "cache lock filename"))?;
+    // Keep the lock inode in place so all processes agree on the same lock.
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path.with_file_name(format!(".{name}.lock")))?;
+    if !lock.metadata()?.is_file() {
+        return Err(MediaError::new(
+            "INVALID_CACHE",
+            "cache lock must be a file",
+        ));
     }
-    result
+    // The live File owns the descriptor and releases the flock when dropped.
+    loop {
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return Ok(lock);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error.into());
+        }
+    }
+}
+
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+    let temp = crate::temporary_sibling(path)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        match publish_new(&temp, path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                if fs::metadata(path)?.len() == bytes.len() as u64 && fs::read(path)? == bytes {
+                    Ok(())
+                } else {
+                    Err(MediaError::new(
+                        "CACHE_CONFLICT",
+                        "immutable cache key has different bytes",
+                    ))
+                }
+            }
+            Err(error) => Err(error.into()),
+        }
+    })();
+    match fs::remove_file(&temp) {
+        Ok(()) => result,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => result,
+        Err(error) => result.and(Err(MediaError::new(
+            "CACHE_CLEANUP_FAILED",
+            format!("cache content committed but staging cleanup failed: {error}"),
+        ))),
+    }
 }
 /// Bounded cache metadata with a separate content checksum; this is integrity checking, not signing.
 pub(crate) fn read_receipt(path: &Path) -> Result<serde_json::Value> {
@@ -125,10 +174,40 @@ pub(crate) fn read_receipt(path: &Path) -> Result<serde_json::Value> {
     serde_json::from_slice(&std::fs::read(path)?).map_err(|_| corrupt())
 }
 pub(crate) fn write_receipt(path: &Path, value: &serde_json::Value) -> Result<()> {
+    if let Some(existing) = publish_receipt(path, value)? {
+        if existing != *value {
+            return Err(MediaError::new(
+                "CACHE_CONFLICT",
+                "immutable receipt differs",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn publish_receipt(
+    path: &Path,
+    value: &serde_json::Value,
+) -> Result<Option<serde_json::Value>> {
+    let _lock = lock_entry(path)?;
+    match fs::symlink_metadata(path) {
+        Ok(_) => return read_receipt(path).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error.into()),
+    }
+    // The JSON is the commit marker. A checksum without it belongs to an
+    // interrupted writer. A committed pair is never rewritten.
+    let sidecar = path.with_extension("json.sha256");
+    match fs::remove_file(&sidecar) {
+        Ok(()) => (),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error.into()),
+    }
     let bytes = serde_json::to_vec(value)?;
     let checksum = format!("sha256:{}", crate::digest(&bytes));
-    atomic_write(&path.with_extension("json.sha256"), checksum.as_bytes())?;
-    atomic_write(path, &bytes)
+    atomic_write(&sidecar, checksum.as_bytes())?;
+    atomic_write(path, &bytes)?;
+    Ok(None)
 }
 /// Only remove regular content-addressed cache files; never follow a symlink.
 pub fn prune(root: &ProjectRoot, namespace: &str, budget: u64) -> Result<u64> {
@@ -177,4 +256,41 @@ pub fn prune(root: &ProjectRoot, namespace: &str, budget: u64) -> Result<u64> {
         freed += size;
     }
     Ok(freed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receipt_reuse_preserves_computed_floating_point_metrics() {
+        let directory =
+            crate::temporary_sibling(&std::env::temp_dir().join("nle-receipt")).unwrap();
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("capture.json");
+        // 36,769 units of horizontal RGB change over 1,600 opaque pixels.
+        let mut bytes = Vec::new();
+        for row in 0..40 {
+            let mut red = 0;
+            for column in 0..40 {
+                if column > 0 {
+                    let step = if row * 39 + column <= 889 { 24 } else { 23 };
+                    red += if column % 2 == 1 { step } else { -step };
+                }
+                bytes.extend([red as u8, 0, 0, 255]);
+            }
+        }
+        let frame = Frame::new(40, 40, bytes).unwrap();
+        let visual = crate::analysis::analyze_frame(&frame);
+        assert_eq!(
+            visual["complexity"],
+            serde_json::json!(0.030040032679738562)
+        );
+        write_receipt(&path, &visual).unwrap();
+        let reused = write_receipt(&path, &visual);
+        let actual = read_receipt(&path);
+        fs::remove_dir_all(directory).unwrap();
+        reused.unwrap();
+        assert_eq!(actual.unwrap(), visual);
+    }
 }
