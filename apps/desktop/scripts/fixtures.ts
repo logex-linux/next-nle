@@ -107,6 +107,52 @@ const validateCanvasSpec = (() => {
 const FPS = { numerator: 2, denominator: 1 } as const;
 const ALPHA_SHOTS = ['aroll-smart-callout', 'speaker-lower-third'] as const;
 
+/**
+ * Authored sync audio. A pure periodic tone is ambiguous in the comparator's
+ * 20 ms marker probes (440 Hz aliases at 48000/440 ≈ 109 samples), so the bed
+ * is a smooth nonperiodic incommensurate mix and each predeclared probe time
+ * carries a finite Hann-windowed linear chirp on both channels. The chirp is
+ * broadband and nonperiodic inside the probe, giving a unique zero-lag minimum.
+ */
+const AUDIO_SAMPLE_RATE = 48000;
+const AUDIO_CHANNELS = 2;
+const AUDIO_MARKER_FRACTIONS = [0.1, 0.5, 0.9] as const;
+const AUDIO_MARKER_WINDOW_SECONDS = 0.02;
+const AUDIO_MARKER_CHIRP_SECONDS = 0.016;
+const AUDIO_MARKER_AMPLITUDE = 0.45;
+const AUDIO_BASE_COMPONENTS = [
+  { hz: 173.37, amplitude: 0.055, phase: 0.13 },
+  { hz: 287.11, amplitude: 0.045, phase: 1.17 },
+  { hz: 431.93, amplitude: 0.035, phase: 2.31 },
+  { hz: 613.47, amplitude: 0.025, phase: 0.71 },
+] as const;
+
+interface AudioMarkerPlan {
+  fraction: number;
+  timeMicros: string;
+  sampleIndex: number;
+  window: { lo: number; hi: number; samples: number; seconds: number };
+  chirp: { samples: number; seconds: number; hzStart: number[]; hzEnd: number[]; amplitude: number };
+}
+
+interface SyncAudio {
+  interleaved: Int16Array;
+  markerPlan: AudioMarkerPlan[];
+  guard: {
+    finite: true;
+    sampleRate: number;
+    channels: number;
+    frameCount: number;
+    durationMicros: string;
+    peak: number;
+    dc: number[];
+    dcResidual: number[];
+    rms: number[];
+    quantizedPeak: number;
+    range: string;
+  };
+}
+
 interface OrientationFixture {
   orientation: Orientation;
   width: number;
@@ -229,6 +275,141 @@ function ffprobe(file: string) {
     streams: Array<{ index: number; codec_type: string; codec_name: string; width?: number; height?: number; pix_fmt?: string; sample_rate?: string; channels?: number }>;
     format: { format_name: string; duration: string };
   };
+}
+
+/** Deterministic smooth nonperiodic bed + finite chirp markers at 0.1/0.5/0.9. */
+function buildSyncAudio(totalSeconds: number): SyncAudio {
+  const frameCount = Math.round(totalSeconds * AUDIO_SAMPLE_RATE);
+  const samples = Array.from({ length: AUDIO_CHANNELS }, () => new Float64Array(frameCount));
+  for (let ch = 0; ch < AUDIO_CHANNELS; ch += 1) {
+    const out = samples[ch]!;
+    for (let n = 0; n < frameCount; n += 1) {
+      const t = n / AUDIO_SAMPLE_RATE;
+      let value = 0;
+      for (const component of AUDIO_BASE_COMPONENTS) {
+        value += component.amplitude * Math.sin(2 * Math.PI * component.hz * t + component.phase + ch * 0.37);
+      }
+      // Slow, incommensurate amplitude motion keeps the bed nonperiodic.
+      value *= 0.75 + 0.25 * Math.sin(2 * Math.PI * 0.173 * t + 0.41 + ch * 0.23);
+      out[n] = value;
+    }
+  }
+
+  const chirpSamples = Math.max(8, Math.round(AUDIO_MARKER_CHIRP_SECONDS * AUDIO_SAMPLE_RATE));
+  const chirpSeconds = (chirpSamples - 1) / AUDIO_SAMPLE_RATE;
+  const windowSamples = Math.max(8, Math.round(AUDIO_MARKER_WINDOW_SECONDS * AUDIO_SAMPLE_RATE));
+  const markerPlan: AudioMarkerPlan[] = [];
+  for (const fraction of AUDIO_MARKER_FRACTIONS) {
+    const center = Math.round(fraction * frameCount);
+    const start = center - Math.floor(chirpSamples / 2);
+    const hzStart = [1200, 1850];
+    const hzEnd = [9000, 7500];
+    for (let ch = 0; ch < AUDIO_CHANNELS; ch += 1) {
+      const f0 = hzStart[ch]!;
+      const f1 = hzEnd[ch]!;
+      const out = samples[ch]!;
+      for (let k = 0; k < chirpSamples; k += 1) {
+        const index = start + k;
+        if (index < 0 || index >= frameCount) continue;
+        const t = k / AUDIO_SAMPLE_RATE;
+        const hann = 0.5 - 0.5 * Math.cos((2 * Math.PI * k) / (chirpSamples - 1));
+        const phase = 2 * Math.PI * (f0 * t + (0.5 * (f1 - f0) * t * t) / chirpSeconds);
+        out[index]! += AUDIO_MARKER_AMPLITUDE * hann * Math.sin(phase + ch * 0.5);
+      }
+    }
+    const lo = Math.max(0, center - Math.floor(windowSamples / 2));
+    const hi = Math.min(frameCount, center + Math.floor(windowSamples / 2));
+    markerPlan.push({
+      fraction,
+      timeMicros: micros(fraction * totalSeconds),
+      sampleIndex: center,
+      window: { lo, hi, samples: hi - lo, seconds: (hi - lo) / AUDIO_SAMPLE_RATE },
+      chirp: { samples: chirpSamples, seconds: chirpSeconds, hzStart, hzEnd, amplitude: AUDIO_MARKER_AMPLITUDE },
+    });
+  }
+
+  // DC/range guard before quantization: finite, zero-mean, non-silent, headroom.
+  const dc: number[] = [];
+  const dcResidual: number[] = [];
+  const rms: number[] = [];
+  let peak = 0;
+  for (const out of samples) {
+    let sum = 0;
+    for (const value of out) {
+      if (!Number.isFinite(value)) throw new Error('sync audio produced a non-finite sample');
+      sum += value;
+    }
+    const mean = sum / frameCount;
+    dc.push(mean);
+    let sumSquares = 0;
+    let residualSum = 0;
+    for (let n = 0; n < frameCount; n += 1) {
+      out[n]! -= mean;
+      const value = out[n]!;
+      if (!Number.isFinite(value)) throw new Error('sync audio DC removal produced a non-finite sample');
+      residualSum += value;
+      peak = Math.max(peak, Math.abs(value));
+      sumSquares += value * value;
+    }
+    dcResidual.push(residualSum / frameCount);
+    rms.push(Math.sqrt(sumSquares / frameCount));
+  }
+  const dcMax = Math.max(...dc.map(Math.abs));
+  const residualMax = Math.max(...dcResidual.map(Math.abs));
+  if (!(peak > 0.01 && peak <= 0.95)) throw new Error(`sync audio peak ${peak} outside (0.01, 0.95]`);
+  if (!(dcMax <= 1e-4)) throw new Error(`sync audio pre-removal DC ${dcMax} exceeds guard`);
+  if (!(residualMax <= 1e-12)) throw new Error(`sync audio residual DC ${residualMax} exceeds guard`);
+  if (!rms.every((value) => value > 0.01)) throw new Error(`sync audio is silent: ${rms.join(', ')}`);
+
+  const interleaved = new Int16Array(frameCount * AUDIO_CHANNELS);
+  let quantizedPeak = 0;
+  for (let n = 0; n < frameCount; n += 1) {
+    for (let ch = 0; ch < AUDIO_CHANNELS; ch += 1) {
+      const quantized = Math.max(-32768, Math.min(32767, Math.round(samples[ch]![n]! * 32767)));
+      interleaved[n * AUDIO_CHANNELS + ch] = quantized;
+      quantizedPeak = Math.max(quantizedPeak, Math.abs(quantized));
+    }
+  }
+  if (quantizedPeak >= 32768) throw new Error(`sync audio quantized peak ${quantizedPeak} overflowed s16`);
+
+  return {
+    interleaved,
+    markerPlan,
+    guard: {
+      finite: true,
+      sampleRate: AUDIO_SAMPLE_RATE,
+      channels: AUDIO_CHANNELS,
+      frameCount,
+      durationMicros: micros(totalSeconds),
+      peak,
+      dc,
+      dcResidual,
+      rms,
+      quantizedPeak,
+      range: 'float PCM [-0.95,0.95] -> s16 [-32768,32767]',
+    },
+  };
+}
+
+/** Deterministic 16-bit PCM WAV writer (no external process, no timestamps). */
+function pcm16Wav(interleaved: Int16Array, sampleRate: number, channels: number): Buffer {
+  const dataBytes = interleaved.length * 2;
+  const buffer = Buffer.alloc(44 + dataBytes);
+  buffer.write('RIFF', 0, 'ascii');
+  buffer.writeUInt32LE(36 + dataBytes, 4);
+  buffer.write('WAVE', 8, 'ascii');
+  buffer.write('fmt ', 12, 'ascii');
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(channels, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * channels * 2, 28);
+  buffer.writeUInt16LE(channels * 2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write('data', 36, 'ascii');
+  buffer.writeUInt32LE(dataBytes, 40);
+  for (let i = 0; i < interleaved.length; i += 1) buffer.writeInt16LE(interleaved[i]!, 44 + i * 2);
+  return buffer;
 }
 
 function buildProject(fx: OrientationFixture, geometry: SubjectGeometry, totalSeconds: number, footage: { relativePath: string; probe: ReturnType<typeof ffprobe> }, audio: { relativePath: string; probe: ReturnType<typeof ffprobe> }) {
@@ -453,11 +634,22 @@ async function main() {
   }
   const audioRel = 'media/tone-48k.wav';
   const audioFile = path.join(OUT, audioRel);
-  ffmpeg(['-f', 'lavfi', '-i', `sine=frequency=440:sample_rate=48000:duration=${totalSeconds}`], ['-ac', '2', '-c:a', 'pcm_s16le'], audioFile);
+  const syncAudio = buildSyncAudio(totalSeconds);
+  await writeFile(audioFile, pcm16Wav(syncAudio.interleaved, AUDIO_SAMPLE_RATE, AUDIO_CHANNELS));
   const audioProbe = ffprobe(audioFile);
   const audioBytes = await readFile(audioFile);
   const audio = { relativePath: audioRel, probe: audioProbe };
-  media.push({ kind: 'audio', relativePath: audioRel, bytes: audioBytes.length, sha256: sha256File(audioBytes), sampleRate: Number(audioProbe.streams[0]!.sample_rate), channels: audioProbe.streams[0]!.channels });
+  const audioPlan = {
+    relativePath: audioRel,
+    generator: 'deterministic in-process PCM: incommensurate smooth bed + Hann-windowed linear chirp markers',
+    sampleRate: AUDIO_SAMPLE_RATE,
+    channels: AUDIO_CHANNELS,
+    durationMicros: micros(totalSeconds),
+    markerFractions: [...AUDIO_MARKER_FRACTIONS],
+    markers: syncAudio.markerPlan,
+    guard: syncAudio.guard,
+  };
+  media.push({ kind: 'audio', relativePath: audioRel, bytes: audioBytes.length, sha256: sha256File(audioBytes), sampleRate: Number(audioProbe.streams[0]!.sample_rate), channels: audioProbe.streams[0]!.channels, markerPlan: syncAudio.markerPlan, guard: syncAudio.guard });
 
   // 2. Projects + the pre-benchmark declaration (ROI/subjectBox/sync markers).
   const ajv = new Ajv({ allErrors: true, strict: false });
@@ -465,7 +657,7 @@ async function main() {
   const validateProject = ajv.compile(projectSchema);
   const projects: Array<Record<string, unknown>> = [];
   const built = new Map<Orientation, { project: any; canvas: any; mgClips: MgClip[] }>();
-  const prebenchmark: Record<string, unknown> = { declaredAt: new Date().toISOString(), locale: LOCALE, fps: FPS, orientations: {} };
+  const prebenchmark: Record<string, unknown> = { declaredAt: new Date().toISOString(), locale: LOCALE, fps: FPS, audio: audioPlan, orientations: {} };
   for (const fx of ORIENTATION_FIXTURES) {
     const mediaEntry = mediaByOrientation.get(fx.orientation)!;
     const geometry = geometries.get(fx.orientation)!;
