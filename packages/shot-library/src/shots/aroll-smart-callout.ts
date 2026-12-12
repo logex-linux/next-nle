@@ -163,9 +163,25 @@ function render(ctx: ShotContext<ArollSmartCalloutProps>) {
   // Spotlight dim outside the subject.
   if (p.shape === 'spotlight') {
     const dim = Easing.outCubic(ctx.beat(0, 0.25)) * 0.42;
-    const r = 18 * u;
-    const hole = `M${target.x + r} ${target.y}H${target.x + target.width - r}Q${target.x + target.width} ${target.y} ${target.x + target.width} ${target.y + r}V${target.y + target.height - r}Q${target.x + target.width} ${target.y + target.height} ${target.x + target.width - r} ${target.y + target.height}H${target.x + r}Q${target.x} ${target.y + target.height} ${target.x} ${target.y + target.height - r}V${target.y + r}Q${target.x} ${target.y} ${target.x + r} ${target.y}Z`;
-    nodes.push(pathNode(`M0 0H${ctx.width}V${ctx.height}H0Z${hole}`, { fill: '#05070A', opacity: dim }));
+    // The dim stays exactly as intentional as before (same beat, same 0.42 opacity,
+    // same subject ROI). Only its outer rectangle changes: it is drawn inside the
+    // declared safe area instead of across the whole canvas.
+    const s = ctx.safe;
+    // Actor cutout keeps the exact subject box; it is clipped to the dim's own
+    // extent so the compound path can never paint outside the safe area.
+    const hx = Math.max(target.x, s.x);
+    const hy = Math.max(target.y, s.y);
+    const hw = Math.min(target.x + target.width, s.x + s.width) - hx;
+    const hh = Math.min(target.y + target.height, s.y + s.height) - hy;
+    if (hw > 0 && hh > 0) {
+      const r = Math.max(0, Math.min(18 * u, hw / 2, hh / 2));
+      // Counter-clockwise hole against the clockwise outer rectangle, so the cutout
+      // holds under the default non-zero fill rule as well as even-odd.
+      const hole =
+        `M${hx + hw - r} ${hy}H${hx + r}Q${hx} ${hy} ${hx} ${hy + r}V${hy + hh - r}Q${hx} ${hy + hh} ${hx + r} ${hy + hh}` +
+        `H${hx + hw - r}Q${hx + hw} ${hy + hh} ${hx + hw} ${hy + hh - r}V${hy + r}Q${hx + hw} ${hy} ${hx + hw - r} ${hy}Z`;
+      nodes.push(pathNode(`M${s.x} ${s.y}H${s.x + s.width}V${s.y + s.height}H${s.x}Z${hole}`, { fill: '#05070A', opacity: dim }));
+    }
   }
   // Corner brackets.
   const bIn = settledSpring({ frame: ctx.frame, fps: ctx.fps, delay: ctx.at(0.16), endFrame: ctx.settleFrame, config: { mass: 1, stiffness: 240, damping: 18 } });
