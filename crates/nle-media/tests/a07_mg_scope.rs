@@ -69,13 +69,19 @@ fn exact_case_provider_resolution_rejects_aliases_symlinks_and_directories() {
             "{locator}"
         );
     }
+    // Traversal and non-canonical locators are rejected by normalize_locator
+    // before any disk access, so they surface as VALIDATION_FAILED (not INVALID_PATH).
     for locator in [
         "../provider.rgba",
         "/provider.rgba",
         "media\\frame.rgba",
         "media//frame.rgba",
     ] {
-        assert!(root.resolve_exact_file(locator).is_err(), "{locator}");
+        assert_eq!(
+            root.resolve_exact_file(locator).unwrap_err().code,
+            "VALIDATION_FAILED",
+            "{locator}"
+        );
     }
     std::os::unix::fs::symlink(
         scratch.0.join("provider.rgba"),
@@ -146,6 +152,23 @@ mod helpers {
             fallbacks: Vec::new(),
             codec_validation: json!({"encodedSha256":format!("sha256:{}", nle_media::digest(b"encoded"))}),
         }
+    }
+
+    /// A second complete cache record valid for the same determinants/scope but
+    /// with different baked provenance, used to simulate a real rebind.
+    pub(super) fn alternate_cache(key: &nle_media::mg::MgKey) -> nle_media::mg::MgCache {
+        let mut cache = cache(key);
+        let salt = nle_media::digest(b"alternate-mg-view");
+        cache.frame_hashes = (0..cache.frame_count)
+            .map(|n| format!("sha256:{}", nle_media::digest(format!("{salt}:{n}").as_bytes())))
+            .collect();
+        cache.relative_path = format!(".mg-cache/{}.alt.rgba", cache.key);
+        cache.encoded_relative_path = format!(".mg-cache/{}.alt.mkv", cache.key);
+        cache.raw_bytes += 1;
+        cache.encoded_bytes += 1;
+        cache.codec_validation =
+            json!({"encodedSha256":format!("sha256:{}", nle_media::digest(b"alternate-encoded"))});
+        cache
     }
 }
 
@@ -243,4 +266,136 @@ fn scoped_mg_bindings_isolate_canvas_and_variant_and_keep_legacy_bind() {
     engine.bind_mg("55555555-5555-4555-8555-555555555556".into(), tampered);
     let next = engine.snapshot(editor.snapshot(), Some(&canvas_a)).unwrap();
     assert_ne!(before, next.determinant);
+}
+
+#[cfg(feature = "external-tools")]
+#[test]
+fn concurrent_scoped_rebinds_expose_exactly_one_complete_precomputed_view() {
+    use nle_media::{Ffmpeg, MediaConfig, ProjectRoot, RenderEngine};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Barrier;
+
+    const CLIP: &str = "55555555-5555-4555-8555-555555555556";
+    const ROUNDS: usize = 256;
+
+    let scratch = Scratch::new();
+    let root = ProjectRoot::new(&scratch.0).unwrap();
+    let ffmpeg = Ffmpeg::discover(MediaConfig::default()).unwrap();
+    let p = helpers::project();
+    let project = nle_core::Editor::new(p.clone()).unwrap().snapshot();
+    let variant = "88888888-8888-4888-8888-888888888888";
+    let canvas_a = p["canvases"][0]["id"].as_str().unwrap().to_owned();
+    let canvas_b = p["canvases"][1]["id"].as_str().unwrap().to_owned();
+    let key_a = helpers::key_for(&p, 0);
+    let key_b = helpers::key_for(&p, 1);
+    let cache_a = helpers::cache(&key_a);
+    let cache_alt = helpers::alternate_cache(&key_a);
+    let engine = RenderEngine::new(root, ffmpeg, 1024 * 1024);
+
+    // Same scoped key, plus independent canvas and base-variant scopes.
+    engine
+        .bind_mg_scoped(CLIP, &canvas_a, Some(variant), cache_a.clone())
+        .unwrap();
+    engine
+        .bind_mg_scoped(CLIP, &canvas_b, Some(variant), helpers::cache(&key_b))
+        .unwrap();
+    engine
+        .bind_mg_scoped(CLIP, &canvas_a, None, cache_a.clone())
+        .unwrap();
+
+    let view = |canvas: &str, variant: Option<&str>| {
+        engine
+            .snapshot_variant(project.clone(), Some(canvas), variant)
+            .unwrap()
+    };
+    let expected_a = view(&canvas_a, Some(variant));
+    engine
+        .bind_mg_scoped(CLIP, &canvas_a, Some(variant), cache_alt.clone())
+        .unwrap();
+    let expected_alt = view(&canvas_a, Some(variant));
+    engine
+        .bind_mg_scoped(CLIP, &canvas_a, Some(variant), cache_a.clone())
+        .unwrap();
+    let expected_canvas_b = view(&canvas_b, Some(variant));
+    let expected_base = view(&canvas_a, None);
+
+    assert_ne!(expected_a.determinant, expected_alt.determinant);
+    assert_ne!(expected_a.determinant, expected_canvas_b.determinant);
+    assert_ne!(expected_a.determinant, expected_base.determinant);
+    assert_ne!(expected_canvas_b.determinant, expected_base.determinant);
+
+    let cache_json = |cache: &nle_media::mg::MgCache| serde_json::to_value(cache).unwrap();
+    let cache_a_json = cache_json(&cache_a);
+    let cache_alt_json = cache_json(&cache_alt);
+    let check_complete = |snapshot: &nle_media::RenderSnapshot,
+                          seen_a: &mut usize,
+                          seen_alt: &mut usize| {
+        assert_eq!(snapshot.mg.len(), 1);
+        let selected = snapshot.mg.get(CLIP).expect("selected MG binding");
+        let selected_json = cache_json(selected);
+        if selected_json == cache_a_json {
+            assert_eq!(snapshot.determinant, expected_a.determinant);
+            *seen_a += 1;
+        } else if selected_json == cache_alt_json {
+            assert_eq!(snapshot.determinant, expected_alt.determinant);
+            *seen_alt += 1;
+        } else {
+            panic!("snapshot selected a partial/foreign MG cache: {selected:?}");
+        }
+    };
+
+    let start = Barrier::new(2);
+    let consumer_started = AtomicBool::new(false);
+    let (seen_a, seen_alt) = std::thread::scope(|scope| {
+        let producer = scope.spawn(|| {
+            start.wait();
+            // Let the consumer reach its snapshot loop before rebinding starts.
+            while !consumer_started.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            for i in 0..ROUNDS {
+                let next = if i % 2 == 0 { &cache_alt } else { &cache_a };
+                engine
+                    .bind_mg_scoped(CLIP, &canvas_a, Some(variant), next.clone())
+                    .unwrap();
+                std::thread::yield_now();
+            }
+        });
+        let consumer = scope.spawn(|| {
+            start.wait();
+            consumer_started.store(true, Ordering::Release);
+            let mut seen_a = 0usize;
+            let mut seen_alt = 0usize;
+            for _ in 0..ROUNDS {
+                let snapshot = view(&canvas_a, Some(variant));
+                check_complete(&snapshot, &mut seen_a, &mut seen_alt);
+                assert_eq!(snapshot.variant, format!("variant:{variant}"));
+
+                let other = view(&canvas_b, Some(variant));
+                assert_eq!(other.determinant, expected_canvas_b.determinant);
+                assert_eq!(other.mg.len(), 1);
+                let base = view(&canvas_a, None);
+                assert_eq!(base.determinant, expected_base.determinant);
+                assert_eq!(base.mg.len(), 1);
+
+                assert_ne!(snapshot.determinant, other.determinant);
+                assert_ne!(snapshot.determinant, base.determinant);
+                assert_ne!(other.determinant, base.determinant);
+                std::thread::yield_now();
+            }
+            (seen_a, seen_alt)
+        });
+        producer.join().unwrap();
+        consumer.join().unwrap()
+    });
+
+    assert_eq!(seen_a + seen_alt, ROUNDS);
+    // Producer's last iteration binds cache_a; after both threads join the
+    // scoped view must settle on that complete precomputed cache.
+    let settled = view(&canvas_a, Some(variant));
+    let mut settled_a = 0;
+    let mut settled_alt = 0;
+    check_complete(&settled, &mut settled_a, &mut settled_alt);
+    assert_eq!((settled_a, settled_alt), (1, 0));
+    assert_eq!(settled.determinant, expected_a.determinant);
 }
