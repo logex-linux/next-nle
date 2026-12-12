@@ -433,6 +433,22 @@ impl RenderEngine {
     }
     /// One compiled immutable plan for playback, inspection, capture and export.
     pub fn render_frame(&self, snapshot: &RenderSnapshot, time_us: i64) -> Result<Frame> {
+        self.render_layers(snapshot, time_us, false)
+    }
+    /// Actual active MG/subtitle foreground alpha, without footage backgrounds.
+    pub(crate) fn render_foreground_frame(
+        &self,
+        snapshot: &RenderSnapshot,
+        time_us: i64,
+    ) -> Result<Frame> {
+        self.render_layers(snapshot, time_us, true)
+    }
+    fn render_layers(
+        &self,
+        snapshot: &RenderSnapshot,
+        time_us: i64,
+        foreground_only: bool,
+    ) -> Result<Frame> {
         if time_us < 0 {
             return Err(MediaError::new(
                 "INVALID_TIME",
@@ -444,6 +460,9 @@ impl RenderEngine {
             .layers
             .iter()
             .filter(|l| time_us >= l.start && time_us < l.start + l.duration)
+            .filter(|l| {
+                !foreground_only || matches!(l.clip["type"].as_str(), Some("mg") | Some("subtitle"))
+            })
             .collect();
         let mut output = None;
         for layer in &active {

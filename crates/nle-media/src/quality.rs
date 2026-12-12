@@ -155,7 +155,7 @@ impl RenderEngine {
             .map(|p| crate::hash_file(&self.root.resolve(p)?))
             .transpose()?;
         let key = crate::digest(&crate::canonical_json(
-            &json!({"version":4,"snapshot":snapshot.determinant,"options":options,"exportHash":export_hash}),
+            &json!({"version":5,"snapshot":snapshot.determinant,"options":options,"exportHash":export_hash}),
         )?);
         let path = format!(".analysis/{}/audit-{key}.json", snapshot.determinant);
         let output = self.root.output(&path)?;
@@ -179,7 +179,16 @@ impl RenderEngine {
             let mut max_overlap = 0.0f64;
             let mut measured = false;
             let mut occlusions = 0;
+            let mut safe_violations = 0u64;
             for frame in window["frames"].as_array().unwrap() {
+                let time = nle_core::timeline::micros(&frame["timeMicros"])?;
+                let foreground = self.render_foreground_frame(snapshot, time)?;
+                let outside = crate::capture::foreground_safe_outside_ratio(
+                    &foreground,
+                    &snapshot.canvas,
+                    options.capture.thumbnail_width,
+                )?;
+                safe_violations += u64::from(outside > 0.001);
                 let bbox = options.subject_box.as_ref().or_else(|| {
                     if has_footage {
                         frame["visual"]["salientRegion"]
@@ -190,7 +199,6 @@ impl RenderEngine {
                     }
                 });
                 if let Some(bbox) = bbox {
-                    let time = nle_core::timeline::micros(&frame["timeMicros"])?;
                     let score = self.mg_subject_overlap(snapshot, time, bbox)?;
                     max_overlap = max_overlap.max(score);
                     occlusions += usize::from(score > options.max_subject_overlap);
@@ -199,9 +207,10 @@ impl RenderEngine {
             }
             metrics["subjectOverlapScore"] = max_overlap.into();
             metrics["subjectOcclusions"] = occlusions.into();
-            let safe = metrics["safeAreaViolations"].as_u64().unwrap();
+            metrics["safeAreaViolations"] = safe_violations.into();
+            let safe = safe_violations;
             let layout = metrics["layoutJumpScore"].as_f64().unwrap();
-            checks.push(check("safe_area",if safe==0{"pass"}else{"fail"},"warning",format!("{safe} sampled composite-alpha intrusion frames against configured safeArea; foreground intent requires review"),&evidence,id));
+            checks.push(check("safe_area",if safe==0{"pass"}else{"fail"},"warning",format!("{safe} sampled foreground-alpha intrusion frames against configured safeArea; foreground intent requires review"),&evidence,id));
             checks.push(check(
                 "layout_jump",
                 if layout <= options.max_layout_jump {
