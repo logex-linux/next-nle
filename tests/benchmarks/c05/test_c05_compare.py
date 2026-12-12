@@ -558,5 +558,104 @@ class OracleIntegrationTest(unittest.TestCase):
             self.assertTrue(np.array_equal(q[0][k], decoded[k]), k)
 
 
+@unittest.skipUnless(have_ffmpeg(), "ffmpeg/ffprobe not available")
+class RecipeChromaSitingRegressionTest(unittest.TestCase):
+    """The Q420 recipe must be explicitly left-sited, not FFmpeg's center default.
+
+    Odd frame dimensions make the siting observable in the raw planes: a
+    center-sited conversion differs from a left-sited one, while FFmpeg's
+    omitted-option default reproduces center. The input below is deliberately
+    asymmetric in colour so any phase difference shows up in U/V.
+    """
+
+    WIDTH = 15
+    HEIGHT = 9
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = c05.make_tempdir("c05-siting-")
+        cls.runner = c05.Runner()
+        yy, xx = np.mgrid[0:cls.HEIGHT, 0:cls.WIDTH]
+        r = np.where(xx % 2 == 0, 255, 0).astype(np.uint8)
+        b = np.where(xx % 2 == 0, 0, 255).astype(np.uint8)
+        g = ((yy * 37) % 256).astype(np.uint8)
+        cls.rgb = np.stack([r, g, b], axis=-1).astype(np.uint8)
+
+    @classmethod
+    def tearDownClass(cls):
+        c05.cleanup(cls.tmp)
+
+    def _recipe_planes(self, chroma_option):
+        """Run the recipe with an explicit chroma option (None = omit it)."""
+        scale = "scale=out_color_matrix=bt709:out_range=tv"
+        if chroma_option:
+            scale += ":" + chroma_option
+        scale += ":flags=" + c05.SWS_FLAGS
+        raw = np.ascontiguousarray(self.rgb, dtype=np.uint8).tobytes()
+        argv = [
+            "ffmpeg", "-v", "error",
+            "-f", "rawvideo", "-pix_fmt", "rgb24",
+            "-s", "%dx%d" % (self.WIDTH, self.HEIGHT),
+            "-r", "1", "-i", "-",
+            "-vf", scale,
+            "-f", "rawvideo", "-pix_fmt", "yuv420p", "-",
+        ]
+        proc = self.runner.check(
+            argv, stdin=raw, label="regression:recipe:" + (chroma_option or "omitted")
+        )
+        return c05.split_frame(proc.stdout, "yuv420p", self.WIDTH, self.HEIGHT)
+
+    def _assert_planes_equal(self, actual, expected, context):
+        for plane in ("Y", "U", "V"):
+            self.assertTrue(
+                np.array_equal(actual[plane], expected[plane]),
+                "%s: plane %s differs" % (context, plane),
+            )
+
+    def test_recipe_literal_declares_explicit_left(self):
+        self.assertIn("out_chroma_loc=left", c05.RECIPE_SCALE)
+
+    def test_result_receipt_records_explicit_scale_filter(self):
+        result = c05.build_result([], self.runner, {"numpy": "test"})
+        self.assertEqual(result["recipe"]["outChromaLocation"], "left")
+        self.assertEqual(result["recipe"]["chromaLocation"], "left")
+        self.assertIn("out_chroma_loc=left", result["recipe"]["scaleFilter"])
+        self.assertIn("out_chroma_loc=left", c05.RECIPE_SCALE)
+
+    def test_make_q420_matches_explicit_left_byte_for_byte(self):
+        actual = c05.make_q420(
+            self.runner, [self.rgb], self.WIDTH, self.HEIGHT, fps=1
+        )[0]
+        explicit_left = self._recipe_planes("out_chroma_loc=left")
+        self._assert_planes_equal(actual, explicit_left, "make_q420 vs explicit-left")
+
+    def test_make_q420_is_not_center_sited_on_asymmetric_input(self):
+        actual = c05.make_q420(
+            self.runner, [self.rgb], self.WIDTH, self.HEIGHT, fps=1
+        )[0]
+        center = self._recipe_planes("out_chroma_loc=center")
+        # Guard that the fixture can actually distinguish the two sitings.
+        self.assertFalse(np.array_equal(center["U"], self._recipe_planes(
+            "out_chroma_loc=left")["U"]), "fixture cannot distinguish siting")
+        self.assertFalse(
+            np.array_equal(actual["U"], center["U"]),
+            "make_q420 produced center-sited chroma (U)",
+        )
+        self.assertFalse(
+            np.array_equal(actual["V"], center["V"]),
+            "make_q420 produced center-sited chroma (V)",
+        )
+
+    def test_omitting_chroma_option_reproduces_center_default(self):
+        # Root-cause control: the pre-fix literal omitted the option and thus
+        # matched FFmpeg's center default, not the declared left siting.
+        omitted = self._recipe_planes(None)
+        center = self._recipe_planes("out_chroma_loc=center")
+        left = self._recipe_planes("out_chroma_loc=left")
+        self._assert_planes_equal(omitted, center, "omitted vs center")
+        self.assertFalse(np.array_equal(omitted["U"], left["U"]))
+        self.assertFalse(np.array_equal(omitted["V"], left["V"]))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

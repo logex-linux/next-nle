@@ -55,6 +55,16 @@ def _write_tone(path, sample_rate=48000, duration=2.0):
         fh.writeframes(bytes(data))
 
 
+def _write_silence(path, sample_rate=48000, duration=2.0):
+    """Write a real stereo PCM stream whose every sample is exactly zero."""
+    frames = int(sample_rate * duration)
+    with wave.open(path, "w") as fh:
+        fh.setnchannels(2)
+        fh.setsampwidth(2)
+        fh.setframerate(sample_rate)
+        fh.writeframes(b"\x00\x00\x00\x00" * frames)
+
+
 def _write_reference_hashes(media, width, height, frames, path):
     """Hash a source media independently of the golden file under test.
 
@@ -99,7 +109,7 @@ def _build_lossless_pair(root, width=160, height=96, frames=60, fps=30):
         "-f", "lavfi", "-i",
         "testsrc2=size=%dx%d:rate=%d:duration=%d" % (width, height, fps, frames // fps),
         "-vf",
-        "scale=out_color_matrix=bt709:out_range=tv:"
+        "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:"
         "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
         "-pix_fmt", "yuv420p", "-frames:v", str(frames), "-c:v", "ffv1", source420,
     ])
@@ -113,7 +123,7 @@ def _build_lossless_pair(root, width=160, height=96, frames=60, fps=30):
     _run([
         "ffmpeg", "-y", "-v", "error", "-i", golden,
         "-vf",
-        "scale=out_color_matrix=bt709:out_range=tv:"
+        "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:"
         "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
         "-pix_fmt", "yuv420p", "-c:v", "ffv1", "-frames:v", str(frames), candidate,
     ])
@@ -133,7 +143,7 @@ def _build_static_pair(root, width=32, height=32, frames=17, fps=1):
         "-f", "lavfi", "-i",
         "color=c=gray:size=%dx%d:rate=%d:duration=%d" % (width, height, fps, frames),
         "-vf",
-        "scale=out_color_matrix=bt709:out_range=tv:"
+        "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:"
         "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
         "-pix_fmt", "yuv420p", "-frames:v", str(frames), "-c:v", "ffv1", source420,
     ])
@@ -145,7 +155,7 @@ def _build_static_pair(root, width=32, height=32, frames=17, fps=1):
     _run([
         "ffmpeg", "-y", "-v", "error", "-i", golden,
         "-vf",
-        "scale=out_color_matrix=bt709:out_range=tv:"
+        "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:"
         "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
         "-pix_fmt", "yuv420p", "-c:v", "ffv1", "-frames:v", str(frames), candidate,
     ])
@@ -166,6 +176,23 @@ class ProductionCompletenessTest(unittest.TestCase):
         _write_reference_hashes(cls.source420, 160, 96, 60, cls.reference_hashes)
         cls.audio = os.path.join(cls.tmp, "tone.wav")
         _write_tone(cls.audio)
+        cls.silent = os.path.join(cls.tmp, "silence.wav")
+        _write_silence(cls.silent)
+        # Known MG-only-style snapshots mux their stereo zeros into the media
+        # themselves. Build read-only copies so the no-separate-audio fallback
+        # exercises the actual reference/candidate streams.
+        cls.golden_with_silence = os.path.join(cls.tmp, "golden-mg-only.mkv")
+        cls.candidate_with_silence = os.path.join(cls.tmp, "candidate-mg-only.mkv")
+        for source, target in (
+            (cls.golden, cls.golden_with_silence),
+            (cls.candidate, cls.candidate_with_silence),
+        ):
+            _run([
+                "ffmpeg", "-y", "-v", "error",
+                "-i", source, "-i", cls.silent,
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "copy", "-c:a", "copy", target,
+            ])
         cls.roi = os.path.join(cls.tmp, "roi.json")
         with open(cls.roi, "w", encoding="utf-8") as fh:
             json.dump(
@@ -226,8 +253,10 @@ class ProductionCompletenessTest(unittest.TestCase):
         result = self._run()
         checks = _check_map(result)
         absolute = checks["absolute-rgb"]
-        self.assertEqual(absolute["kind"], "historical")
+        self.assertEqual(absolute["kind"], "control")
         self.assertEqual(absolute["expect"], "fail")
+        self.assertEqual(absolute["status"], "fail")
+        self.assertTrue(absolute["confirmed"])
         self.assertFalse(absolute["metrics"]["affectsExit"])
         self.assertTrue(absolute["metrics"]["expectedFailConfirmed"])
         self.assertTrue(result["summary"]["overallPass"])
@@ -248,6 +277,142 @@ class ProductionCompletenessTest(unittest.TestCase):
                 self.golden, self.candidate, "historical", "0,1", "c06-hist",
                 pressure=True,
             )
+
+    def test_pressure_expect_silence_accepts_exact_zero_stereo(self):
+        result = self._run(
+            audio_source=self.silent,
+            audio_candidate=self.silent,
+            pressure_expect_silence=True,
+        )
+        checks = _check_map(result)
+        audio = checks["audio-drift"]
+        self.assertEqual(audio["kind"], "production")
+        self.assertEqual(audio["status"], "pass", audio)
+        metrics = audio["metrics"]
+        self.assertEqual(metrics["audioSyncMarkers"], "not_applicable")
+        self.assertIn(
+            "no audio expected at frozen MG-only case",
+            metrics["audioSyncMarkersReason"],
+        )
+        self.assertFalse(metrics["markerSyncCertified"])
+        self.assertEqual(metrics["markers"], [])
+        self.assertEqual(metrics["offsets"], [])
+        self.assertFalse(metrics["checks"]["markers"])
+        self.assertEqual(
+            metrics["audioSyncMarkersDeclaration"],
+            "not_applicable/no audio expected at frozen MG-only case",
+        )
+        for check in (
+            "originMetadata", "stereo", "exactZero", "count", "duration",
+            "startPts", "originalLength", "pass",
+        ):
+            self.assertTrue(metrics["checks"][check], check)
+        self.assertEqual(metrics["sourceDecoded"]["maxAbs"], 0.0)
+        self.assertEqual(metrics["candidateDecoded"]["maxAbs"], 0.0)
+        self.assertIsNotNone(metrics["proofInputs"]["source"]["sha256"])
+        self.assertIsNotNone(metrics["proofInputs"]["candidate"]["sha256"])
+        self.assertEqual(result["extra"]["audioSyncMarkers"], "not_applicable")
+        self.assertTrue(
+            result["extra"]["audioSyncMarkersReason"].startswith(
+                "no audio expected at frozen MG-only case"
+            )
+        )
+        self.assertTrue(result["summary"]["overallPass"], result["summary"])
+
+    def test_pressure_expect_silence_rejects_nonzero_candidate(self):
+        result = self._run(
+            audio_source=self.silent,
+            audio_candidate=self.audio,
+            pressure_expect_silence=True,
+        )
+        audio = _check_map(result)["audio-drift"]
+        self.assertEqual(audio["status"], "fail")
+        self.assertFalse(audio["metrics"]["checks"]["exactZero"])
+        self.assertFalse(audio["metrics"]["pass"])
+        self.assertFalse(audio["metrics"]["markerSyncCertified"])
+        self.assertFalse(result["summary"]["overallPass"])
+
+    def test_pressure_expect_silence_rejects_nonzero_reference(self):
+        result = self._run(
+            audio_source=self.audio,
+            audio_candidate=self.silent,
+            pressure_expect_silence=True,
+        )
+        audio = _check_map(result)["audio-drift"]
+        self.assertEqual(audio["status"], "fail")
+        self.assertFalse(audio["metrics"]["checks"]["exactZero"])
+        self.assertFalse(result["summary"]["overallPass"])
+
+    def test_pressure_expect_silence_requires_pressure(self):
+        with self.assertRaises(ValueError):
+            self._run(
+                pressure=False,
+                audio_source=self.silent,
+                audio_candidate=self.silent,
+                pressure_expect_silence=True,
+            )
+
+    def test_pressure_expect_silence_rejects_one_sided_audio_input(self):
+        for audio_source, audio_candidate in (
+            (self.silent, None),
+            (None, self.silent),
+        ):
+            with self.assertRaises(ValueError):
+                self._run(
+                    audio_source=audio_source,
+                    audio_candidate=audio_candidate,
+                    pressure_expect_silence=True,
+                )
+
+    def test_pressure_expect_silence_fails_closed_when_media_has_no_audio(self):
+        # No separate audio inputs: the fallback uses the reference/candidate
+        # media. These copies are video-only, so the proof must fail closed
+        # rather than inventing a silent pass.
+        result = self._run(
+            audio_source=None,
+            audio_candidate=None,
+            pressure_expect_silence=True,
+        )
+        audio = _check_map(result)["audio-drift"]
+        self.assertEqual(audio["status"], "fail")
+        self.assertFalse(audio["metrics"]["checks"]["originMetadata"])
+        self.assertFalse(audio["metrics"]["markerSyncCertified"])
+        self.assertFalse(result["summary"]["overallPass"])
+
+    def test_pressure_expect_silence_uses_muxed_reference_candidate_audio(self):
+        result = cli.run_fixture(
+            self.golden_with_silence,
+            self.candidate_with_silence,
+            "production",
+            "all",
+            "c06-mg-only-muxed",
+            roi_manifest=self.roi,
+            pressure=True,
+            reference_hashes=self.reference_hashes,
+            pressure_expect_silence=True,
+        )
+        checks = _check_map(result)
+        audio = checks["audio-drift"]
+        self.assertEqual(audio["status"], "pass", audio)
+        self.assertEqual(audio["metrics"]["source"], self.golden_with_silence)
+        self.assertEqual(audio["metrics"]["candidate"], self.candidate_with_silence)
+        self.assertTrue(audio["metrics"]["checks"]["exactZero"])
+        self.assertFalse(audio["metrics"]["markerSyncCertified"])
+        self.assertEqual(
+            audio["metrics"]["audioSyncMarkers"], "not_applicable"
+        )
+        self.assertTrue(result["summary"]["overallPass"], result["summary"])
+
+    def test_default_silence_without_opt_in_still_fails(self):
+        result = self._run(
+            audio_source=self.silent,
+            audio_candidate=self.silent,
+        )
+        audio = _check_map(result)["audio-drift"]
+        self.assertEqual(audio["status"], "fail")
+        self.assertFalse(audio["metrics"]["channels"][0]["checks"]["signal"])
+        self.assertIn("silent", audio["metrics"]["channels"][0]["reason"])
+        self.assertFalse(result["summary"]["overallPass"])
 
     def test_pressure_measures_a_full_fixture(self):
         # Production forces every frame; a pressure receipt must therefore be
@@ -347,7 +512,6 @@ class ProductionCompletenessTest(unittest.TestCase):
                 roi_manifest=self.roi,
                 audio_source=self.audio,
                 audio_candidate=self.audio,
-                pressure=True,
                 reference_hashes=ref_hashes,
             )
             checks = _check_map(result)
@@ -739,7 +903,7 @@ class BFixtureProductionIntegrationTest(unittest.TestCase):
         _run([
             "ffmpeg", "-y", "-v", "error", "-i", cls.golden,
             "-vf",
-            "scale=out_color_matrix=bt709:out_range=tv:"
+            "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:"
             "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
             "-pix_fmt", "yuv420p", "-c:v", "ffv1", cls.candidate,
         ])

@@ -5,6 +5,14 @@ BT.709 limited colour, paired 4:2:0 residuals, fixed 16x16/stride-8 window
 grid, independent colour oracle and negative controls). Python 3 + NumPy +
 FFmpeg/FFprobe. No Cargo, no pytest, no network.
 
+The Q420 recipe literal is
+`scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:flags=...`.
+`out_chroma_loc=left` is explicit and mandatory: FFmpeg's scale default is
+`center`, so omitting it silently produces center-sited planes on odd frame
+dimensions while the receipt claims the declared C05 left siting.
+`test_c05_compare.py::RecipeChromaSitingRegressionTest` pins make_q420 to a
+byte-for-byte explicit-left run and requires it to differ from center.
+
 Scope of this directory is deliberately self-contained. Do not add media
 fixtures, generated artifacts, or baselines here.
 
@@ -15,6 +23,7 @@ fixtures, generated artifacts, or baselines here.
 | `c05_compare.py`     | library: colour math, metrics, windows, oracle, result schema |
 | `run_c05.py`         | CLI: `oracle` (controls) and `fixture` (reference vs candidate) |
 | `test_c05_compare.py`| unit + integration tests                                    |
+| `test_c06_aac_trim.py`| receipt-based AAC output trailing-trim tests               |
 
 ## Run the tests
 
@@ -75,6 +84,28 @@ and the same limits on every 16x16/stride-8 window (clipped borders included).
 Do not tune per fixture. The window grid gate is reported as pass/fail exactly
 as computed; never suppress a failing gate.
 
+### AAC output trailing trim (receipt-based)
+
+AAC delivery files carry encoder priming and padding, so the decoded sample
+count can exceed the container `duration_ts` by less than one AAC frame. When
+the candidate codec is `aac`, `run_c05.py` builds a timing receipt with
+`c05.probe_aac_timing` and applies `c05.plan_aac_trailing_trim` before the audio
+drift gate:
+
+* expected samples are converted from `duration_ts` with exact integer
+  fractions (non-integral conversions fail closed, never rounded);
+* the receipt is trusted only when every packet has integer pts/duration, the
+  packet timeline is contiguous, and the final packet end equals `duration_ts`;
+* the tail is trimmed at most once, only when the excess is positive, shorter
+  than one real AAC frame, and explicit Skip Samples side data proves priming;
+* the decision uses only the candidate's own receipt, never a reference
+  length, and records the raw decoded count, expected count, signed excess and
+  post-trim count;
+* missing or inconsistent AAC timing fails the `audio-drift` check closed.
+
+The existing offset/RMS/count caps are unchanged. Pure 440 Hz marker ambiguity
+remains a separate open question; the receipt trim does not touch it.
+
 ## Minimal reproducible fresh generator
 
 For integration smoke runs, generate a small deterministic source instead of
@@ -95,8 +126,9 @@ ffmpeg -y -v error \
 
 # 2) Candidate: yuv420p BT.709 limited, left-sited chroma, lossless FFV1.
 #    setparams tags primaries/transfer/chroma so signal-metadata passes.
+#    out_chroma_loc=left is required: FFmpeg's scale default is center.
 ffmpeg -y -v error -i "$OUT/golden.mkv" \
-  -vf "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int+bitexact,setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709:range=tv:chroma_location=left" \
+  -vf "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:flags=accurate_rnd+full_chroma_int+bitexact,setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709:range=tv:chroma_location=left" \
   -pix_fmt yuv420p -c:v ffv1 -frames:v 60 "$OUT/candidate-lossless.mkv"
 ```
 
@@ -122,7 +154,7 @@ For a realistic delivery sample, encode the candidate with x264 instead:
 
 ```sh
 ffmpeg -y -v error -i "$OUT/golden.mkv" \
-  -vf "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int+bitexact" \
+  -vf "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:flags=accurate_rnd+full_chroma_int+bitexact" \
   -pix_fmt yuv420p -c:v libx264 -crf 15 -frames:v 60 \
   -x264-params "colorprim=bt709:transfer=iec61966-2-1:colormatrix=bt709" \
   -color_range tv -chroma_sample_location left \
