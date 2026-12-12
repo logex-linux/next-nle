@@ -81,7 +81,7 @@ def _build_lossless_pair(root, width=32, height=32, frames=2, fps=30):
     _run([
         "ffmpeg", "-y", "-v", "error", "-i", golden,
         "-vf",
-        "scale=out_color_matrix=bt709:out_range=tv:"
+        "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:"
         "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
         "-pix_fmt", "yuv420p", "-c:v", "ffv1", "-frames:v", str(frames), candidate,
     ])

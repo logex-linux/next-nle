@@ -99,7 +99,7 @@ def _build_lossless_pair(root, width=160, height=96, frames=60, fps=30):
         "-f", "lavfi", "-i",
         "testsrc2=size=%dx%d:rate=%d:duration=%d" % (width, height, fps, frames // fps),
         "-vf",
-        "scale=out_color_matrix=bt709:out_range=tv:"
+        "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:"
         "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
         "-pix_fmt", "yuv420p", "-frames:v", str(frames), "-c:v", "ffv1", source420,
     ])
@@ -113,7 +113,7 @@ def _build_lossless_pair(root, width=160, height=96, frames=60, fps=30):
     _run([
         "ffmpeg", "-y", "-v", "error", "-i", golden,
         "-vf",
-        "scale=out_color_matrix=bt709:out_range=tv:"
+        "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:"
         "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
         "-pix_fmt", "yuv420p", "-c:v", "ffv1", "-frames:v", str(frames), candidate,
     ])
@@ -133,7 +133,7 @@ def _build_static_pair(root, width=32, height=32, frames=17, fps=1):
         "-f", "lavfi", "-i",
         "color=c=gray:size=%dx%d:rate=%d:duration=%d" % (width, height, fps, frames),
         "-vf",
-        "scale=out_color_matrix=bt709:out_range=tv:"
+        "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:"
         "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
         "-pix_fmt", "yuv420p", "-frames:v", str(frames), "-c:v", "ffv1", source420,
     ])
@@ -145,7 +145,7 @@ def _build_static_pair(root, width=32, height=32, frames=17, fps=1):
     _run([
         "ffmpeg", "-y", "-v", "error", "-i", golden,
         "-vf",
-        "scale=out_color_matrix=bt709:out_range=tv:"
+        "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:"
         "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
         "-pix_fmt", "yuv420p", "-c:v", "ffv1", "-frames:v", str(frames), candidate,
     ])
@@ -739,7 +739,7 @@ class BFixtureProductionIntegrationTest(unittest.TestCase):
         _run([
             "ffmpeg", "-y", "-v", "error", "-i", cls.golden,
             "-vf",
-            "scale=out_color_matrix=bt709:out_range=tv:"
+            "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:"
             "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
             "-pix_fmt", "yuv420p", "-c:v", "ffv1", cls.candidate,
         ])

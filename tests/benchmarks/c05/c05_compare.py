@@ -10,8 +10,11 @@ Design rules encoded here (see docs/SYNC.md, A07 Decision 1):
 
 * Opaque black reference ``R[p,c] = floor((RGBA[p,c] * A[p] + 127) / 255)``.
 * Reference 4:2:0 ``Q420`` is produced once from ``R`` with fixed FFmpeg/swscale
-  settings (``scale=out_color_matrix=bt709:out_range=tv`` plus deterministic
-  flags) and stored losslessly; decoded planes must be byte-identical.
+  settings (``scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left``
+  plus deterministic flags) and stored losslessly; decoded planes must be
+  byte-identical. The chroma siting is explicit: omitting ``out_chroma_loc``
+  makes FFmpeg default to ``center``, which silently contradicts the declared
+  left siting and changes the planes on odd frame dimensions.
 * Candidate ``D420`` is the actual decoded 4:2:0 plane set. It is never rescaled,
   re-timed or regraded.
 * Per frame / ROI of ``N>0`` pixels:
@@ -64,6 +67,14 @@ ABS_OUTLIER_HISTORICAL_LIMIT = 0.05
 
 # Fixed swscale flags: deterministic rounding, full chroma interpolation, bitexact.
 SWS_FLAGS = "accurate_rnd+full_chroma_int+bitexact"
+
+# The literal reference scale filter. ``out_chroma_loc=left`` is explicit and
+# must never be omitted: FFmpeg's scale default is ``center``, so a missing
+# option silently produces center-sited chroma while the receipt claims left.
+RECIPE_SCALE = (
+    "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:flags="
+    + SWS_FLAGS
+)
 
 MATRIX_COEFFS = {
     "bt709": (0.2126, 0.7152, 0.0722),
@@ -1497,7 +1508,12 @@ def audio_gate_channels(ref, cand, sample_rate=48000, markers=(0.1, 0.5, 0.9)):
 
 def make_q420(runner, rgb_frames, width, height, fps=60):
     """Convert opaque-black RGB frames to Q420 raw planes with fixed swscale
-    settings. Returns a list of plane dicts in input order."""
+    settings, including an explicit left chroma siting.
+
+    The ``out_chroma_loc=left`` option is part of the recipe literal. Omitting
+    it lets FFmpeg default to center, which disagrees with the declared C05
+    left siting on odd frame dimensions. Returns a list of plane dicts in input
+    order."""
     raw = b"".join(np.ascontiguousarray(f, dtype=np.uint8).tobytes() for f in rgb_frames)
     argv = [
         "ffmpeg",
@@ -1514,7 +1530,7 @@ def make_q420(runner, rgb_frames, width, height, fps=60):
         "-i",
         "-",
         "-vf",
-        "scale=out_color_matrix=bt709:out_range=tv:flags=" + SWS_FLAGS,
+        RECIPE_SCALE,
         "-f",
         "rawvideo",
         "-pix_fmt",
@@ -1748,6 +1764,8 @@ def build_result(checks, runner, tool_versions, extra=None):
             "transfer": "iec61966-2-1",
             "range": "tv/limited",
             "chromaLocation": "left",
+            "scaleFilter": RECIPE_SCALE,
+            "outChromaLocation": "left",
             "swsFlags": SWS_FLAGS,
             "upsampling": "left-sited nearest 2x2 replication (frozen)",
             "tools": tool_versions,

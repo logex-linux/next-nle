@@ -5,6 +5,14 @@ BT.709 limited colour, paired 4:2:0 residuals, fixed 16x16/stride-8 window
 grid, independent colour oracle and negative controls). Python 3 + NumPy +
 FFmpeg/FFprobe. No Cargo, no pytest, no network.
 
+The Q420 recipe literal is
+`scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:flags=...`.
+`out_chroma_loc=left` is explicit and mandatory: FFmpeg's scale default is
+`center`, so omitting it silently produces center-sited planes on odd frame
+dimensions while the receipt claims the declared C05 left siting.
+`test_c05_compare.py::RecipeChromaSitingRegressionTest` pins make_q420 to a
+byte-for-byte explicit-left run and requires it to differ from center.
+
 Scope of this directory is deliberately self-contained. Do not add media
 fixtures, generated artifacts, or baselines here.
 
@@ -118,8 +126,9 @@ ffmpeg -y -v error \
 
 # 2) Candidate: yuv420p BT.709 limited, left-sited chroma, lossless FFV1.
 #    setparams tags primaries/transfer/chroma so signal-metadata passes.
+#    out_chroma_loc=left is required: FFmpeg's scale default is center.
 ffmpeg -y -v error -i "$OUT/golden.mkv" \
-  -vf "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int+bitexact,setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709:range=tv:chroma_location=left" \
+  -vf "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:flags=accurate_rnd+full_chroma_int+bitexact,setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709:range=tv:chroma_location=left" \
   -pix_fmt yuv420p -c:v ffv1 -frames:v 60 "$OUT/candidate-lossless.mkv"
 ```
 
@@ -145,7 +154,7 @@ For a realistic delivery sample, encode the candidate with x264 instead:
 
 ```sh
 ffmpeg -y -v error -i "$OUT/golden.mkv" \
-  -vf "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int+bitexact" \
+  -vf "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:flags=accurate_rnd+full_chroma_int+bitexact" \
   -pix_fmt yuv420p -c:v libx264 -crf 15 -frames:v 60 \
   -x264-params "colorprim=bt709:transfer=iec61966-2-1:colormatrix=bt709" \
   -color_range tv -chroma_sample_location left \
