@@ -1037,26 +1037,59 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
                 return c05.build_result(checks, runner, versions, extra=extra)
             ref_audio = c05.decode_audio(runner, audio_source, audio_sample_rate)
             cand_audio = c05.decode_audio(runner, audio_candidate, audio_sample_rate)
-            audio = c05.audio_gate_channels(ref_audio, cand_audio, audio_sample_rate)
-            audio_ok = audio["pass"]
-            audio_check = c05.make_check(
-                "audio-drift",
-                group="audio",
-                kind=kind,
-                expect="pass",
-                status="pass" if audio_ok else "fail",
-                metrics={
-                    "source": audio_source,
-                    "candidate": audio_candidate,
-                    "sampleRate": audio_sample_rate,
-                    "sourceProbe": ref_probe,
-                    "candidateProbe": cand_probe,
-                    **audio,
-                },
-                notes="shared-clock start/middle/end offset, per-channel RMS and "
-                "total sample-count gates; empty audio, silent ties and missing "
-                "markers fail",
-            )
+            # AAC outputs carry encoder priming and padding. Derive one trailing
+            # trim from the candidate's own container receipt (never from the
+            # reference length) and fail closed if that evidence is missing or
+            # inconsistent.
+            aac_trim = None
+            if cand_probe.get("codec") == c05.AAC_CODEC:
+                aac_timing = c05.probe_aac_timing(runner, audio_candidate)
+                aac_trim = c05.plan_aac_trailing_trim(aac_timing, len(cand_audio))
+            if aac_trim is not None and not aac_trim["valid"]:
+                audio_check = c05.make_check(
+                    "audio-drift",
+                    group="audio",
+                    kind=kind,
+                    expect="pass",
+                    status="fail",
+                    metrics={
+                        "source": audio_source,
+                        "candidate": audio_candidate,
+                        "sampleRate": audio_sample_rate,
+                        "sourceProbe": ref_probe,
+                        "candidateProbe": cand_probe,
+                        "aacTiming": aac_trim["receipt"],
+                        "aacTrim": aac_trim,
+                    },
+                    notes="AAC output timing evidence is missing or inconsistent; "
+                    "the receipt-based trailing trim cannot be verified, failing "
+                    "closed",
+                )
+            else:
+                if aac_trim is not None:
+                    cand_audio = cand_audio[: aac_trim["postTrimFrames"]]
+                audio = c05.audio_gate_channels(ref_audio, cand_audio, audio_sample_rate)
+                audio_ok = audio["pass"]
+                audio_check = c05.make_check(
+                    "audio-drift",
+                    group="audio",
+                    kind=kind,
+                    expect="pass",
+                    status="pass" if audio_ok else "fail",
+                    metrics={
+                        "source": audio_source,
+                        "candidate": audio_candidate,
+                        "sampleRate": audio_sample_rate,
+                        "sourceProbe": ref_probe,
+                        "candidateProbe": cand_probe,
+                        "aacTrim": aac_trim,
+                        **audio,
+                    },
+                    notes="shared-clock start/middle/end offset, per-channel RMS and "
+                    "total sample-count gates; empty audio, silent ties and missing "
+                    "markers fail. AAC output is trimmed once at the tail only when "
+                    "its receipt proves priming and a sub-frame excess",
+                )
         except Exception as exc:  # noqa: BLE001 - recorded as a real error
             audio_check = c05.make_check(
                 "audio-drift",

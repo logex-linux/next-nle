@@ -15,6 +15,7 @@ fixtures, generated artifacts, or baselines here.
 | `c05_compare.py`     | library: colour math, metrics, windows, oracle, result schema |
 | `run_c05.py`         | CLI: `oracle` (controls) and `fixture` (reference vs candidate) |
 | `test_c05_compare.py`| unit + integration tests                                    |
+| `test_c06_aac_trim.py`| receipt-based AAC output trailing-trim tests               |
 
 ## Run the tests
 
@@ -74,6 +75,28 @@ unmeasured alpha still fails closed.
 and the same limits on every 16x16/stride-8 window (clipped borders included).
 Do not tune per fixture. The window grid gate is reported as pass/fail exactly
 as computed; never suppress a failing gate.
+
+### AAC output trailing trim (receipt-based)
+
+AAC delivery files carry encoder priming and padding, so the decoded sample
+count can exceed the container `duration_ts` by less than one AAC frame. When
+the candidate codec is `aac`, `run_c05.py` builds a timing receipt with
+`c05.probe_aac_timing` and applies `c05.plan_aac_trailing_trim` before the audio
+drift gate:
+
+* expected samples are converted from `duration_ts` with exact integer
+  fractions (non-integral conversions fail closed, never rounded);
+* the receipt is trusted only when every packet has integer pts/duration, the
+  packet timeline is contiguous, and the final packet end equals `duration_ts`;
+* the tail is trimmed at most once, only when the excess is positive, shorter
+  than one real AAC frame, and explicit Skip Samples side data proves priming;
+* the decision uses only the candidate's own receipt, never a reference
+  length, and records the raw decoded count, expected count, signed excess and
+  post-trim count;
+* missing or inconsistent AAC timing fails the `audio-drift` check closed.
+
+The existing offset/RMS/count caps are unchanged. Pure 440 Hz marker ambiguity
+remains a separate open question; the receipt trim does not touch it.
 
 ## Minimal reproducible fresh generator
 

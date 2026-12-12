@@ -1148,6 +1148,314 @@ def probe_audio(runner, path):
     }
 
 
+# --------------------------------------------------------------------------- #
+# Receipt-based AAC output trailing trim
+# --------------------------------------------------------------------------- #
+
+AAC_CODEC = "aac"
+
+
+def aac_ticks_to_samples(ticks, time_base_num, time_base_den, sample_rate):
+    """Convert container ticks to sample frames with exact integer fractions.
+
+    Returns ``None`` when the conversion is not an exact integer number of
+    samples. Callers must fail closed rather than round: a rounded sample
+    boundary cannot justify a trim.
+    """
+    try:
+        ticks_i = int(ticks)
+        num_i = int(time_base_num)
+        den_i = int(time_base_den)
+        rate_i = int(sample_rate)
+    except (TypeError, ValueError):
+        return None
+    if num_i <= 0 or den_i <= 0 or rate_i <= 0:
+        return None
+    value = Fraction(ticks_i * rate_i * num_i, den_i)
+    if value.denominator != 1:
+        return None
+    return int(value)
+
+
+def _aac_rational_ints(text):
+    if not isinstance(text, str) or "/" not in text:
+        return None
+    num, den = text.split("/", 1)
+    try:
+        num_i = int(num)
+        den_i = int(den)
+    except ValueError:
+        return None
+    if num_i <= 0 or den_i <= 0:
+        return None
+    return num_i, den_i
+
+
+def _aac_packet_skip_samples(packet):
+    """Return the packet's explicit Skip Samples side data (0 when absent)."""
+    for item in packet.get("side_data_list") or []:
+        name = str(item.get("side_data_type") or "").lower()
+        if "skip samples" in name:
+            try:
+                return int(item.get("skip_samples"))
+            except (TypeError, ValueError):
+                return None
+    return 0
+
+
+def _aac_frame_samples(packets, time_base, sample_rate):
+    """Derive one actual AAC frame size from the packet duration mode.
+
+    The final packet of a container commonly carries a shortened duration
+    (the encoder padding), so the mode is used rather than the max. Ties are
+    resolved deterministically toward the larger sample count.
+    """
+    if not packets or time_base is None:
+        return None
+    counts = {}
+    for packet in packets:
+        samples = aac_ticks_to_samples(
+            packet["duration"], time_base[0], time_base[1], sample_rate
+        )
+        if samples is not None and samples > 0:
+            counts[samples] = counts.get(samples, 0) + 1
+    if not counts:
+        return None
+    return max(counts.items(), key=lambda item: (item[1], item[0]))[0]
+
+
+def probe_aac_timing(runner, path):
+    """Probe AAC stream/packet timing into an explicit, trustworthy receipt.
+
+    The receipt is trusted only when the stream exposes a positive sample
+    duration, every packet carries integer pts/duration, the packet timeline is
+    contiguous, and the final packet end agrees with ``duration_ts``. Any
+    missing or inconsistent timing is recorded as a problem so the caller can
+    fail closed.
+    """
+    problems = []
+    stream_argv = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=codec_name,sample_rate,channels,time_base,start_pts,duration_ts",
+        "-of",
+        "json",
+        path,
+    ]
+    proc = runner.run(stream_argv, label="probe-aac-timing:" + os.path.basename(path))
+    if proc.returncode != 0:
+        return {
+            "available": False,
+            "problems": ["ffprobe stream failed (%d)" % proc.returncode],
+            "path": path,
+        }
+    try:
+        stream_data = json.loads(proc.stdout.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return {
+            "available": False,
+            "problems": ["bad ffprobe stream JSON: %s" % exc],
+            "path": path,
+        }
+    streams = stream_data.get("streams") or []
+    stream = streams[0] if streams else {}
+    codec = stream.get("codec_name")
+    if not streams:
+        problems.append("no audio stream")
+    if codec != AAC_CODEC:
+        problems.append("codec is not aac: %r" % codec)
+    try:
+        sample_rate = int(stream.get("sample_rate"))
+    except (TypeError, ValueError):
+        sample_rate = 0
+        problems.append("missing/invalid sample_rate %r" % stream.get("sample_rate"))
+    time_base = stream.get("time_base")
+    time_base_ints = _aac_rational_ints(time_base)
+    if time_base_ints is None:
+        problems.append("missing/invalid time_base %r" % time_base)
+    try:
+        duration_ts = int(stream.get("duration_ts"))
+    except (TypeError, ValueError):
+        duration_ts = None
+        problems.append("missing/invalid duration_ts %r" % stream.get("duration_ts"))
+    if duration_ts is not None and duration_ts <= 0:
+        problems.append("non-positive duration_ts %r" % duration_ts)
+    try:
+        start_pts = int(stream.get("start_pts"))
+    except (TypeError, ValueError):
+        start_pts = None
+
+    packet_argv = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_packets",
+        "-show_entries",
+        "packet=pts,duration,side_data_list",
+        "-of",
+        "json",
+        path,
+    ]
+    proc = runner.run(packet_argv, label="probe-aac-packets:" + os.path.basename(path))
+    packets = []
+    if proc.returncode != 0:
+        problems.append("ffprobe packets failed (%d)" % proc.returncode)
+    else:
+        try:
+            packets = json.loads(proc.stdout.decode("utf-8")).get("packets") or []
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            problems.append("bad ffprobe packet JSON: %s" % exc)
+    if not packets:
+        problems.append("no audio packets")
+
+    normalized = []
+    packet_fields_ok = True
+    for index, packet in enumerate(packets):
+        try:
+            pts = int(packet.get("pts"))
+            duration = int(packet.get("duration"))
+        except (TypeError, ValueError):
+            problems.append("packet %d missing/invalid pts or duration" % index)
+            packet_fields_ok = False
+            break
+        normalized.append(
+            {
+                "pts": pts,
+                "duration": duration,
+                "skipSamples": _aac_packet_skip_samples(packet),
+            }
+        )
+
+    contiguous = None
+    last_packet_end = None
+    end_matches_duration = None
+    priming_applied = None
+    if normalized and packet_fields_ok:
+        contiguous = all(
+            normalized[i + 1]["pts"] == normalized[i]["pts"] + normalized[i]["duration"]
+            for i in range(len(normalized) - 1)
+        )
+        if not contiguous:
+            problems.append("audio packet timeline is not contiguous")
+        last = normalized[-1]
+        last_packet_end = last["pts"] + last["duration"]
+        if duration_ts is not None:
+            end_matches_duration = last_packet_end == duration_ts
+            if not end_matches_duration:
+                problems.append(
+                    "last packet end %d != duration_ts %d"
+                    % (last_packet_end, duration_ts)
+                )
+        first = normalized[0]
+        priming_applied = bool(
+            first["pts"] < 0 and first["skipSamples"] == -first["pts"]
+        )
+
+    duration_samples = None
+    if duration_ts is not None and time_base_ints is not None and sample_rate > 0:
+        duration_samples = aac_ticks_to_samples(
+            duration_ts, time_base_ints[0], time_base_ints[1], sample_rate
+        )
+        if duration_samples is None:
+            problems.append(
+                "duration_ts does not convert to an exact integer sample count"
+            )
+
+    frame_samples = None
+    if normalized and time_base_ints is not None and sample_rate > 0:
+        frame_samples = _aac_frame_samples(normalized, time_base_ints, sample_rate)
+        if frame_samples is None:
+            problems.append("cannot derive an AAC frame size from packet durations")
+
+    return {
+        "available": not problems,
+        "problems": problems,
+        "path": path,
+        "codec": codec,
+        "sampleRate": sample_rate,
+        "channels": stream.get("channels"),
+        "timeBase": time_base,
+        "timeBaseNum": time_base_ints[0] if time_base_ints else None,
+        "timeBaseDen": time_base_ints[1] if time_base_ints else None,
+        "startPts": start_pts,
+        "durationTs": duration_ts,
+        "durationSamples": duration_samples,
+        "packetCount": len(normalized),
+        "firstPacketPts": normalized[0]["pts"] if normalized else None,
+        "firstPacketSkipSamples": normalized[0]["skipSamples"] if normalized else None,
+        "lastPacketPts": normalized[-1]["pts"] if normalized else None,
+        "lastPacketDuration": normalized[-1]["duration"] if normalized else None,
+        "lastPacketEnd": last_packet_end,
+        "packetsContiguous": contiguous,
+        "packetEndMatchesDuration": end_matches_duration,
+        "primingApplied": priming_applied,
+        "aacFrameSamples": frame_samples,
+        "packets": normalized,
+    }
+
+
+def plan_aac_trailing_trim(receipt, decoded_frames):
+    """Decide whether one trailing AAC trim is justified by the receipt.
+
+    The trim is derived only from the candidate's own container duration and
+    actual decoded count. It is never derived from a reference length, and it
+    is applied at most once, only when the excess is a positive tail shorter
+    than one real AAC frame and priming was demonstrably applied.
+    """
+    problems = list(receipt.get("problems") or [])
+    try:
+        decoded = int(decoded_frames)
+    except (TypeError, ValueError):
+        decoded = None
+        problems.append("invalid decoded frame count %r" % (decoded_frames,))
+    expected = receipt.get("durationSamples")
+    frame_samples = receipt.get("aacFrameSamples")
+    trim = None
+    if decoded is None:
+        problems.append("decoded frame count unavailable")
+    elif not isinstance(expected, int):
+        problems.append("container duration in samples unavailable")
+    else:
+        trim = decoded - expected
+        if trim < 0:
+            problems.append(
+                "decoded frames %d < container duration %d" % (decoded, expected)
+            )
+        elif not isinstance(frame_samples, int) or frame_samples <= 0:
+            problems.append("AAC frame size unavailable; tail trim unsafe")
+        elif trim >= frame_samples:
+            problems.append(
+                "trailing excess %d >= one AAC frame %d" % (trim, frame_samples)
+            )
+        elif trim > 0 and not receipt.get("primingApplied"):
+            problems.append("AAC priming not applied; tail trim unsafe")
+    valid = bool(receipt.get("available")) and not problems and trim is not None
+    if valid and trim is not None and not 0 <= trim < (frame_samples or 0):
+        valid = False
+    applied = trim if valid and trim is not None and trim > 0 else 0
+    post = expected if valid and isinstance(expected, int) else decoded
+    return {
+        "available": bool(receipt.get("available")),
+        "valid": bool(valid),
+        "problems": problems,
+        "rawDecodedFrames": decoded,
+        "expectedFrames": expected if isinstance(expected, int) else None,
+        "aacFrameSamples": frame_samples if isinstance(frame_samples, int) else None,
+        "trimFrames": trim,
+        "appliedTrimFrames": applied,
+        "trimApplied": bool(applied > 0),
+        "postTrimFrames": post,
+        "primingApplied": receipt.get("primingApplied"),
+        "receipt": receipt,
+    }
+
+
 def audio_gate_channels(ref, cand, sample_rate=48000, markers=(0.1, 0.5, 0.9)):
     """Independent per-channel audio gate over a shared-clock stereo pair."""
     ref = np.asarray(ref, dtype=np.float64)
