@@ -14,6 +14,7 @@ import { Icon } from '../design-system/Icon';
 import { Button } from '../design-system/components';
 import { app, playhead, useStore } from '../state/store';
 import { compose, previewVariant } from '../preview/composition';
+import { snapToFrame } from '../timeline/geometry';
 import type { Orientation } from './audit';
 import { runNativeQc } from './native-audit';
 
@@ -67,12 +68,15 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
   const variantId = useStore(app, (s) => s.variantId);
   const micros = useStore(playhead, (p) => p.micros);
 
-  const { canvasId, canvasName } = useMemo(() => {
+  const { canvasId, canvasName, frameMicros } = useMemo(() => {
     try {
-      const comp = compose(previewVariant(project, variantId).project, micros, aspect);
-      return { canvasId: comp.canvas.id, canvasName: comp.canvas.id };
+      // Same frame the Program monitor painted: `snapToFrame` on the variant project's timebase.
+      const variant = previewVariant(project, variantId).project;
+      const snapped = snapToFrame(micros, variant.timebase.fps);
+      const comp = compose(variant, snapped, aspect);
+      return { canvasId: comp.canvas.id, canvasName: comp.canvas.id, frameMicros: snapped };
     } catch {
-      return { canvasId: null as string | null, canvasName: null as string | null };
+      return { canvasId: null as string | null, canvasName: null as string | null, frameMicros: Math.max(0, Math.round(micros)) };
     }
   }, [project, variantId, micros, aspect]);
 
@@ -103,9 +107,10 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
     [text, box],
   );
 
-  const timeMicros = String(Math.max(0, Math.round(micros)));
+  const timeMicros = String(frameMicros);
   const identity = `${project.id}@${project.revision}|${canvasId ?? '?'}|${variantId ?? '-'}|${timeMicros}|${box.x},${box.y},${box.width},${box.height}`;
-  const clipInRange = micros >= Number(clip.startMicros) && micros <= Number(clip.startMicros) + Number(clip.durationMicros);
+  // Half-open clip range, on the snapped frame time: start <= frameTime < end.
+  const clipInRange = frameMicros >= Number(clip.startMicros) && frameMicros < Number(clip.startMicros) + Number(clip.durationMicros);
   const canRun = phase !== 'running' && canvasId !== null && !invalid && clipInRange;
 
   // A verdict only stands while it belongs to the current identity.

@@ -84,6 +84,21 @@ const DEFAULT_OUT = path.join(tmpdir(), `next-nle-c06b-fixtures-${Date.now()}-${
 const OUT = path.resolve(arg('out') ?? DEFAULT_OUT);
 
 const LOCALE: SampleLocale = 'zh';
+
+/**
+ * The native side validates `MgKey.viewport` with the project schema's
+ * `CanvasSpec` definition (`deny_unknown_fields` on the Rust side, plus
+ * `additionalProperties: false` in the schema). Compile that exact definition so
+ * the emitted ingest keys are checked against the same contract, not a lookalike.
+ */
+const validateCanvasSpec = (() => {
+  const ajv = new Ajv({ allErrors: true, strict: false });
+  addFormats(ajv);
+  // Compile the definition through its own document so `#/definitions/Uuid`
+  // resolves exactly as it does when the whole project is validated.
+  ajv.addSchema(projectSchema);
+  return ajv.compile({ $ref: `${(projectSchema as unknown as { $id: string }).$id}#/definitions/CanvasSpec` });
+})();
 /**
  * Short provider timebase. At 2 fps a 4.5 s / 4.0 s clip is only 9 / 8 frames,
  * so a *complete* every-frame provider sequence stays small and streamable while
@@ -338,8 +353,54 @@ function requestForClip(clip: MgClip, canvas: Parameters<typeof viewportOf>[0]):
   };
 }
 
-function keyWithoutSource(determinant: ProviderPlan['determinant']) {
-  const { sourceHash: _pending, ...rest } = mgKeyOf({ determinant, sourceHash: 'sha256:pending', codec: 'ffv1' });
+/** The complete project canvas (`project.canvases[0]`), i.e. the contract `CanvasSpec`. */
+type ProjectCanvas = {
+  id: string;
+  aspectRatio: Orientation;
+  width: number;
+  height: number;
+  safeArea: { top: number; right: number; bottom: number; left: number };
+};
+
+/**
+ * `media.cache.ingest` key for one provider.
+ *
+ * Every render-identity field (props, seed, handoffs, fps, durationMicros) is
+ * forwarded from the render determinant unchanged: the determinant keeps the
+ * *motion* viewport (`orientation` + safeArea) the browser renders with, and
+ * that shape is what the browser's own cache-key hash covers. The key's
+ * `viewport` alone is the exact project `CanvasSpec` from `project.canvases[0]`
+ * (`id` + `aspectRatio`), because native `MgKey::hash` validates it against the
+ * project schema's `CanvasSpec` (`additionalProperties: false`, so the
+ * motion-only `orientation` would be rejected while a missing `id`/
+ * `aspectRatio` is invalid). Dimensions/aspect must agree with the determinant,
+ * so a mismatched canvas can never be published as an ingest key.
+ */
+function ingestKeyOf(determinant: ProviderPlan['determinant'], sourceHash: string, canvas: ProjectCanvas) {
+  if (
+    determinant.viewport.width !== canvas.width ||
+    determinant.viewport.height !== canvas.height ||
+    determinant.viewport.orientation !== canvas.aspectRatio
+  ) {
+    throw new Error(
+      `canvas ${canvas.id} ${canvas.aspectRatio} ${canvas.width}x${canvas.height} does not match determinant viewport ${determinant.viewport.orientation} ${determinant.viewport.width}x${determinant.viewport.height}`,
+    );
+  }
+  const viewport = {
+    id: canvas.id,
+    aspectRatio: canvas.aspectRatio,
+    width: canvas.width,
+    height: canvas.height,
+    safeArea: { top: canvas.safeArea.top, right: canvas.safeArea.right, bottom: canvas.safeArea.bottom, left: canvas.safeArea.left },
+  };
+  if (!validateCanvasSpec(viewport)) {
+    throw new Error(`ingest key viewport is not a contract CanvasSpec (${canvas.aspectRatio}): ${JSON.stringify(validateCanvasSpec.errors)}`);
+  }
+  return { ...mgKeyOf({ determinant, sourceHash, codec: 'ffv1' }), viewport };
+}
+
+function keyWithoutSource(determinant: ProviderPlan['determinant'], canvas: ProjectCanvas) {
+  const { sourceHash: _pending, ...rest } = ingestKeyOf(determinant, 'sha256:pending', canvas);
   void _pending;
   return rest;
 }
@@ -516,7 +577,7 @@ async function main() {
         locator: p.locator,
         expectedRevision: built.get(p.orientation)!.project.revision,
         video: false,
-        keyWithoutSource: keyWithoutSource(p.determinant),
+        keyWithoutSource: keyWithoutSource(p.determinant, built.get(p.orientation)!.canvas),
         sourceHash: 'pending-bake',
       },
     })),
@@ -631,7 +692,7 @@ async function main() {
         locator: plan.locator,
         expectedRevision: built.get(plan.orientation)!.project.revision,
         video: false,
-        key: mgKeyOf({ determinant: plan.determinant, sourceHash: fileSha256, codec: 'ffv1' }),
+        key: ingestKeyOf(plan.determinant, fileSha256, built.get(plan.orientation)!.canvas),
       };
 
       providers.push({
