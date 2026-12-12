@@ -259,6 +259,12 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 2. B collects final packaged WKWebView click-through including the same-pin Program, frame inspection and decoded export proof. The current host requires explicit authorization for `local.next-nle.desktop`. Actual click-through and screenshots remain pending.
 3. C runs the independent `sol` review on complete evidence and resolves effective P0/P1 findings before integrating on `main` or considering `v0.3.0-m2-complete`.
 
+### Agent C M2 evidence update — 2026-12-12 (`SYNC-20261212-C06-FOLLOW-UP`)
+
+**Status** `blocked`. The `8ae8912` code candidate passed the 18 local gates, hosted macOS CI, all eight C05 delivery comparisons and native Full service product QC in three orientations. Full-timeline product FFV1 parity is 51/51. Pressure FFV1 is 60/60. The legacy benchmark still reports exit 1 and the previous a02/A06 receipts retain their original exits.
+
+The final unsigned arm64 bundle is built and fingerprinted. StepCode window control still denies `local.next-nle.desktop`. Complete the real WKWebView click-through and collect the workbench same-pin evidence, then start the independent `sol` review. The integration and release tag remain pending.
+
 ### Agent A
 
 - Transparent MG cache keyed by render determinants.
