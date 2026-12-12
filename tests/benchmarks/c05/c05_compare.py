@@ -316,7 +316,8 @@ def probe_video(runner, path):
         "-count_frames",
         "-show_entries",
         "stream=codec_name,width,height,pix_fmt,color_space,color_transfer,"
-        "color_primaries,color_range,chroma_location,r_frame_rate,nb_read_frames",
+        "color_primaries,color_range,chroma_location,r_frame_rate,nb_read_frames,"
+        "time_base",
         "-of",
         "json",
         path,
@@ -399,28 +400,36 @@ def pts_parity(ref_times, cand_times, ref_tick, cand_tick):
     paired timestamp must agree within the coarser container tick.
     """
     count_equal = len(ref_times) == len(cand_times)
-    tick = max(t for t in (ref_tick, cand_tick) if t is not None) if (
-        ref_tick is not None or cand_tick is not None
-    ) else 0.0
+    # A certificate needs an actually measured container tick on both sides.
+    # A missing/zero tick makes "within one tick" meaningless (everything would
+    # pass), so it can never certify.
+    measured_ticks = [
+        t for t in (ref_tick, cand_tick) if t is not None and t > 0.0
+    ]
+    ticks_measured = len(measured_ticks) == 2
+    tick = max(measured_ticks) if measured_ticks else None
     ordered_ref = all(b >= a for a, b in zip(ref_times, ref_times[1:]))
     ordered_cand = all(b >= a for a, b in zip(cand_times, cand_times[1:]))
     diffs = [
         abs(a - b) for a, b in zip(ref_times, cand_times)
     ] if count_equal else []
     max_diff = max(diffs) if diffs else None
-    within = bool(diffs) and max_diff <= tick + 1e-9
+    within = bool(diffs) and tick is not None and max_diff <= tick + 1e-9
     return {
         "referenceCount": len(ref_times),
         "candidateCount": len(cand_times),
         "countEqual": bool(count_equal),
         "referenceTick": ref_tick,
         "candidateTick": cand_tick,
+        "ticksMeasured": bool(ticks_measured),
         "maxTick": tick,
         "orderedReference": bool(ordered_ref),
         "orderedCandidate": bool(ordered_cand),
         "maxDeltaSeconds": max_diff,
         "withinTick": bool(within),
-        "pass": bool(count_equal and ordered_ref and ordered_cand and within),
+        "pass": bool(
+            count_equal and ordered_ref and ordered_cand and within and ticks_measured
+        ),
     }
 
 
@@ -562,21 +571,30 @@ def window_metrics(dy, drgb, size=WINDOW_SIZE, stride=WINDOW_STRIDE):
 
 
 def residual_checks(mae_y, mae_rgb, outlier, alpha_mae):
-    """Frozen inclusive limits. Each predicate is a real assertion on the value."""
+    """Frozen inclusive limits. Each predicate is a real assertion on the value.
+
+    ``alpha_mae`` is ``None`` when no decoded alpha was measured; an unmeasured
+    alpha can never satisfy the gate (no hardcoded passing alpha claim).
+    """
     return {
         "maeY": mae_y <= MAE_Y_LIMIT,
         "maeRGB": mae_rgb <= MAE_RGB_LIMIT,
         "outlier": outlier <= OUTLIER_LIMIT,
-        "alpha": alpha_mae <= ALPHA_MAE_LIMIT,
+        "alpha": alpha_mae is not None and alpha_mae <= ALPHA_MAE_LIMIT,
     }
 
 
-def region_metrics(dy, drgb, roi, size=WINDOW_SIZE, stride=WINDOW_STRIDE):
+def region_metrics(dy, drgb, roi, size=WINDOW_SIZE, stride=WINDOW_STRIDE,
+                   alpha_dev=None):
     """Apply the frozen residual and window limits to one semantic ROI.
 
     ``dy``/``drgb`` are full-frame residual maps from :func:`frame_metrics`.
     Using those maps avoids re-deriving chroma crops and makes sub-16-pixel ROI
     crops exercise the same clipped-window path as the full-frame grid.
+
+    ``alpha_dev`` is the full-frame ``|A-255|`` map decoded from the reference
+    RGBA. It is required for the ROI alpha gate; ``None`` means alpha was not
+    measured and the ROI cannot pass.
     """
     x0 = int(roi["x"])
     y0 = int(roi["y"])
@@ -594,6 +612,7 @@ def region_metrics(dy, drgb, roi, size=WINDOW_SIZE, stride=WINDOW_STRIDE):
             "width": int(roi["width"]),
             "height": int(roi["height"]),
             "pixels": 0,
+            "alphaMeasured": False,
             "checks": {"maeY": False, "maeRGB": False, "outlier": False, "alpha": False},
             "pass": False,
             "error": "empty ROI",
@@ -602,7 +621,14 @@ def region_metrics(dy, drgb, roi, size=WINDOW_SIZE, stride=WINDOW_STRIDE):
     mae_y = float(rdy.sum() / n)
     mae_rgb = float(rdrgb.sum() / (3.0 * n))
     outlier = float((combined > OUTLIER_THRESHOLD).sum() / n)
-    checks = residual_checks(mae_y, mae_rgb, outlier, 0.0)
+    if alpha_dev is None:
+        alpha_mae = None
+    else:
+        rad = np.asarray(alpha_dev, dtype=np.float64)[y0:y1, x0:x1]
+        if rad.shape != rdy.shape:
+            raise ValueError("alpha_dev shape does not match residual maps")
+        alpha_mae = float(rad.mean())
+    checks = residual_checks(mae_y, mae_rgb, outlier, alpha_mae)
     win = window_metrics(rdy, rdrgb, size=size, stride=stride)
     return {
         "name": roi.get("name"),
@@ -615,7 +641,8 @@ def region_metrics(dy, drgb, roi, size=WINDOW_SIZE, stride=WINDOW_STRIDE):
         "maeY": mae_y,
         "maeRGB": mae_rgb,
         "outlier": outlier,
-        "alphaMae": 0.0,
+        "alphaMae": alpha_mae,
+        "alphaMeasured": alpha_mae is not None,
         "checks": checks,
         "window": {
             "maxMaeY": win["maxMaeY"],
@@ -744,8 +771,13 @@ def load_roi_manifest(path, width, height, frame_count=None):
     return rois, problems
 
 
-def frame_metrics(q, d, r_rgb, matrix="bt709", range_="tv"):
-    """Paired Q420-vs-D420 residual plus absolute D_RGB-vs-R diagnostics."""
+def frame_metrics(q, d, r_rgb, matrix="bt709", range_="tv", alpha=None):
+    """Paired Q420-vs-D420 residual plus absolute D_RGB-vs-R diagnostics.
+
+    ``alpha`` must be the reference frame's decoded 8-bit alpha plane. Alpha
+    MAE is measured as ``mean(|A - 255|)`` because the delivery is opaque; an
+    unmeasured alpha (``None``) fails the alpha gate instead of assuming pass.
+    """
     q_rgb = planes_to_rgb(q, matrix=matrix, range_=range_, subsampled=True)
     d_rgb = planes_to_rgb(d, matrix=matrix, range_=range_, subsampled=True)
 
@@ -770,8 +802,20 @@ def frame_metrics(q, d, r_rgb, matrix="bt709", range_="tv"):
     mse = float(((d_rgb.astype(np.float64) - q_rgb.astype(np.float64)) ** 2).mean())
     psnr = 99.0 if mse == 0.0 else float(10.0 * np.log10((255.0 * 255.0) / mse))
 
-    # Both Q and D are opaque (no alpha plane); reference alpha is 255.
-    alpha_mae = 0.0
+    # Alpha is measured from the decoded reference RGBA, never assumed.
+    if alpha is None:
+        alpha_mae = None
+        alpha_max = None
+        alpha_opaque = None
+        alpha_dev = None
+    else:
+        a = np.asarray(alpha, dtype=np.float64)
+        if a.shape != q["Y"].shape:
+            raise ValueError("alpha plane shape does not match luma plane")
+        alpha_dev = np.abs(a - 255.0)
+        alpha_mae = float(alpha_dev.mean())
+        alpha_max = float(alpha_dev.max())
+        alpha_opaque = float((a == 255.0).mean())
 
     checks = residual_checks(mae_y, mae_rgb, outlier, alpha_mae)
     return {
@@ -781,6 +825,9 @@ def frame_metrics(q, d, r_rgb, matrix="bt709", range_="tv"):
         "outlier": outlier,
         "outlierRGB": outlier_rgb,
         "alphaMae": alpha_mae,
+        "alphaMeasured": alpha_mae is not None,
+        "alphaMaxDeviation": alpha_max,
+        "alphaOpaqueFraction": alpha_opaque,
         "absMae": abs_mae,
         "absOutlier": abs_outlier,
         "baselineMae": baseline_mae,
@@ -789,6 +836,7 @@ def frame_metrics(q, d, r_rgb, matrix="bt709", range_="tv"):
         "pass": all(checks.values()),
         "_dy": dy,
         "_drgb": drgb,
+        "_alphaDev": alpha_dev,
     }
 
 
@@ -800,47 +848,129 @@ def public_metrics(m):
 # Audio gate (independent signal check)
 # --------------------------------------------------------------------------- #
 
-def audio_gate(ref, cand, sample_rate=48000, markers=(0.1, 0.5, 0.9),
-               tol_samples=1, rms_tol=0.05):
-    ref = np.asarray(ref, dtype=np.float64)
-    cand = np.asarray(cand, dtype=np.float64)
-    count_delta = abs(len(cand) - len(ref))
+SILENCE_RMS = 1e-6
+TIE_EPSILON = 1e-9
+
+
+def audio_marker_windows(ref, markers=(0.1, 0.5, 0.9), sample_rate=48000):
+    """Return the marker probe windows (fractions of the reference length).
+
+    The windows are the comparator's drift probes. Whether each probe is
+    actually usable is decided by :func:`audio_gate` from the measured error
+    curve: a probe whose error does not change with lag is a degenerate tie and
+    must not certify.
+    """
+    ref = np.asarray(ref, dtype=np.float64).ravel()
     win = max(8, int(0.02 * sample_rate))
-    maxlag = max(1, int(0.01 * sample_rate))
-    offsets = []
+    windows = []
     for m in markers:
         center = int(m * len(ref))
         lo = max(0, center - win // 2)
         hi = min(len(ref), center + win // 2)
+        windows.append({"marker": m, "lo": lo, "hi": hi})
+    return windows
+
+
+def audio_gate(ref, cand, sample_rate=48000, markers=(0.1, 0.5, 0.9),
+               tol_samples=1, rms_tol=0.05):
+    ref = np.asarray(ref, dtype=np.float64).ravel()
+    cand = np.asarray(cand, dtype=np.float64).ravel()
+    count_delta = abs(len(cand) - len(ref))
+    if ref.size == 0 or cand.size == 0:
+        # Empty audio has no measurable drift; it can never certify.
+        return {
+            "sampleCountRef": int(len(ref)),
+            "sampleCountCand": int(len(cand)),
+            "sampleCountDelta": int(count_delta),
+            "offsets": [],
+            "markers": [],
+            "rmsRef": 0.0,
+            "rmsCand": 0.0,
+            "rmsDelta": None,
+            "checks": {"count": False, "offset": False, "rms": False,
+                       "markers": False, "signal": False},
+            "pass": False,
+            "reason": "empty audio stream",
+        }
+    maxlag = max(1, int(0.01 * sample_rate))
+    offsets = []
+    marker_info = []
+    for window in audio_marker_windows(ref, markers=markers, sample_rate=sample_rate):
+        lo, hi = window["lo"], window["hi"]
         seg = ref[lo:hi]
-        best_lag = None
-        best_err = None
+        errors = {}
         for lag in range(-maxlag, maxlag + 1):
             a = lo + lag
             b = hi + lag
-            if a < 0 or b > len(cand):
+            if a < 0 or b > len(cand) or b <= a:
                 continue
-            err = float(np.abs(cand[a:b] - seg).mean())
-            if best_err is None or err < best_err:
-                best_err = err
-                best_lag = lag
+            errors[lag] = float(np.abs(cand[a:b] - seg).mean())
+        if not errors:
+            best_lag = None
+            best_err = None
+            available = False
+        else:
+            best_lag = min(errors, key=lambda lag: errors[lag])
+            best_err = errors[best_lag]
+            # The probe is usable only when the error curve has a real minimum:
+            # at least one edge lag must be measurably worse than the best lag.
+            # Silence and any stable zero tie produce a flat curve (unusable).
+            edge_errors = [errors[lag] for lag in (-maxlag, maxlag) if lag in errors]
+            available = bool(
+                seg.size > 0
+                and edge_errors
+                and max(edge_errors) > best_err + TIE_EPSILON
+            )
         offsets.append(best_lag)
-    rms_ref = float(np.sqrt(np.mean(ref ** 2))) if ref.size else 0.0
-    rms_c = float(np.sqrt(np.mean(cand ** 2))) if cand.size else 0.0
+        marker_info.append(
+            {
+                "marker": window["marker"],
+                "lo": lo,
+                "hi": hi,
+                "samples": int(seg.size),
+                "bestLag": best_lag,
+                "bestError": best_err,
+                "available": available,
+            }
+        )
+    rms_ref = float(np.sqrt(np.mean(ref ** 2)))
+    rms_c = float(np.sqrt(np.mean(cand ** 2)))
     rms_delta = abs(rms_c - rms_ref) / max(rms_ref, 1e-12)
     ok_count = count_delta <= 1
     ok_offsets = all(o is not None and abs(o) <= tol_samples for o in offsets)
     ok_rms = rms_delta <= rms_tol
+    # A silent/flat reference makes every lag an equally good tie; reject it.
+    ok_signal = rms_ref > SILENCE_RMS
+    ok_markers = bool(marker_info) and all(info["available"] for info in marker_info)
+    passed = bool(ok_count and ok_offsets and ok_rms and ok_markers and ok_signal)
+    if passed:
+        reason = None
+    elif not ok_signal:
+        reason = "silent/zero reference cannot certify drift"
+    elif not ok_markers:
+        reason = "audio markers unavailable or degenerate (tie)"
+    elif not ok_count:
+        reason = "sample count mismatch"
+    else:
+        reason = "audio drift outside tolerance"
     return {
         "sampleCountRef": int(len(ref)),
         "sampleCountCand": int(len(cand)),
         "sampleCountDelta": int(count_delta),
         "offsets": offsets,
+        "markers": marker_info,
         "rmsRef": rms_ref,
         "rmsCand": rms_c,
         "rmsDelta": rms_delta,
-        "checks": {"count": ok_count, "offset": ok_offsets, "rms": ok_rms},
-        "pass": bool(ok_count and ok_offsets and ok_rms),
+        "checks": {
+            "count": ok_count,
+            "offset": ok_offsets,
+            "rms": ok_rms,
+            "markers": ok_markers,
+            "signal": ok_signal,
+        },
+        "pass": passed,
+        "reason": reason,
     }
 
 
@@ -873,6 +1003,80 @@ def decode_audio(runner, path, sample_rate=48000, channels=2):
     return data.reshape(-1, channels)
 
 
+def probe_audio(runner, path):
+    """Probe the audio stream's timing metadata.
+
+    Missing stream timing (time base / positive duration) blocks the audio
+    certificate: drift cannot be measured against an unclocked stream.
+    """
+    argv = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=index,codec_name,sample_rate,channels,time_base,duration,nb_frames",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "json",
+        path,
+    ]
+    proc = runner.run(argv, label="probe-audio:" + os.path.basename(path))
+    if proc.returncode != 0:
+        return {
+            "available": False,
+            "problems": ["ffprobe failed (%d)" % proc.returncode],
+            "path": path,
+        }
+    try:
+        data = json.loads(proc.stdout.decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        return {"available": False, "problems": ["bad ffprobe JSON: %s" % exc], "path": path}
+    streams = data.get("streams") or []
+    if not streams:
+        return {"available": False, "problems": ["no audio stream"], "path": path}
+    stream = streams[0]
+    problems = []
+    sample_rate = stream.get("sample_rate")
+    channels = stream.get("channels")
+    time_base = stream.get("time_base")
+    duration = stream.get("duration")
+    if duration in (None, "N/A"):
+        duration = (data.get("format") or {}).get("duration")
+    try:
+        sample_rate_i = int(sample_rate)
+    except (TypeError, ValueError):
+        sample_rate_i = 0
+    try:
+        channels_i = int(channels)
+    except (TypeError, ValueError):
+        channels_i = 0
+    tick = parse_rational(time_base)
+    duration_f = parse_rational(duration)
+    if sample_rate_i <= 0:
+        problems.append("missing/invalid sample_rate %r" % sample_rate)
+    if channels_i <= 0:
+        problems.append("missing/invalid channels %r" % channels)
+    if tick is None or tick <= 0.0:
+        problems.append("missing/invalid time_base %r" % time_base)
+    if duration_f is None or duration_f <= 0.0:
+        problems.append("missing/invalid duration %r" % duration)
+    return {
+        "available": not problems,
+        "problems": problems,
+        "path": path,
+        "codec": stream.get("codec_name"),
+        "sampleRate": sample_rate_i,
+        "channels": channels_i,
+        "timeBase": time_base,
+        "tickSeconds": tick,
+        "duration": duration_f,
+        "frameCount": stream.get("nb_frames"),
+    }
+
+
 def audio_gate_channels(ref, cand, sample_rate=48000, markers=(0.1, 0.5, 0.9)):
     """Independent per-channel audio gate over a shared-clock stereo pair."""
     ref = np.asarray(ref, dtype=np.float64)
@@ -881,15 +1085,30 @@ def audio_gate_channels(ref, cand, sample_rate=48000, markers=(0.1, 0.5, 0.9)):
         ref = ref[:, None]
     if cand.ndim == 1:
         cand = cand[:, None]
+    if ref.shape[0] == 0 or cand.shape[0] == 0 or ref.shape[1] == 0 or cand.shape[1] == 0:
+        return {
+            "channelCount": 0,
+            "channelCountRef": int(ref.shape[1]),
+            "channelCountCand": int(cand.shape[1]),
+            "channelCountEqual": ref.shape[1] == cand.shape[1],
+            "channels": [],
+            "pass": False,
+            "reason": "empty audio stream",
+        }
     channels = min(ref.shape[1], cand.shape[1])
     results = [
         audio_gate(ref[:, c], cand[:, c], sample_rate=sample_rate, markers=markers)
         for c in range(channels)
     ]
+    count_equal = ref.shape[1] == cand.shape[1]
     return {
         "channelCount": channels,
+        "channelCountRef": int(ref.shape[1]),
+        "channelCountCand": int(cand.shape[1]),
+        "channelCountEqual": bool(count_equal),
         "channels": results,
-        "pass": bool(channels > 0 and all(r["pass"] for r in results)),
+        "pass": bool(count_equal and channels > 0 and all(r["pass"] for r in results)),
+        "reason": None if count_equal else "channel count mismatch",
     }
 
 

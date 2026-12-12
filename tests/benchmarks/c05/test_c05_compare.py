@@ -149,12 +149,33 @@ class FrameMetricsTest(unittest.TestCase):
     def test_zero_residual(self):
         rgb = c05.build_ramp(width=64, height=48)
         planes = self._planes(rgb)
-        m = c05.frame_metrics(planes, planes, rgb)
+        alpha = np.full(rgb.shape[:2], 255, dtype=np.uint8)
+        m = c05.frame_metrics(planes, planes, rgb, alpha=alpha)
         self.assertEqual(m["maeY"], 0.0)
         self.assertEqual(m["maeRGB"], 0.0)
         self.assertEqual(m["outlier"], 0.0)
         self.assertEqual(m["alphaMae"], 0.0)
+        self.assertTrue(m["alphaMeasured"])
+        self.assertEqual(m["alphaMaxDeviation"], 0.0)
         self.assertTrue(m["pass"])
+
+    def test_unmeasured_alpha_never_passes(self):
+        rgb = c05.build_ramp(width=64, height=48)
+        planes = self._planes(rgb)
+        m = c05.frame_metrics(planes, planes, rgb)
+        self.assertIsNone(m["alphaMae"])
+        self.assertFalse(m["alphaMeasured"])
+        self.assertFalse(m["checks"]["alpha"])
+        self.assertFalse(m["pass"])
+
+    def test_transparent_alpha_is_measured_not_assumed(self):
+        rgb = c05.build_ramp(width=64, height=48)
+        planes = self._planes(rgb)
+        alpha = np.full(rgb.shape[:2], 128, dtype=np.uint8)
+        m = c05.frame_metrics(planes, planes, rgb, alpha=alpha)
+        self.assertAlmostEqual(m["alphaMae"], 127.0)
+        self.assertFalse(m["checks"]["alpha"])
+        self.assertFalse(m["pass"])
 
     def test_absolute_rgb_is_reported(self):
         rgb = c05.build_ramp(width=64, height=48)
@@ -171,8 +192,10 @@ class AudioGateTest(unittest.TestCase):
         sr = 48000
         t = np.arange(int(sr * 0.4)) / sr
         ref = np.sin(2 * np.pi * 440 * t) * 0.5
+        n = len(ref)
         for frac in (0.1, 0.5, 0.9):
-            ref[int(sr * frac) : int(sr * frac) + 40] += 0.2
+            start = int(n * frac)
+            ref[start : start + 40] += 0.2
         return sr, ref
 
     def test_aligned_passes(self):
@@ -208,7 +231,8 @@ class LocalizedBlockTest(unittest.TestCase):
         d["Y"][by : by + bs, bx : bx + bs] = np.clip(
             d["Y"][by : by + bs, bx : bx + bs].astype(np.int16) + 50, 0, 255
         ).astype(np.uint8)
-        m = c05.frame_metrics(q, d, rgb)
+        alpha = np.full((256, 256), 255, dtype=np.uint8)
+        m = c05.frame_metrics(q, d, rgb, alpha=alpha)
         self.assertTrue(m["pass"], "whole-frame aggregate should still pass")
         win = c05.window_metrics(m["_dy"], m["_drgb"])
         self.assertFalse(win["pass"], "local window must catch the block")
@@ -323,6 +347,79 @@ class ColorMathErrorTest(unittest.TestCase):
         }
         with self.assertRaises(ValueError):
             c05.planes_to_rgb(planes, subsampled=False)
+
+
+class AudioGateHardeningTest(unittest.TestCase):
+    def test_empty_audio_fails(self):
+        gate = c05.audio_gate(np.zeros(0), np.zeros(0))
+        self.assertFalse(gate["pass"])
+        self.assertFalse(gate["checks"]["count"])
+        self.assertEqual(gate["reason"], "empty audio stream")
+
+    def test_one_side_empty_fails(self):
+        gate = c05.audio_gate(np.zeros(1000), np.zeros(0))
+        self.assertFalse(gate["pass"])
+        self.assertEqual(gate["reason"], "empty audio stream")
+
+    def test_silent_reference_tie_fails(self):
+        sr = 48000
+        gate = c05.audio_gate(np.zeros(sr // 2), np.zeros(sr // 2), sample_rate=sr)
+        self.assertFalse(gate["pass"])
+        self.assertFalse(gate["checks"]["signal"])
+        self.assertIn("silent", gate["reason"])
+
+    def test_constant_reference_tie_fails(self):
+        sr = 48000
+        flat = np.full(sr // 2, 0.25)
+        gate = c05.audio_gate(flat, flat.copy(), sample_rate=sr)
+        self.assertFalse(gate["pass"])
+        self.assertFalse(gate["checks"]["markers"])
+        self.assertIn("tie", gate["reason"])
+
+    def test_steady_tone_probes_are_usable(self):
+        sr = 48000
+        t = np.arange(sr // 2) / sr
+        tone = np.sin(2 * np.pi * 440 * t) * 0.5
+        gate = c05.audio_gate(tone, tone.copy(), sample_rate=sr)
+        self.assertTrue(gate["checks"]["markers"], gate)
+        self.assertTrue(gate["pass"], gate)
+
+    def test_out_of_range_marker_windows_fail_closed(self):
+        # A periodic tone can be aligned by periodicity, so it cannot prove
+        # that marker windows are valid. Predeclared windows that fall entirely
+        # outside the stream have no samples to measure and must be rejected.
+        sr = 48000
+        t = np.arange(sr // 2) / sr
+        tone = np.sin(2 * np.pi * 440 * t) * 0.5
+        markers = (1.5, 1.75, 2.0)
+        windows = c05.audio_marker_windows(tone, markers=markers, sample_rate=sr)
+        self.assertTrue(windows)
+        self.assertTrue(all(w["lo"] >= w["hi"] for w in windows), windows)
+        gate = c05.audio_gate(
+            tone, tone.copy(), sample_rate=sr, markers=markers
+        )
+        self.assertFalse(gate["pass"], gate)
+        self.assertFalse(gate["checks"]["markers"], gate)
+        self.assertTrue(
+            all(not m["available"] and m["samples"] == 0 for m in gate["markers"]),
+            gate["markers"],
+        )
+        self.assertIn("markers", gate["reason"])
+
+    def test_empty_channels_fail(self):
+        gate = c05.audio_gate_channels(np.zeros((0, 2)), np.zeros((0, 2)))
+        self.assertFalse(gate["pass"])
+        self.assertEqual(gate["channelCount"], 0)
+        self.assertEqual(gate["reason"], "empty audio stream")
+
+    def test_channel_count_mismatch_fails(self):
+        sr = 48000
+        t = np.arange(sr // 10) / sr
+        mono = np.sin(2 * np.pi * 440 * t) * 0.5
+        stereo = np.stack([mono, mono], axis=1)
+        gate = c05.audio_gate_channels(stereo, mono)
+        self.assertFalse(gate["pass"])
+        self.assertFalse(gate["channelCountEqual"])
 
 
 class AudioGateNegativeTest(unittest.TestCase):
