@@ -9,6 +9,13 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
+/// Upper bound for one provider ingest copy. Both raw and video providers are
+/// copied under this budget before decode.
+const INGEST_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// Directly decodable local video containers. Anything else (playlists,
+/// subfile/protocol references, stills or unknown extensions) is refused.
+const INGEST_VIDEO_EXTENSIONS: [&str; 5] = ["mp4", "mov", "m4v", "mkv", "webm"];
+
 pub struct Service {
     pub root: ProjectRoot,
     pub toolset: ToolTier,
@@ -282,10 +289,12 @@ impl Service {
             }
             "motion.preview.frame" | "perception.analyze.frame" => {
                 let engine = self.engine().map_err(media_error)?;
+                let variant = params["variantId"].as_str();
                 let snapshot = engine
-                    .snapshot(
-                        self.project_snapshot(params["variantId"].as_str())?,
+                    .snapshot_variant(
+                        self.project_snapshot(variant)?,
                         params["canvasId"].as_str(),
+                        variant,
                     )
                     .map_err(media_error)?;
                 if method == "perception.analyze.frame" {
@@ -298,10 +307,12 @@ impl Service {
             }
             "motion.preview.window" => {
                 let engine = self.engine().map_err(media_error)?;
+                let variant = params["variantId"].as_str();
                 let snapshot = engine
-                    .snapshot(
-                        self.project_snapshot(params["variantId"].as_str())?,
+                    .snapshot_variant(
+                        self.project_snapshot(variant)?,
                         params["canvasId"].as_str(),
+                        variant,
                     )
                     .map_err(media_error)?;
                 let legacy = params.get("timesMicros").is_some()
@@ -349,9 +360,10 @@ impl Service {
                         })?;
                 let engine = self.engine().map_err(media_error)?;
                 let snapshot = engine
-                    .snapshot(
+                    .snapshot_variant(
                         self.project_snapshot(options.capture.variant_id.as_deref())?,
                         options.capture.canvas_id.as_deref(),
+                        options.capture.variant_id.as_deref(),
                     )
                     .map_err(media_error)?;
                 engine
@@ -383,26 +395,109 @@ impl Service {
         }
         let mut jobs = Vec::new();
         for spec in specs {
-            let snapshot = engine.snapshot(
+            let snapshot = engine.snapshot_variant(
                 editor.evaluate_variant(spec.variant_id.as_deref())?,
                 spec.canvas_id.as_deref(),
+                spec.variant_id.as_deref(),
             )?;
             jobs.push((spec, snapshot));
         }
-        let observer = self.observer.lock().unwrap();
-        let queue = self
-            .exports
-            .get_or_init(|| crate::exports::ExportQueue::new(engine.clone(), observer.clone()));
-        drop(observer);
-        queue.as_ref().map_err(Clone::clone)?.submit(&engine, jobs)
+        self.export_queue(&engine)?.submit(&engine, jobs)
     }
-    pub fn export_status(&self, id: &str) -> nle_media::Result<Value> {
+    /// Admit an export batch against one already-pinned immutable snapshot.
+    ///
+    /// The editor read lock is held across the revision check and the actual
+    /// queue admission, so a concurrent writer cannot commit between them.
+    /// Every spec must either name the pinned canvas/variant or omit it (then
+    /// it inherits the pin); every job shares the exact same `Arc` snapshot.
+    pub fn submit_pinned_exports(
+        &self,
+        expected_revision: u64,
+        specs: Vec<crate::exports::ExportSpec>,
+        snapshot: Arc<nle_media::RenderSnapshot>,
+    ) -> nle_media::Result<Vec<String>> {
+        let engine = self.engine()?;
+        let queue = self.export_queue(&engine)?;
+        let pinned_revision = snapshot.project["revision"].as_u64().ok_or_else(|| {
+            nle_media::MediaError::new("INVALID_ARGUMENTS", "pinned snapshot has no revision")
+        })?;
+        if pinned_revision != expected_revision {
+            return Err(nle_media::MediaError::new(
+                "REVISION_CONFLICT",
+                "pinned export snapshot revision does not match the expected revision",
+            ));
+        }
+        let state = self.editor.read().unwrap();
+        let editor = state
+            .as_ref()
+            .ok_or_else(|| nle_media::MediaError::new("NOT_FOUND", "no project open"))?;
+        if editor.revision() != expected_revision {
+            return Err(nle_media::MediaError::new(
+                "REVISION_CONFLICT",
+                "export snapshot revision changed",
+            ));
+        }
+        if editor.project()["id"] != snapshot.project["id"] {
+            return Err(nle_media::MediaError::new(
+                "SNAPSHOT_MISMATCH",
+                "pinned snapshot belongs to another project",
+            ));
+        }
+        queue.submit_pinned(&engine, snapshot, specs)
+    }
+    /// Resolve one admitted pinned export job of the active service for parity.
+    ///
+    /// Only `SUCCEEDED` jobs are returned, and only when the supplied snapshot
+    /// is the exact plan the job was admitted with. The live editor revision is
+    /// deliberately not re-checked: admitted jobs keep their frozen snapshot and
+    /// may finish after a later edit. The job id namespace is per service (per
+    /// activation), so a job id from a reopened session never aliases here.
+    pub fn pinned_export_spec(
+        &self,
+        expected_revision: u64,
+        id: &str,
+        snapshot: &nle_media::RenderSnapshot,
+    ) -> nle_media::Result<(crate::exports::ExportSpec, Value)> {
+        let project_id = self
+            .editor
+            .read()
+            .unwrap()
+            .as_ref()
+            .ok_or_else(|| nle_media::MediaError::new("NOT_FOUND", "no project open"))?
+            .project()["id"]
+            .clone();
+        if snapshot.project["id"] != project_id {
+            return Err(nle_media::MediaError::new(
+                "SNAPSHOT_MISMATCH",
+                "pinned snapshot belongs to another project",
+            ));
+        }
+        self.existing_export_queue()?
+            .pinned_export_spec(expected_revision, id, snapshot)
+    }
+    /// Lazily create the per-service export queue, keeping the legacy
+    /// `submit` signature available for the unpinned path.
+    fn export_queue(
+        &self,
+        engine: &Arc<RenderEngine>,
+    ) -> nle_media::Result<&crate::exports::ExportQueue> {
+        if self.exports.get().is_none() {
+            let observer = self.observer.lock().unwrap();
+            let _ = self
+                .exports
+                .get_or_init(|| crate::exports::ExportQueue::new(engine.clone(), observer.clone()));
+        }
+        self.existing_export_queue()
+    }
+    fn existing_export_queue(&self) -> nle_media::Result<&crate::exports::ExportQueue> {
         self.exports
             .get()
             .ok_or_else(|| nle_media::MediaError::new("NOT_FOUND", "no exports started"))?
             .as_ref()
-            .map_err(Clone::clone)?
-            .status(id)
+            .map_err(Clone::clone)
+    }
+    pub fn export_status(&self, id: &str) -> nle_media::Result<Value> {
+        self.existing_export_queue()?.status(id)
     }
     pub fn save_project(
         &self,
@@ -536,25 +631,42 @@ impl Service {
             nle_core::timeline::micros(&clip["durationMicros"])?,
         ));
         let (width, height) = nle_media::render::dimensions(canvas)?;
+        let viewport = key.viewport.clone();
+        // Provider input is a single, exact-case, project-relative regular file.
+        // Case aliases, symlinks, directories, control characters and
+        // remote/subfile protocol prefixes are rejected before any probe or
+        // decode. The bytes are copied from a held descriptor into project
+        // private staging and both providers decode that immutable copy, so a
+        // concurrent writer cannot swap the source between hashing and decode.
+        let provider = self.root.confine_input(locator, INGEST_MAX_BYTES)?;
         let cache = if video {
-            nle_media::mg::bake_video(&self.root, &engine.ffmpeg, key, locator)?
+            let extension = std::path::Path::new(locator)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("");
+            if !INGEST_VIDEO_EXTENSIONS.contains(&extension) {
+                return Err(nle_media::MediaError::new(
+                    "INVALID_PATH",
+                    "video provider requires a directly supported local container",
+                ));
+            }
+            nle_media::mg::bake_video(&self.root, &engine.ffmpeg, key, provider.locator())?
         } else {
-            let path = self.root.resolve(locator)?;
-            if path.extension().and_then(|e| e.to_str()) != Some("rgba") {
+            if std::path::Path::new(locator).extension() != Some(std::ffi::OsStr::new("rgba")) {
                 return Err(nle_media::MediaError::new(
                     "INVALID_PATH",
                     "raw provider output requires a .rgba file",
                 ));
             }
             let bytes = nle_media::render::frame_bytes(width, height)?;
-            let len = std::fs::metadata(&path)?.len();
-            if len == 0 || len % bytes as u64 != 0 || len > 4 * 1024 * 1024 * 1024 {
+            let len = provider.len();
+            if len % bytes as u64 != 0 {
                 return Err(nle_media::MediaError::new(
                     "RESOURCE_LIMIT",
                     "invalid RGBA sequence size",
                 ));
             }
-            let mut file = std::fs::File::open(path)?;
+            let mut file = std::fs::File::open(provider.path())?;
             let count = len / bytes as u64;
             nle_media::mg::bake_frames(
                 &self.root,
@@ -579,6 +691,8 @@ impl Service {
                 "provider cache does not cover clip duration",
             ));
         }
+        // Bind only at the locked revision: re-evaluate the requested variant and
+        // re-check the clip/canvas determinants after the bake, before publishing.
         let state = self.editor.read().unwrap();
         let current = state
             .as_ref()
@@ -589,9 +703,79 @@ impl Service {
                 "project changed during MG bake; cache artifact retained but not bound",
             ));
         }
+        let locked = current.evaluate_variant(variant)?;
+        let locked_clip = locked["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|t| t["clips"].as_array().unwrap())
+            .find(|c| c["id"] == clip_id && c["type"] == "mg")
+            .ok_or_else(|| {
+                nle_media::MediaError::new(
+                    "MG_CACHE_STALE",
+                    "MG clip disappeared during bake; cache not bound",
+                )
+            })?;
+        let locked_canvas = locked["canvases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| **c == viewport)
+            .ok_or_else(|| {
+                nle_media::MediaError::new(
+                    "MG_CACHE_STALE",
+                    "selected viewport changed during bake; cache not bound",
+                )
+            })?;
+        if serde_json::to_value(clip)? != serde_json::to_value(locked_clip)?
+            || locked_canvas != canvas
+        {
+            return Err(nle_media::MediaError::new(
+                "MG_CACHE_STALE",
+                "clip or canvas changed during bake; cache artifact retained but not bound",
+            ));
+        }
+        let canvas_id = locked_canvas["id"].as_str().unwrap_or_default();
         let result = serde_json::to_value(&cache)?;
-        engine.bind_mg(clip_id.into(), cache);
+        engine.bind_mg_scoped(clip_id, canvas_id, variant, cache)?;
         Ok(result)
+    }
+    /// Pin one immutable render snapshot at an exact revision/variant/canvas.
+    /// Holds the editor read lock across revision check, variant evaluation and
+    /// binding-table selection so a concurrent writer cannot interleave.
+    pub fn pin_render_snapshot(
+        &self,
+        expected_revision: u64,
+        variant: Option<&str>,
+        canvas: Option<&str>,
+    ) -> nle_media::Result<nle_media::RenderSnapshot> {
+        let engine = self.engine()?;
+        let state = self.editor.read().unwrap();
+        let editor = state
+            .as_ref()
+            .ok_or_else(|| nle_media::MediaError::new("NOT_FOUND", "no project open"))?;
+        if editor.revision() != expected_revision {
+            return Err(nle_media::MediaError::new(
+                "REVISION_CONFLICT",
+                "pinned render snapshot revision changed",
+            ));
+        }
+        let project = editor.evaluate_variant(variant)?;
+        engine.snapshot_variant(project, canvas, variant)
+    }
+    /// Confirm the active editor is still at the expected revision.
+    pub fn check_render_revision(&self, expected_revision: u64) -> nle_media::Result<()> {
+        let state = self.editor.read().unwrap();
+        let editor = state
+            .as_ref()
+            .ok_or_else(|| nle_media::MediaError::new("NOT_FOUND", "no project open"))?;
+        if editor.revision() != expected_revision {
+            return Err(nle_media::MediaError::new(
+                "REVISION_CONFLICT",
+                "render snapshot revision changed",
+            ));
+        }
+        Ok(())
     }
     pub fn frame_artifact(
         &self,

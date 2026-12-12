@@ -72,6 +72,31 @@ pub fn frame_time(start: i64, index: u64, fps: &Value) -> Result<i64> {
         .checked_add(delta)
         .ok_or_else(|| MediaError::new("INVALID_TIME", "frame time overflow"))
 }
+/// Bitstream filter that writes the C05 delivery signal into the elementary
+/// stream. The `-color_primaries`/`-color_trc`/`-colorspace` output options only
+/// reach the container/codecpar layer and are dropped by FFmpeg 8.0.1 muxing for
+/// these encoders, so the primaries and transfer characteristics have to be set
+/// in the SPS/VPS as well. Verified to leave decoded pixel data unchanged.
+fn delivery_signal_filter(codec: &str) -> Option<&'static str> {
+    match codec {
+        "h264_videotoolbox" | "libx264" => Some(
+            "h264_metadata=colour_primaries=1:transfer_characteristics=13:matrix_coefficients=1",
+        ),
+        "hevc_videotoolbox" | "libx265" => Some(
+            "hevc_metadata=colour_primaries=1:transfer_characteristics=13:matrix_coefficients=1",
+        ),
+        _ => None,
+    }
+}
+
+/// Encoder arguments that carry the C05 signal; empty for lossless FFV1, which
+/// stores straight RGBA and has no 4:2:0 signalling contract.
+fn delivery_signal_args(codec: &str) -> Vec<OsString> {
+    match delivery_signal_filter(codec) {
+        Some(filter) => vec!["-bsf:v".into(), filter.into()],
+        None => Vec::new(),
+    }
+}
 pub fn opaque_black(frame: &Frame) -> Result<Frame> {
     let mut bytes = frame.rgba.to_vec();
     for p in bytes.chunks_exact_mut(4) {
@@ -272,6 +297,7 @@ impl RenderEngine {
                     "-vf".into(),
                     "scale=out_color_matrix=bt709:out_range=tv".into(),
                 ]);
+                args.extend(delivery_signal_args(codec));
             }
             if profile == ExportProfile::Hevc && extension != "mkv" {
                 args.extend(["-tag:v".into(), "hvc1".into()]);
@@ -356,5 +382,45 @@ impl RenderEngine {
             "NO_EXPORT_ENCODER",
             serde_json::to_string(&fallbacks)?,
         ))
+    }
+}
+
+#[cfg(test)]
+mod signal_tests {
+    use super::{delivery_signal_args, delivery_signal_filter};
+
+    /// Every lossy delivery encoder must carry explicit BT.709 primaries,
+    /// sRGB transfer and BT.709 matrix in the elementary stream, because the
+    /// plain output colour options are dropped on mux (A07 Decision 1).
+    #[test]
+    fn delivery_signal_args_cover_every_lossy_encoder() {
+        for (codec, bsf) in [
+            ("h264_videotoolbox", "h264_metadata"),
+            ("libx264", "h264_metadata"),
+            ("hevc_videotoolbox", "hevc_metadata"),
+            ("libx265", "hevc_metadata"),
+        ] {
+            let args = delivery_signal_args(codec);
+            assert_eq!(args.len(), 2, "{codec}");
+            assert_eq!(args[0], "-bsf:v", "{codec}");
+            let filter = args[1].to_str().unwrap();
+            assert!(filter.starts_with(bsf), "{codec}: {filter}");
+            assert!(filter.contains("colour_primaries=1"), "{codec}: {filter}");
+            assert!(
+                filter.contains("transfer_characteristics=13"),
+                "{codec}: {filter}"
+            );
+            assert!(
+                filter.contains("matrix_coefficients=1"),
+                "{codec}: {filter}"
+            );
+        }
+    }
+
+    #[test]
+    fn delivery_signal_args_leave_lossless_and_unknown_encoders_alone() {
+        assert!(delivery_signal_args("ffv1").is_empty());
+        assert!(delivery_signal_args("prores_ks").is_empty());
+        assert!(delivery_signal_filter("ffv1").is_none());
     }
 }

@@ -28,7 +28,8 @@ fn main() {
             commands::start_exports,
             commands::job_status,
             commands::capture_motion_window,
-            commands::quality_audit
+            commands::quality_audit,
+            commands::media_cache_ingest
         ])
         .setup(|app| {
             let startup_error = |error: backend::NativeError| {

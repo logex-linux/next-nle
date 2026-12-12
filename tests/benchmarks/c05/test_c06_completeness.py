@@ -1,0 +1,440 @@
+"""C06 completeness tests for the C05 comparator.
+
+Focus: production must not silently pass when all-frame coverage, semantic ROIs,
+PTS parity, FFV1 60/60 straight-RGBA decoding or shared-clock audio drift are
+missing. Also locks the <=16-pixel window/ROI clipping fix.
+
+Run:  python3 -m unittest discover -s tests/benchmarks/c05 -p 'test_*.py' -v
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import c05_compare as c05  # noqa: E402
+import run_c05 as cli  # noqa: E402
+
+B_ROOT = "/tmp/next-nle-c06b-fixtures-1797036859369-21739"
+B_MANIFEST = os.path.join(B_ROOT, "manifest.json")
+
+
+def have_ffmpeg():
+    return shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
+
+
+def _run(argv):
+    subprocess.run(argv, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def _write_tone(path, sample_rate=48000, duration=2.0):
+    frames = int(sample_rate * duration)
+    with wave.open(path, "w") as fh:
+        fh.setnchannels(2)
+        fh.setsampwidth(2)
+        fh.setframerate(sample_rate)
+        data = bytearray()
+        for i in range(frames):
+            value = int(0.4 * 32767 * math.sin(2 * math.pi * 440 * i / sample_rate))
+            if any(int(sample_rate * mark) <= i < int(sample_rate * mark) + 50
+                   for mark in (0.1, 0.5, 0.9)):
+                value = min(32767, value + 8000)
+            data += struct.pack("<hh", value, value)
+        fh.writeframes(bytes(data))
+
+
+def _build_lossless_pair(root, width=160, height=96, frames=60, fps=30):
+    golden = os.path.join(root, "golden.mkv")
+    candidate = os.path.join(root, "candidate.mkv")
+    source420 = os.path.join(root, "source420.mkv")
+    tags = (
+        "setparams=color_primaries=bt709:color_trc=iec61966-2-1:"
+        "colorspace=bt709:range=tv:chroma_location=left"
+    )
+    # Start from a 4:2:0 source so the absolute-RGB diagnostic measures the
+    # same class of loss as B's footage plates, not a second 4:2:0 conversion.
+    _run([
+        "ffmpeg", "-y", "-v", "error",
+        "-f", "lavfi", "-i",
+        "testsrc2=size=%dx%d:rate=%d:duration=%d" % (width, height, fps, frames // fps),
+        "-vf",
+        "scale=out_color_matrix=bt709:out_range=tv:"
+        "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
+        "-pix_fmt", "yuv420p", "-frames:v", str(frames), "-c:v", "ffv1", source420,
+    ])
+    _run([
+        "ffmpeg", "-y", "-v", "error", "-i", source420,
+        "-vf", "format=bgra," + tags,
+        "-frames:v", str(frames), "-c:v", "ffv1", golden,
+    ])
+    _run([
+        "ffmpeg", "-y", "-v", "error", "-i", golden,
+        "-vf",
+        "scale=out_color_matrix=bt709:out_range=tv:"
+        "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
+        "-pix_fmt", "yuv420p", "-c:v", "ffv1", "-frames:v", str(frames), candidate,
+    ])
+    return golden, candidate
+
+
+def _check_map(result):
+    return {check["id"]: check for check in result["checks"]}
+
+
+@unittest.skipUnless(have_ffmpeg(), "ffmpeg/ffprobe not available")
+class ProductionCompletenessTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = c05.make_tempdir("c06-complete-")
+        cls.golden, cls.candidate = _build_lossless_pair(cls.tmp)
+        cls.audio = os.path.join(cls.tmp, "tone.wav")
+        _write_tone(cls.audio)
+        cls.roi = os.path.join(cls.tmp, "roi.json")
+        with open(cls.roi, "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "rois": [
+                        {"name": "subject", "x": 0.25, "y": 0.25, "width": 0.5, "height": 0.5},
+                        {"name": "tiny-crop", "x": 8, "y": 8, "width": 8, "height": 8,
+                         "space": "pixels"},
+                    ]
+                },
+                fh,
+            )
+
+    @classmethod
+    def tearDownClass(cls):
+        c05.cleanup(cls.tmp)
+
+    def _run(self, **over):
+        kwargs = dict(
+            roi_manifest=self.roi,
+            audio_source=self.audio,
+            audio_candidate=self.audio,
+        )
+        kwargs.update(over)
+        return cli.run_fixture(
+            self.golden, self.candidate, "production", "0,1", "c06-unit", **kwargs
+        )
+
+    def test_full_production_reports_and_passes_all_required_checks(self):
+        result = self._run()
+        checks = _check_map(result)
+        for check_id in (
+            "all-frames-coverage",
+            "semantic-roi-manifest",
+            "semantic-roi-residual",
+            "pts-within-tick",
+            "ffv1-rgba-full-decode",
+            "audio-drift",
+        ):
+            self.assertIn(check_id, checks)
+            self.assertEqual(checks[check_id]["status"], "pass", check_id)
+        self.assertTrue(result["summary"]["overallPass"], result["summary"])
+        self.assertEqual(result["summary"]["production"]["failed"], 0)
+        self.assertEqual(len(result["extra"]["sampleFrames"]), 60)
+        self.assertEqual(
+            checks["ffv1-rgba-full-decode"]["metrics"]["decodedFrames"], 60
+        )
+        self.assertEqual(checks["pts-within-tick"]["metrics"]["maxDeltaSeconds"], 0.0)
+        self.assertTrue(checks["semantic-roi-residual"]["metrics"]["evaluated"] >= 120)
+        self.assertTrue(checks["audio-drift"]["metrics"]["pass"])
+
+    def test_sampled_request_is_forced_to_all_frames_in_production(self):
+        result = self._run()
+        checks = _check_map(result)
+        self.assertTrue(checks["all-frames-coverage"]["metrics"]["productionForcedAll"])
+        self.assertEqual(result["extra"]["sampleFrames"], list(range(60)))
+        self.assertEqual(result["summary"]["production"]["failed"], 0)
+
+    def test_missing_roi_manifest_fails_production(self):
+        result = self._run(roi_manifest=None)
+        checks = _check_map(result)
+        self.assertFalse(result["summary"]["overallPass"])
+        self.assertEqual(checks["semantic-roi-manifest"]["status"], "fail")
+        self.assertEqual(checks["semantic-roi-residual"]["status"], "fail")
+
+    def test_missing_audio_fails_production(self):
+        result = self._run(audio_source=None, audio_candidate=None)
+        checks = _check_map(result)
+        self.assertFalse(result["summary"]["overallPass"])
+        self.assertEqual(checks["audio-drift"]["status"], "fail")
+        self.assertIn("absent", checks["audio-drift"]["notes"])
+
+    def test_missing_one_audio_side_fails_production(self):
+        result = self._run(audio_candidate=None)
+        checks = _check_map(result)
+        self.assertFalse(result["summary"]["overallPass"])
+        self.assertEqual(checks["audio-drift"]["status"], "fail")
+
+    def test_non_ffv1_reference_fails_production(self):
+        h264_ref = os.path.join(self.tmp, "reference-h264.mp4")
+        _run([
+            "ffmpeg", "-y", "-v", "error", "-i", self.golden,
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", h264_ref,
+        ])
+        result = cli.run_fixture(
+            h264_ref, self.candidate, "production", "all", "c06-non-ffv1",
+            roi_manifest=self.roi,
+            audio_source=self.audio,
+            audio_candidate=self.audio,
+        )
+        checks = _check_map(result)
+        self.assertFalse(result["summary"]["overallPass"])
+        self.assertEqual(checks["ffv1-rgba-full-decode"]["status"], "fail")
+
+
+class WindowClippingTest(unittest.TestCase):
+    def test_frames_up_to_16_are_clipped_not_index_errors(self):
+        for height, width in [(8, 8), (15, 9), (16, 16), (9, 15), (20, 10), (10, 20)]:
+            dy = np.zeros((height, width), dtype=np.float64)
+            drgb = np.zeros((height, width, 3), dtype=np.float64)
+            win = c05.window_metrics(dy, drgb)
+            self.assertTrue(win["pass"], (height, width))
+            self.assertEqual(win["effectiveHeight"], min(16, height))
+            self.assertEqual(win["effectiveWidth"], min(16, width))
+            self.assertGreaterEqual(win["windowCount"], 1)
+
+    def test_small_crop_high_residual_fails_every_clipped_window(self):
+        for height, width in [(8, 8), (15, 9), (16, 16)]:
+            dy = np.full((height, width), 100.0)
+            drgb = np.zeros((height, width, 3), dtype=np.float64)
+            win = c05.window_metrics(dy, drgb)
+            self.assertFalse(win["pass"], (height, width))
+            self.assertEqual(win["failingWindows"], win["windowCount"])
+
+    def test_region_metrics_clips_a_small_roi(self):
+        dy = np.zeros((20, 20), dtype=np.float64)
+        drgb = np.zeros((20, 20, 3), dtype=np.float64)
+        dy[5:15, 5:15] = 100.0
+        inside = c05.region_metrics(
+            dy, drgb, {"name": "inside", "frame": None, "x": 5, "y": 5,
+                       "width": 10, "height": 10}
+        )
+        self.assertFalse(inside["pass"])
+        self.assertEqual(inside["window"]["effectiveHeight"], 10)
+        self.assertEqual(inside["window"]["effectiveWidth"], 10)
+        self.assertEqual(inside["window"]["windowCount"], 1)
+        outside = c05.region_metrics(
+            dy, drgb, {"name": "outside", "frame": None, "x": 0, "y": 0,
+                       "width": 5, "height": 5}
+        )
+        self.assertTrue(outside["pass"])
+        self.assertEqual(outside["window"]["windowCount"], 1)
+
+
+class PtsParityTest(unittest.TestCase):
+    def test_pts_within_one_tick_passes(self):
+        times = [0.0, 1.0 / 30.0, 2.0 / 30.0]
+        result = c05.pts_parity(times, times, 1.0 / 1000.0, 1.0 / 1000.0)
+        self.assertTrue(result["pass"], result)
+        self.assertEqual(result["maxDeltaSeconds"], 0.0)
+
+    def test_pts_beyond_tick_fails(self):
+        ref = [0.0, 1.0 / 30.0, 2.0 / 30.0]
+        cand = [0.0, 1.0 / 30.0, 2.0 / 30.0 + 0.01]
+        result = c05.pts_parity(ref, cand, 1.0 / 1000.0, 1.0 / 1000.0)
+        self.assertFalse(result["pass"])
+        self.assertFalse(result["withinTick"])
+
+    def test_pts_count_mismatch_fails(self):
+        result = c05.pts_parity([0.0, 0.1], [0.0], 0.001, 0.001)
+        self.assertFalse(result["pass"])
+        self.assertFalse(result["countEqual"])
+
+
+class SignalConflictTest(unittest.TestCase):
+    def _meta(self, **over):
+        meta = {
+            "matrix": "bt709",
+            "range": "tv",
+            "primaries": "bt709",
+            "transfer": "iec61966-2-1",
+            "chromaLocation": "left",
+        }
+        meta.update(over)
+        return meta
+
+    def test_matching_reference_has_no_conflict(self):
+        self.assertEqual(c05.signal_conflicts(self._meta(), self._meta()), [])
+
+    def test_contradictory_matrix_and_range_are_reported(self):
+        problems = c05.signal_conflicts(
+            self._meta(matrix="bt601", range="pc"), self._meta()
+        )
+        self.assertTrue(any("matrix" in p for p in problems), problems)
+        self.assertTrue(any("range" in p for p in problems), problems)
+
+    def test_untagged_reference_is_not_a_conflict(self):
+        ref = self._meta(matrix=None, range=None, primaries=None, transfer=None)
+        self.assertEqual(c05.signal_conflicts(ref, self._meta()), [])
+
+
+class RoiManifestTest(unittest.TestCase):
+    def test_normalized_and_pixel_rois_are_clipped(self):
+        tmp = c05.make_tempdir("c06-roi-")
+        try:
+            path = os.path.join(tmp, "roi.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "rois": [
+                            {"name": "norm", "x": 0.1, "y": 0.2,
+                             "width": 0.5, "height": 0.5},
+                            {"name": "pixel", "x": 2, "y": 3, "width": 8, "height": 9,
+                             "space": "pixels"},
+                        ]
+                    },
+                    fh,
+                )
+            rois, problems = c05.load_roi_manifest(path, 100, 50, 60)
+            self.assertEqual(problems, [])
+            self.assertEqual(len(rois), 2)
+            self.assertEqual((rois[0]["x"], rois[0]["y"]), (10, 10))
+            self.assertEqual((rois[1]["x"], rois[1]["y"]), (2, 3))
+        finally:
+            c05.cleanup(tmp)
+
+    def test_invalid_manifest_fails_closed(self):
+        tmp = c05.make_tempdir("c06-roi-bad-")
+        try:
+            path = os.path.join(tmp, "roi.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({}, fh)
+            rois, problems = c05.load_roi_manifest(path, 100, 50, 60)
+            self.assertEqual(rois, [])
+            self.assertTrue(problems)
+        finally:
+            c05.cleanup(tmp)
+
+    @unittest.skipUnless(os.path.exists(B_MANIFEST), "B fixture manifest absent")
+    def test_b_manifest_subject_box_resolves_for_each_orientation(self):
+        for width, height in ((1920, 1080), (1080, 1920), (1080, 1080)):
+            rois, problems = c05.load_roi_manifest(B_MANIFEST, width, height, 60)
+            self.assertEqual(problems, [], (width, height))
+            self.assertEqual(len(rois), 1)
+            roi = rois[0]
+            self.assertGreaterEqual(roi["x"], 0)
+            self.assertGreaterEqual(roi["y"], 0)
+            self.assertLessEqual(roi["x"] + roi["width"], width)
+            self.assertLessEqual(roi["y"] + roi["height"], height)
+
+
+@unittest.skipUnless(have_ffmpeg(), "ffmpeg/ffprobe not available")
+class AudioDriftControlTest(unittest.TestCase):
+    def test_oracle_confirms_local_mid_drift_control(self):
+        tmp = c05.make_tempdir("c06-oracle-")
+        try:
+            result = cli.run_oracle(tmp)
+        finally:
+            c05.cleanup(tmp)
+        checks = _check_map(result)
+        self.assertIn("audio-equal-count-mid-drift", checks)
+        self.assertTrue(checks["audio-equal-count-mid-drift"]["confirmed"])
+        self.assertGreater(abs(checks["audio-equal-count-mid-drift"]["metrics"]["offsets"][1]), 1)
+        self.assertTrue(checks["audio-aligned-pass"]["confirmed"])
+
+    @unittest.skipUnless(os.path.exists(os.path.join(B_ROOT, "media/tone-48k.wav")),
+                         "B tone absent")
+    def test_b_tone_shared_clock_and_mid_only_drift(self):
+        runner = c05.Runner()
+        tone = os.path.join(B_ROOT, "media/tone-48k.wav")
+        ref = c05.decode_audio(runner, tone)
+        self.assertGreater(ref.shape[0], 0)
+        self.assertEqual(ref.shape[1], 2)
+        self.assertTrue(c05.audio_gate_channels(ref, ref.copy())["pass"])
+        drifted = ref.copy()
+        mid = ref.shape[0] // 2
+        drifted[mid:mid + 2000, 0] = ref[mid + 5:mid + 2005, 0]
+        gate = c05.audio_gate_channels(ref, drifted)
+        self.assertFalse(gate["pass"])
+        self.assertEqual(gate["channels"][0]["sampleCountDelta"], 0)
+        self.assertGreater(abs(gate["channels"][0]["offsets"][1]), 1)
+        self.assertTrue(gate["channels"][1]["pass"])
+
+
+@unittest.skipUnless(
+    have_ffmpeg() and os.path.exists(B_MANIFEST),
+    "ffmpeg/ffprobe or B fixture manifest not available",
+)
+class BFixtureProductionIntegrationTest(unittest.TestCase):
+    """Use B's regular fixture as read-only source; write only under /tmp."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = c05.make_tempdir("c06-b-fixture-")
+        with open(B_MANIFEST, encoding="utf-8") as fh:
+            cls.manifest = json.load(fh)
+        root = cls.manifest["root"]
+        plate = os.path.join(root, "media/plate-16x9.mp4")
+        cls.tone = os.path.join(root, "media/tone-48k.wav")
+        cls.golden = os.path.join(cls.tmp, "golden-16x9.mkv")
+        cls.candidate = os.path.join(cls.tmp, "candidate-16x9.mkv")
+        tags = (
+            "setparams=color_primaries=bt709:color_trc=iec61966-2-1:"
+            "colorspace=bt709:range=tv:chroma_location=left"
+        )
+        _run([
+            "ffmpeg", "-y", "-v", "error", "-i", plate,
+            "-vf", "format=bgra," + tags,
+            "-c:v", "ffv1", "-pix_fmt", "bgra", cls.golden,
+        ])
+        _run([
+            "ffmpeg", "-y", "-v", "error", "-i", cls.golden,
+            "-vf",
+            "scale=out_color_matrix=bt709:out_range=tv:"
+            "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
+            "-pix_fmt", "yuv420p", "-c:v", "ffv1", cls.candidate,
+        ])
+
+    @classmethod
+    def tearDownClass(cls):
+        c05.cleanup(cls.tmp)
+
+    def test_b_16x9_full_production_receipt_passes(self):
+        result = cli.run_fixture(
+            self.golden, self.candidate, "production", "all", "c06-b-16x9",
+            roi_manifest=B_MANIFEST,
+            audio_source=self.tone,
+            audio_candidate=self.tone,
+        )
+        checks = _check_map(result)
+        self.assertTrue(result["summary"]["overallPass"], result["summary"])
+        self.assertEqual(result["summary"]["production"]["failed"], 0)
+        self.assertEqual(result["summary"]["errors"], 0)
+        for check_id in (
+            "signal-metadata",
+            "signal-metadata-parity",
+            "frame-count-parity",
+            "pts-within-tick",
+            "all-frames-coverage",
+            "ffv1-rgba-full-decode",
+            "semantic-roi-manifest",
+            "semantic-roi-residual",
+            "audio-drift",
+            "paired-mae-y",
+            "paired-mae-rgb",
+            "paired-outlier",
+            "alpha-mae-zero",
+            "window-16x16-stride-8",
+            "absolute-rgb",
+        ):
+            self.assertEqual(checks[check_id]["status"], "pass", check_id)
+        self.assertEqual(checks["ffv1-rgba-full-decode"]["metrics"]["decodedFrames"], 60)
+        self.assertEqual(len(result["extra"]["sampleFrames"]), 60)
+        self.assertGreaterEqual(checks["semantic-roi-residual"]["metrics"]["evaluated"], 60)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
