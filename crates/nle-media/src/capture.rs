@@ -622,6 +622,17 @@ fn write_png(path: &std::path::Path, frame: &Frame) -> Result<()> {
     chunk(&mut png, b"IEND", &[]);
     crate::cache::atomic_write(path, &png)
 }
+pub(crate) fn foreground_safe_outside_ratio(
+    frame: &Frame,
+    canvas: &Value,
+    thumbnail_width: u32,
+) -> Result<f64> {
+    // Reuse the legacy sampled grid and alpha cutoff, but over foreground-only pixels.
+    let image = thumbnail(frame, thumbnail_width)?;
+    image_metrics(&image, canvas)["safeOutsideRatio"]
+        .as_f64()
+        .ok_or_else(|| MediaError::new("INTERNAL", "missing foreground safe-area ratio"))
+}
 fn image_metrics(frame: &Frame, canvas: &Value) -> Value {
     let safe = canvas["safeArea"].as_object().map(|r|json!({"x":r["left"],"y":r["top"],"width":1.0-r["left"].as_f64().unwrap()-r["right"].as_f64().unwrap(),"height":1.0-r["top"].as_f64().unwrap()-r["bottom"].as_f64().unwrap()}));
     let mut visible = 0usize;

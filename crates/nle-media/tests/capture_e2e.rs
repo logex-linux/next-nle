@@ -542,3 +542,147 @@ fn real_ffv1_alpha_loss_fails_export_parity_and_schema_valid_audit() {
     let evidence = evidence_dir("alpha-loss-audit");
     copy_contact_sheets(&root, &evidence, audit["contactSheets"].as_array().unwrap());
 }
+
+fn foreground_frame(size: u32, outside_safe_area: bool) -> Frame {
+    let mut rgba = vec![0; (size * size * 4) as usize];
+    for y in 0..size {
+        for x in 0..size {
+            let inside = (5..=size - 6).contains(&x) && (5..=size - 6).contains(&y);
+            let alpha = if outside_safe_area || inside { 255 } else { 0 };
+            let i = ((y * size + x) * 4) as usize;
+            rgba[i..i + 4].copy_from_slice(&[32, 64, 96, alpha]);
+        }
+    }
+    Frame::new(size, size, rgba).unwrap()
+}
+
+fn quality_safe_area_fixture(
+    with_footage: bool,
+    outside_safe_area: bool,
+) -> (Scratch, RenderEngine, nle_media::RenderSnapshot) {
+    let scratch = Scratch::new();
+    let root = ProjectRoot::new(&scratch.0).unwrap();
+    let ffmpeg = real_tools();
+    let engine = RenderEngine::new(root.clone(), ffmpeg.clone(), 1024 * 1024);
+    let mut project = fixtures::project(96, 96);
+    project["timebase"]["fps"] = json!({"numerator": 1, "denominator": 1});
+    let mut tracks = Vec::new();
+    if with_footage {
+        fixtures::generate_av(&ffmpeg, &root, "media/plate.mp4");
+        let content_hash = nle_media::hash_file(&root.resolve("media/plate.mp4").unwrap()).unwrap();
+        project["assets"] = json!([{
+            "id": "33333333-3333-4333-8333-333333333340",
+            "kind": "footage",
+            "relativePath": "media/plate.mp4",
+            "contentHash": content_hash
+        }]);
+        tracks.push(json!({
+            "id": "44444444-4444-4444-8444-444444444440",
+            "kind": "video",
+            "name": "Opaque plate",
+            "muted": false,
+            "locked": false,
+            "clips": [{
+                "type": "footage",
+                "id": "55555555-5555-4555-8555-555555555540",
+                "name": "Opaque plate",
+                "startMicros": "0",
+                "durationMicros": "100000",
+                "sourceInMicros": "0",
+                "assetId": "33333333-3333-4333-8333-333333333340",
+                "playbackRate": {"numerator": 1, "denominator": 1}
+            }]
+        }));
+    }
+    let mut key = fixtures::mg_key(&project);
+    key.shot_id = if outside_safe_area {
+        "foreground-outside-safe-area"
+    } else {
+        "foreground-inside-safe-area"
+    }
+    .into();
+    key.codec = "ffv1".into();
+    key.duration_micros = Some(I64Micros::from_i64(100_000));
+    let cache = nle_media::mg::bake_rgba(
+        &root,
+        &ffmpeg,
+        key.clone(),
+        [foreground_frame(96, outside_safe_area)],
+    )
+    .unwrap();
+    tracks.push(json!({
+        "id": "44444444-4444-4444-8444-444444444445",
+        "kind": "mg",
+        "name": "MG foreground",
+        "muted": false,
+        "locked": false,
+        "clips": [{
+            "type": "mg",
+            "id": "55555555-5555-4555-8555-555555555556",
+            "name": "MG foreground",
+            "startMicros": "0",
+            "durationMicros": "100000",
+            "shotId": key.shot_id,
+            "seed": key.seed,
+            "props": key.props,
+            "handoff": key.handoff_in
+        }]
+    }));
+    project["tracks"] = Value::Array(tracks);
+    engine.bind_mg("55555555-5555-4555-8555-555555555556".into(), cache);
+    let snapshot = engine
+        .snapshot(nle_core::Editor::new(project).unwrap().snapshot(), None)
+        .unwrap();
+    (scratch, engine, snapshot)
+}
+
+fn quality_options() -> QualityOptions {
+    serde_json::from_value(json!({
+        "capture": {
+            "startMicros": "0",
+            "endMicros": "100000",
+            "sampleCount": 2,
+            "columns": 2,
+            "thumbnailWidth": 96
+        }
+    }))
+    .unwrap()
+}
+
+fn safe_area_status(audited: &Value) -> &str {
+    audited["audit"]["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["category"] == "safe_area")
+        .unwrap()["status"]
+        .as_str()
+        .unwrap()
+}
+
+#[test]
+fn quality_safe_area_uses_foreground_alpha_not_opaque_footage() {
+    let (_scratch, engine, snapshot) = quality_safe_area_fixture(true, false);
+    let audited = engine.quality_audit(&snapshot, &quality_options()).unwrap();
+    nle_core::schema::contract(nle_core::schema::Contract::Audit)
+        .validate(&audited["audit"])
+        .unwrap();
+    assert_eq!(safe_area_status(&audited), "pass");
+    assert_eq!(
+        audited["audit"]["motionWindows"][0]["metrics"]["safeAreaViolations"],
+        0
+    );
+}
+
+#[test]
+fn quality_safe_area_keeps_actual_outside_mg_failure() {
+    let (_scratch, engine, snapshot) = quality_safe_area_fixture(false, true);
+    let audited = engine.quality_audit(&snapshot, &quality_options()).unwrap();
+    assert_eq!(safe_area_status(&audited), "fail");
+    assert!(
+        audited["audit"]["motionWindows"][0]["metrics"]["safeAreaViolations"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+}
