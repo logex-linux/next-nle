@@ -18,6 +18,17 @@ Subcommands
     production pass. Product fixtures arrive from B later; feed them here and
     tag with ``--kind production``.
 
+    ``--pressure-expect-silence`` is a narrow, explicit opt-in for the frozen
+    MG-only pressure fixture whose origin has no audio inputs. It is only valid
+    together with ``--pressure`` and actual reference/candidate media; when
+    separate audio inputs are omitted it decodes the muxed stereo streams from
+    those media. It proves that both decoded streams are real stereo and
+    exactly zero, with count, duration and start-PTS alignment, but declares
+    audio sync markers ``not_applicable`` and never certifies marker sync. It
+    is not a general silence bypass: the default gate still rejects
+    silent/ambiguous audio and real production fixtures still require actual
+    markers.
+
 Every external command and its exit code is recorded in the result JSON.
 Exit code: 0 when all production checks pass, all controls match their expected
 outcome, and no check errored; 1 otherwise.
@@ -30,6 +41,8 @@ import hashlib
 import json
 import os
 import sys
+import time
+import wave
 
 import numpy as np
 
@@ -40,7 +53,265 @@ import c05_compare as c05
 # Oracle controls
 # --------------------------------------------------------------------------- #
 
+def _oracle_asymmetric_pattern(width=64, height=48):
+    """Fixed saturated, asymmetric RGB pattern for the encoded negative.
+
+    The left/right colour split and the off-centre high-frequency stripe block
+    make the pattern sensitive to chroma phase while remaining deterministic and
+    small enough to encode quickly in the oracle run.
+    """
+    yy, xx = np.mgrid[0:height, 0:width]
+    red = np.zeros((height, width), dtype=np.uint8)
+    green = np.zeros((height, width), dtype=np.uint8)
+    blue = np.zeros((height, width), dtype=np.uint8)
+
+    # Saturated horizontal/vertical split, deliberately not centred chroma.
+    red[yy < height // 2] = 255
+    green[xx < width // 2] = 255
+    blue[(xx + 2 * yy) % 3 == 0] = 255
+
+    # Opaque saturated rectangle on the left.
+    x0, x1 = width // 8, width // 2
+    y0, y1 = height // 4, height // 4 + height // 2
+    red[y0:y1, x0:x1] = 255
+    green[y0:y1, x0:x1] = 0
+    blue[y0:y1, x0:x1] = 0
+
+    # High-frequency stripes confined to the right, so left-sited chroma and a
+    # wrong siting cannot coincidentally reproduce the same residual.
+    sx0, sx1 = width // 2, width - width // 8
+    sy0, sy1 = height // 8, height - height // 8
+    stripe = ((xx[sy0:sy1, sx0:sx1] + 2 * yy[sy0:sy1, sx0:sx1]) % 2) == 0
+    red[sy0:sy1, sx0:sx1][stripe] = 0
+    green[sy0:sy1, sx0:sx1][stripe] = 255
+    blue[sy0:sy1, sx0:sx1][stripe] = 255
+
+    return np.stack([red, green, blue], axis=-1).astype(np.uint8)
+
+
+def _write_oracle_pcm(path, sample_rate=48000, duration=0.5, shift=0):
+    """Write a deterministic, nonperiodic stereo PCM test signal.
+
+    A chirp plus incommensurate partials and deterministic broadband noise
+    gives every marker window a unique lag minimum, unlike a periodic 440 Hz
+    tone. ``shift`` right-shifts the exact quantized samples by that many frames
+    and zero-fills the head, preserving the sample count.
+    """
+    frames = int(sample_rate * duration)
+    rng = np.random.default_rng(20261211)
+    t = np.arange(frames) / float(sample_rate)
+    left = (
+        0.32 * np.sin(2 * np.pi * (173.0 + 37.0 * t) * t)
+        + 0.18 * np.sin(2 * np.pi * 311.0 * t + 0.3)
+        + 0.10 * rng.standard_normal(frames)
+    )
+    right = (
+        0.28 * np.sin(2 * np.pi * (211.0 + 29.0 * t) * t + 0.7)
+        + 0.16 * np.sin(2 * np.pi * 457.0 * t)
+        + 0.10 * rng.standard_normal(frames)
+    )
+    # Explicit transients at the comparator's start/middle/end probe fractions.
+    for fraction in (0.1, 0.5, 0.9):
+        start = int(frames * fraction)
+        width = 120
+        idx = np.arange(width) - (width - 1) / 2.0
+        pulse = np.exp(-0.5 * (idx / (width / 6.0)) ** 2)
+        left[start : start + width] += 0.35 * pulse
+        right[start : start + width] -= 0.30 * pulse
+
+    stereo = np.stack([left, right], axis=1)
+    peak = max(1e-12, float(np.max(np.abs(stereo))))
+    stereo *= min(1.0, 0.90 / peak)
+    pcm = np.clip(np.round(stereo * 32767.0), -32768, 32767).astype("<i2")
+    if shift:
+        shifted = np.zeros_like(pcm)
+        shifted[shift:] = pcm[:-shift]
+        pcm = shifted
+    with wave.open(path, "wb") as fh:
+        fh.setnchannels(2)
+        fh.setsampwidth(2)
+        fh.setframerate(sample_rate)
+        fh.writeframes(pcm.tobytes())
+    return path
+
+
+def _oracle_h264_low_bitrate_negative(
+    runner, tmpdir, width=64, height=48, frames=3, fps=3, qp=51
+):
+    """Encode exact Q420 planes with actual libx264 at a high QP.
+
+    The encoder input is the exact reference Q420 plane set, so the decoded raw
+    D420 planes are compared directly with Q. No process failure is converted
+    into an expected codec negative: the caller reports ``error`` instead.
+    """
+    pattern = _oracle_asymmetric_pattern(width, height)
+    q_planes = c05.make_q420(
+        runner, [pattern] * frames, width, height, fps=fps
+    )
+    raw = b"".join(
+        b"".join(
+            [
+                np.ascontiguousarray(plane["Y"]).tobytes(),
+                np.ascontiguousarray(plane["U"]).tobytes(),
+                np.ascontiguousarray(plane["V"]).tobytes(),
+            ]
+        )
+        for plane in q_planes
+    )
+    candidate = os.path.join(tmpdir, "oracle-h264-low-bitrate-qp%d.mkv" % qp)
+    argv = [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "yuv420p",
+        "-s",
+        "%dx%d" % (width, height),
+        "-r",
+        str(fps),
+        "-color_range",
+        "tv",
+        "-i",
+        "-",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:v",
+        "libx264",
+        "-qp",
+        str(qp),
+        "-x264-params",
+        "colorprim=bt709:transfer=iec61966-2-1:colormatrix=bt709:"
+        "chromaloc=left",
+        "-color_range",
+        "tv",
+        "-chroma_sample_location",
+        "1",
+        candidate,
+    ]
+    encoded = runner.run(
+        argv, stdin=raw, label="oracle:h264-low-bitrate-encode"
+    )
+    result = {
+        "candidate": candidate,
+        "width": width,
+        "height": height,
+        "encodedFrames": frames,
+        "encoder": "libx264",
+        "qp": qp,
+        "encodeExit": encoded.returncode,
+        "encodeCommand": " ".join(argv),
+        "exactQFrames": len(q_planes),
+        "q420Source": "exact make_q420 planes fed to libx264",
+    }
+    if encoded.returncode != 0:
+        result["error"] = "libx264 encode failed (%d): %s" % (
+            encoded.returncode,
+            encoded.stderr.decode("utf-8", "replace")[-1000:],
+        )
+        return result
+
+    try:
+        meta = c05.probe_video(runner, candidate)
+        decoded = [
+            frame
+            for _, frame in c05.iter_frames(
+                runner, candidate, "yuv420p", width, height
+            )
+        ]
+    except Exception as exc:  # noqa: BLE001 - recorded as a process/decode error
+        result["error"] = "probe/decode of encoded media failed: %s" % exc
+        return result
+
+    signal_ok, signal_problems = c05.validate_signal(meta)
+    result.update(
+        {
+            "decodedFrames": len(decoded),
+            "rawD420ComparedToExactQ": bool(len(decoded) == len(q_planes)),
+            "signalValid": bool(signal_ok),
+            "signalProblems": signal_problems,
+            "declaredSignal": {
+                "codec": meta.get("codec"),
+                "pixFmt": meta.get("pixFmt"),
+                "matrix": meta.get("matrix"),
+                "primaries": meta.get("primaries"),
+                "transfer": meta.get("transfer"),
+                "range": meta.get("range"),
+                "chromaLocation": meta.get("chromaLocation"),
+            },
+            "encodedSizeBytes": os.path.getsize(candidate),
+        }
+    )
+    if len(decoded) != len(q_planes):
+        result["error"] = (
+            "decoded frame count %d != exact Q frames %d"
+            % (len(decoded), len(q_planes))
+        )
+        return result
+
+    per_frame = []
+    for index, (q, d) in enumerate(zip(q_planes, decoded)):
+        metrics = c05.frame_metrics(q, d, pattern)
+        window = c05.window_metrics(metrics["_dy"], metrics["_drgb"])
+        public = c05.public_metrics(metrics)
+        public["frame"] = index
+        public["window"] = {
+            "maxMaeY": window["maxMaeY"],
+            "maxMaeRGB": window["maxMaeRGB"],
+            "maxOutlier": window["maxOutlier"],
+            "failingWindows": window["failingWindows"],
+            "pass": window["pass"],
+        }
+        per_frame.append(public)
+
+    max_mae_y = max(frame["maeY"] for frame in per_frame)
+    max_mae_rgb = max(frame["maeRGB"] for frame in per_frame)
+    max_outlier = max(frame["outlier"] for frame in per_frame)
+    max_window_y = max(frame["window"]["maxMaeY"] for frame in per_frame)
+    max_window_rgb = max(frame["window"]["maxMaeRGB"] for frame in per_frame)
+    max_window_outlier = max(frame["window"]["maxOutlier"] for frame in per_frame)
+    window_ok = (
+        max_window_y <= c05.MAE_Y_LIMIT
+        and max_window_rgb <= c05.MAE_RGB_LIMIT
+        and max_window_outlier <= c05.OUTLIER_LIMIT
+    )
+    quality_gates = {
+        "maeY": bool(max_mae_y <= c05.MAE_Y_LIMIT),
+        "maeRGB": bool(max_mae_rgb <= c05.MAE_RGB_LIMIT),
+        "outlier": bool(max_outlier <= c05.OUTLIER_LIMIT),
+        "window": bool(window_ok),
+    }
+    failing = [name for name, ok in quality_gates.items() if not ok]
+    duration_seconds = float(frames) / float(fps)
+    bitrate_kbps = (
+        os.path.getsize(candidate) * 8.0 / 1000.0 / duration_seconds
+        if duration_seconds > 0.0
+        else None
+    )
+    result.update(
+        {
+            "frames": per_frame,
+            "frameCount": len(per_frame),
+            "maxMaeY": max_mae_y,
+            "maxMaeRGB": max_mae_rgb,
+            "maxOutlier": max_outlier,
+            "maxWindowMaeY": max_window_y,
+            "maxWindowMaeRGB": max_window_rgb,
+            "maxWindowOutlier": max_window_outlier,
+            "qualityGates": quality_gates,
+            "failingQualityGates": failing,
+            "qualityViolation": bool(failing),
+            "expectedFailEvaluated": bool(failing),
+            "encodedBitrateKbps": bitrate_kbps,
+        }
+    )
+    return result
+
+
 def run_oracle(tmpdir):
+    started = time.monotonic()
     runner = c05.Runner()
     checks = []
     versions = {
@@ -322,7 +593,235 @@ def run_oracle(tmpdir):
         )
     )
 
-    return c05.build_result(checks, runner, versions)
+    # 14. Real high-QP libx264 negative. The encoder input is the exact Q420
+    # plane set, and the decoded raw D420 planes are compared against it. The
+    # expected-fail outcome is only accepted when the signal tags are correct
+    # and at least one frozen quality gate actually fails; any process/probe
+    # failure is reported as ``error``, never as the expected codec negative.
+    encoded_negative = _oracle_h264_low_bitrate_negative(runner, tmpdir)
+    if encoded_negative.get("error"):
+        h264_status = "error"
+        h264_notes = "encoded negative could not be evaluated: %s" % (
+            encoded_negative["error"]
+        )
+    elif not encoded_negative.get("signalValid"):
+        h264_status = "error"
+        h264_notes = (
+            "encoded negative signalling is not correct; this is not an "
+            "expected codec negative: %s"
+            % encoded_negative.get("signalProblems")
+        )
+    elif not encoded_negative.get("qualityViolation"):
+        h264_status = "pass"
+        h264_notes = (
+            "actual high-QP libx264 encode did not trip any frozen quality gate; "
+            "the expected negative was not observed"
+        )
+    else:
+        h264_status = "fail"
+        h264_notes = (
+            "actual libx264 high-QP encode of exact Q420 planes: signal tags are "
+            "correct and at least one frozen quality gate fails; decoded raw "
+            "D420 is compared directly with exact Q420"
+        )
+    checks.append(
+        c05.make_check(
+            "h264-low-bitrate-video-fail",
+            group="encoded-negative",
+            kind="control",
+            expect="fail",
+            status=h264_status,
+            metrics=encoded_negative,
+            notes=h264_notes,
+        )
+    )
+
+    # 15-17. Audio-pass/video-fail pair from one real encoded video and a
+    # deterministic nonperiodic PCM signal, plus a whole-window shifted-audio
+    # negative using the exact same decoded waveform.
+    audio_source = os.path.join(tmpdir, "oracle-nonperiodic-source.wav")
+    audio_candidate = os.path.join(tmpdir, "oracle-nonperiodic-aligned.wav")
+    audio_shifted = os.path.join(tmpdir, "oracle-nonperiodic-shifted.wav")
+    _write_oracle_pcm(audio_source)
+    _write_oracle_pcm(audio_candidate)
+    shift_samples = 7
+    _write_oracle_pcm(audio_shifted, shift=shift_samples)
+    ref_audio = c05.decode_audio(runner, audio_source)
+    cand_audio = c05.decode_audio(runner, audio_candidate)
+    shifted_audio = c05.decode_audio(runner, audio_shifted)
+    aligned_gate = c05.audio_gate_channels(ref_audio, cand_audio)
+    shifted_gate = c05.audio_gate_channels(ref_audio, shifted_audio)
+    aligned_waveform_equal = bool(
+        ref_audio.shape == cand_audio.shape
+        and np.array_equal(ref_audio, cand_audio)
+    )
+    video_failing_gates = encoded_negative.get("failingQualityGates") or []
+    video_metrics = {
+        "encodedMedia": encoded_negative.get("candidate"),
+        "signalValid": encoded_negative.get("signalValid"),
+        "failingQualityGates": video_failing_gates,
+        "qualityViolation": encoded_negative.get("qualityViolation"),
+        "maxMaeY": encoded_negative.get("maxMaeY"),
+        "maxMaeRGB": encoded_negative.get("maxMaeRGB"),
+        "maxOutlier": encoded_negative.get("maxOutlier"),
+        "maxWindowMaeY": encoded_negative.get("maxWindowMaeY"),
+        "maxWindowMaeRGB": encoded_negative.get("maxWindowMaeRGB"),
+        "maxWindowOutlier": encoded_negative.get("maxWindowOutlier"),
+    }
+    audio_pair_ok = bool(aligned_waveform_equal and aligned_gate["pass"])
+    checks.append(
+        c05.make_check(
+            "audio-pass-video-fail-audio",
+            group="encoded-negative",
+            kind="control",
+            expect="pass",
+            status="pass" if audio_pair_ok else "fail",
+            metrics={
+                "source": audio_source,
+                "candidate": audio_candidate,
+                "sampleRate": sr,
+                "nonperiodicPcm": True,
+                "waveformEqual": aligned_waveform_equal,
+                **aligned_gate,
+                "videoMetrics": video_metrics,
+            },
+            notes="generated nonperiodic stereo PCM is exactly aligned; the same "
+            "actual high-QP encoded video used below fails its quality gates",
+        )
+    )
+    if encoded_negative.get("error"):
+        pair_video_status = "error"
+        pair_video_notes = "encoded video for the pair could not be evaluated: %s" % (
+            encoded_negative["error"]
+        )
+    elif not encoded_negative.get("signalValid"):
+        pair_video_status = "error"
+        pair_video_notes = (
+            "encoded video signalling is not correct; this is not an expected "
+            "codec negative: %s" % encoded_negative.get("signalProblems")
+        )
+    elif not encoded_negative.get("qualityViolation"):
+        pair_video_status = "pass"
+        pair_video_notes = (
+            "the paired encoded video did not trip a frozen quality gate; the "
+            "expected video-fail half was not observed"
+        )
+    else:
+        pair_video_status = "fail"
+        pair_video_notes = (
+            "same actual high-QP encoded video metrics as the H.264 negative; "
+            "audio passes and at least one video quality gate fails"
+        )
+    checks.append(
+        c05.make_check(
+            "audio-pass-video-fail-video",
+            group="encoded-negative",
+            kind="control",
+            expect="fail",
+            status=pair_video_status,
+            metrics={
+                "audioPass": bool(aligned_gate["pass"]),
+                "audioWaveformEqual": aligned_waveform_equal,
+                "sampleRate": sr,
+                **video_metrics,
+            },
+            notes=pair_video_notes,
+        )
+    )
+    tol_samples = 1
+    shifted_offsets = [
+        offset
+        for channel in shifted_gate.get("channels", [])
+        for offset in channel.get("offsets", [])
+    ]
+    all_offsets_beyond = bool(shifted_offsets) and all(
+        offset is not None and abs(offset) > tol_samples
+        for offset in shifted_offsets
+    )
+    shifted_check_names = ("count", "offset", "rms", "markers", "signal")
+    shifted_checks = {
+        name: bool(
+            shifted_gate.get("channels")
+            and all(
+                channel.get("checks", {}).get(name, False)
+                for channel in shifted_gate["channels"]
+            )
+        )
+        for name in shifted_check_names
+    }
+    shifted_count_deltas = [
+        channel.get("sampleCountDelta")
+        for channel in shifted_gate.get("channels", [])
+    ]
+    shifted_count_delta = (
+        max(abs(delta) for delta in shifted_count_deltas)
+        if shifted_count_deltas
+        and all(delta is not None for delta in shifted_count_deltas)
+        else None
+    )
+    exact_shift = bool(
+        ref_audio.shape == shifted_audio.shape
+        and ref_audio.shape[0] >= shift_samples
+        and np.array_equal(
+            shifted_audio[shift_samples:], ref_audio[:-shift_samples]
+        )
+        and np.all(shifted_audio[:shift_samples] == 0.0)
+    )
+    if not exact_shift or shifted_count_delta != 0:
+        shifted_status = "error"
+        shifted_notes = (
+            "shifted-audio fixture is not the exact source waveform shifted by "
+            "%d samples; refusing to evaluate it as the expected negative"
+            % shift_samples
+        )
+    elif shifted_gate["pass"]:
+        shifted_status = "pass"
+        shifted_notes = (
+            "whole-window %d-sample shift unexpectedly passed the unchanged "
+            "tolerance" % shift_samples
+        )
+    elif all_offsets_beyond and not shifted_checks["offset"]:
+        shifted_status = "fail"
+        shifted_notes = (
+            "exact real waveform shifted by %d samples across the whole window; "
+            "every marker exceeds the unchanged %d-sample tolerance"
+            % (shift_samples, tol_samples)
+        )
+    else:
+        shifted_status = "pass"
+        shifted_notes = (
+            "whole-window shift failed for a reason other than every marker "
+            "exceeding the unchanged tolerance"
+        )
+    checks.append(
+        c05.make_check(
+            "audio-shifted-whole-window-fail",
+            group="audio",
+            kind="control",
+            expect="fail",
+            status=shifted_status,
+            metrics={
+                "source": audio_source,
+                "candidate": audio_shifted,
+                "sampleRate": sr,
+                "shiftSamples": shift_samples,
+                "tolSamples": tol_samples,
+                "exactShiftedWaveform": exact_shift,
+                "sampleCountDelta": shifted_count_delta,
+                "sampleCountDeltas": shifted_count_deltas,
+                "allMarkerOffsetsBeyondTolerance": all_offsets_beyond,
+                "offsets": shifted_offsets,
+                "checks": shifted_checks,
+                **shifted_gate,
+            },
+            notes=shifted_notes,
+        )
+    )
+
+    result = c05.build_result(checks, runner, versions)
+    result["extra"]["runtimeSeconds"] = round(time.monotonic() - started, 3)
+    result["extra"]["exitCode"] = 0 if result["summary"]["overallPass"] else 1
+    return result
 
 
 # --------------------------------------------------------------------------- #
@@ -335,13 +834,323 @@ def parse_indices(text):
     return [int(x) for x in text.split(",") if x.strip() != ""]
 
 
+AUDIO_SYNC_MARKERS_NOT_APPLICABLE = "not_applicable"
+PRESSURE_SILENCE_REASON = "no audio expected at frozen MG-only case"
+PRESSURE_SILENCE_DECLARATION = (
+    AUDIO_SYNC_MARKERS_NOT_APPLICABLE + "/" + PRESSURE_SILENCE_REASON
+)
+
+
+def _int_or_none(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _float_or_none(value):
+    if value in (None, "N/A"):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _file_sha256(path):
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _probe_pressure_audio_origin(runner, path):
+    """Probe the actual audio origin needed to prove a frozen silence case.
+
+    The proof intentionally fails closed: codec, stereo channel count, sample
+    rate, container tick, start time and positive duration must all be present.
+    A missing start PTS/time or duration is recorded as a problem. The one
+    explicit exception is WAV, whose sample origin is zero by format
+    definition; that implicit zero is recorded as such rather than assumed for
+    containers that do carry timing metadata.
+    """
+    origin = {
+        "path": path,
+        "available": False,
+        "problems": [],
+        "codec": None,
+        "sampleRate": None,
+        "channels": None,
+        "timeBase": None,
+        "tickSeconds": None,
+        "startPts": None,
+        "startTime": None,
+        "startSeconds": None,
+        "durationTs": None,
+        "durationSeconds": None,
+        "frameCount": None,
+        "formatName": None,
+        "startPtsImplicit": False,
+        "sha256": _file_sha256(path) if path else None,
+    }
+    if not path:
+        origin["problems"].append("audio input path is absent")
+        return origin
+    if origin["sha256"] is None:
+        origin["problems"].append("cannot hash audio input for the proof receipt")
+    argv = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=index,codec_type,codec_name,sample_rate,channels,time_base,"
+        "start_pts,start_time,duration_ts,duration,nb_frames",
+        "-show_entries",
+        "format=format_name,duration,start_time",
+        "-of",
+        "json",
+        path,
+    ]
+    proc = runner.run(
+        argv, label="probe-silence-origin:" + os.path.basename(path)
+    )
+    if proc.returncode != 0:
+        origin["problems"].append(
+            "ffprobe failed (%d) for the audio origin" % proc.returncode
+        )
+        return origin
+    try:
+        data = json.loads(proc.stdout.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        origin["problems"].append("bad ffprobe JSON for the audio origin: %s" % exc)
+        return origin
+    streams = data.get("streams") or []
+    if not streams:
+        origin["problems"].append("no audio stream for the expected-silence proof")
+        return origin
+    stream = streams[0]
+    fmt = data.get("format") or {}
+    codec = stream.get("codec_name")
+    sample_rate = _int_or_none(stream.get("sample_rate"))
+    channels = _int_or_none(stream.get("channels"))
+    time_base = stream.get("time_base")
+    tick = c05.parse_rational(time_base)
+    start_pts = _int_or_none(stream.get("start_pts"))
+    start_time = _float_or_none(stream.get("start_time"))
+    duration_ts = _int_or_none(stream.get("duration_ts"))
+    stream_duration = _float_or_none(stream.get("duration"))
+    format_duration = _float_or_none(fmt.get("duration"))
+    format_name = fmt.get("format_name")
+
+    origin.update(
+        {
+            "codec": codec,
+            "sampleRate": sample_rate,
+            "channels": channels,
+            "timeBase": time_base,
+            "tickSeconds": tick,
+            "startPts": start_pts,
+            "startTime": start_time,
+            "durationTs": duration_ts,
+            "frameCount": _int_or_none(stream.get("nb_frames")),
+            "formatName": format_name,
+        }
+    )
+    if not codec:
+        origin["problems"].append("missing audio codec_name")
+    if sample_rate is None or sample_rate <= 0:
+        origin["problems"].append("missing/invalid sample_rate %r" % stream.get("sample_rate"))
+    if channels != 2:
+        origin["problems"].append("audio origin is not real stereo: channels=%r" % channels)
+    if tick is None or tick <= 0.0:
+        origin["problems"].append("missing/invalid time_base %r" % time_base)
+    if start_pts is not None and tick is not None and tick > 0.0:
+        origin["startSeconds"] = float(start_pts) * tick
+    elif start_time is not None:
+        origin["startSeconds"] = start_time
+    elif "wav" in str(format_name or "").lower():
+        # WAV has no explicit start_pts because its sample origin is defined as
+        # zero. Record that as an explicit implicit-zero proof, never as a
+        # blanket assumption for containers that do carry timing metadata.
+        origin["startSeconds"] = 0.0
+        origin["startPtsImplicit"] = True
+    if start_pts is None and not origin["startPtsImplicit"]:
+        origin["problems"].append(
+            "missing start_pts; start-PTS alignment cannot be proved"
+        )
+    if origin["startSeconds"] is None:
+        origin["problems"].append("missing start PTS/time for the audio origin")
+
+    if stream_duration is not None and stream_duration > 0.0:
+        origin["durationSeconds"] = stream_duration
+    elif duration_ts is not None and tick is not None and tick > 0.0:
+        origin["durationSeconds"] = float(duration_ts) * tick
+    elif format_duration is not None and format_duration > 0.0:
+        origin["durationSeconds"] = format_duration
+    if origin["durationSeconds"] is None or origin["durationSeconds"] <= 0.0:
+        origin["problems"].append(
+            "missing/invalid positive duration for the audio origin"
+        )
+        origin["durationSeconds"] = None
+    origin["available"] = not origin["problems"]
+    return origin
+
+
+def _decode_pressure_silence(runner, path, sample_rate, origin):
+    """Decode one actual stereo stream and record exact-zero/length evidence."""
+    try:
+        audio = c05.decode_audio(runner, path, sample_rate)
+    except Exception as exc:  # noqa: BLE001 - recorded as a failed proof input
+        return {
+            "decoded": False,
+            "error": "audio decode failed: %s" % exc,
+            "sampleRate": sample_rate,
+            "sampleFrames": None,
+            "channels": None,
+            "stereo": False,
+            "samplePoints": 0,
+            "exactZero": False,
+            "maxAbs": None,
+            "rms": None,
+            "expectedFramesFromOrigin": None,
+            "originalLengthDelta": None,
+            "originalLengthOk": False,
+        }
+    audio = np.asarray(audio, dtype=np.float64)
+    frames = int(audio.shape[0]) if audio.ndim == 2 else 0
+    channels = int(audio.shape[1]) if audio.ndim == 2 else 0
+    points = int(audio.size)
+    max_abs = float(np.max(np.abs(audio))) if points else None
+    rms = float(np.sqrt(np.mean(np.square(audio)))) if points else None
+    exact_zero = bool(points > 0 and np.all(audio == 0.0))
+    expected = None
+    duration = origin.get("durationSeconds")
+    if duration is not None and sample_rate > 0:
+        expected = int(round(float(duration) * sample_rate))
+    length_delta = abs(frames - expected) if expected is not None else None
+    return {
+        "decoded": True,
+        "error": None,
+        "sampleRate": sample_rate,
+        "sampleFrames": frames,
+        "channels": channels,
+        "stereo": bool(channels == 2),
+        "samplePoints": points,
+        "exactZero": exact_zero,
+        "maxAbs": max_abs,
+        "rms": rms,
+        "expectedFramesFromOrigin": expected,
+        "originalLengthDelta": length_delta,
+        "originalLengthOk": bool(length_delta is not None and length_delta <= 1),
+    }
+
+
+def _evaluate_pressure_silence(ref_origin, cand_origin, ref_decoded, cand_decoded):
+    """Pure expected-silence contract for the frozen MG-only pressure case.
+
+    It proves the two real stereo streams are exactly zero and mutually aligned
+    in count, duration and start PTS, while keeping each decoded length equal to
+    its own origin duration. It deliberately has no marker-offset check: marker
+    sync is not applicable and must never be certified from silence.
+    """
+    problems = []
+    for label, origin in (("source", ref_origin), ("candidate", cand_origin)):
+        if not origin.get("available"):
+            for problem in origin.get("problems") or ["origin metadata incomplete"]:
+                problems.append("%s origin: %s" % (label, problem))
+    for label, decoded in (
+        ("source", ref_decoded),
+        ("candidate", cand_decoded),
+    ):
+        if not decoded.get("decoded"):
+            problems.append("%s decode: %s" % (label, decoded.get("error") or "failed"))
+
+    ticks = [
+        origin.get("tickSeconds")
+        for origin in (ref_origin, cand_origin)
+        if origin.get("tickSeconds") is not None and origin["tickSeconds"] > 0.0
+    ]
+    max_tick = max(ticks) if len(ticks) == 2 else None
+    start_delta = (
+        abs(ref_origin["startSeconds"] - cand_origin["startSeconds"])
+        if ref_origin.get("startSeconds") is not None
+        and cand_origin.get("startSeconds") is not None
+        else None
+    )
+    duration_delta = (
+        abs(ref_origin["durationSeconds"] - cand_origin["durationSeconds"])
+        if ref_origin.get("durationSeconds") is not None
+        and cand_origin.get("durationSeconds") is not None
+        else None
+    )
+    ref_frames = ref_decoded.get("sampleFrames")
+    cand_frames = cand_decoded.get("sampleFrames")
+    count_delta = (
+        abs(int(ref_frames) - int(cand_frames))
+        if ref_frames is not None and cand_frames is not None
+        else None
+    )
+    checks = {
+        "originMetadata": bool(
+            ref_origin.get("available") and cand_origin.get("available")
+        ),
+        "stereo": bool(
+            ref_decoded.get("stereo") and cand_decoded.get("stereo")
+        ),
+        "exactZero": bool(
+            ref_decoded.get("exactZero") and cand_decoded.get("exactZero")
+        ),
+        "count": bool(count_delta is not None and count_delta <= 1),
+        "duration": bool(
+            max_tick is not None
+            and duration_delta is not None
+            and duration_delta <= max_tick + 1e-9
+        ),
+        "startPts": bool(
+            max_tick is not None
+            and start_delta is not None
+            and start_delta <= max_tick + 1e-9
+        ),
+        "originalLength": bool(
+            ref_decoded.get("originalLengthOk")
+            and cand_decoded.get("originalLengthOk")
+        ),
+    }
+    checks["pass"] = bool(all(checks.values()))
+    if checks["pass"]:
+        reason = None
+    else:
+        failed = [name for name, ok in checks.items() if not ok and name != "pass"]
+        reason = "expected-silence proof failed: %s" % ", ".join(failed)
+    return {
+        "pass": checks["pass"],
+        "checks": checks,
+        "problems": problems,
+        "reason": reason,
+        "maxTickSeconds": max_tick,
+        "sampleCountDelta": count_delta,
+        "startPtsDeltaSeconds": start_delta,
+        "durationDeltaSeconds": duration_delta,
+    }
+
+
 def run_fixture(golden, candidate, kind, indices_text, result_label,
                 roi_manifest=None, audio_source=None, audio_candidate=None,
                 audio_sample_rate=48000, pressure=False, result_path=None,
-                reference_hashes=None):
+                reference_hashes=None, pressure_expect_silence=False):
     runner = c05.Runner()
     checks = []
-    extra_meta = {"label": result_label, "pressure": bool(pressure)}
+    extra_meta = {
+        "label": result_label,
+        "pressure": bool(pressure),
+        "pressureExpectSilence": bool(pressure_expect_silence),
+    }
     versions = {
         "ffmpeg": runner.tool_version("ffmpeg"),
         "ffprobe": runner.tool_version("ffprobe"),
@@ -351,6 +1160,19 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
     production = kind == "production"
     if pressure and not production:
         raise ValueError("--pressure requires --kind production")
+    if pressure_expect_silence and not pressure:
+        raise ValueError("--pressure-expect-silence requires --pressure")
+    if pressure_expect_silence:
+        if bool(audio_source) != bool(audio_candidate):
+            raise ValueError(
+                "--pressure-expect-silence needs both --audio-source and "
+                "--audio-candidate when either is supplied"
+            )
+        if not audio_source and not audio_candidate:
+            # The known MG-only pressure snapshot muxes its stereo zeros into
+            # the actual reference/candidate media. Use those real streams
+            # rather than inventing silence when no separate audio is supplied.
+            audio_source, audio_candidate = golden, candidate
     requested_indices = parse_indices(indices_text)
     # Production certification is never allowed to sample: decode every frame.
     indices = None if production else requested_indices
@@ -914,13 +1736,15 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
     if pressure:
         # An explicit pressure fixture is a deliberately degraded delivery: the
         # absolute D_RGB-vs-original loss is expected to exceed the historical
-        # limit. Record that expected outcome instead of gating the tree.
-        abs_kind = "historical"
+        # limit. This is a real expected-fail control, not a historical note: a
+        # pass here means the fixture or the frozen limit drifted. Numeric
+        # limits are unchanged.
+        abs_kind = "control"
         abs_expect = "fail"
         abs_notes = (
-            "pressure fixture: absolute D_RGB vs original R is expected to exceed "
-            "the historical limit and is recorded as an expected failure; the "
-            "paired/window gates still certify"
+            "pressure fixture: absolute D_RGB vs original R is an expected-fail "
+            "control for the historical limit; a pass is an unexpected control "
+            "result. The paired/window gates still certify"
         )
     elif production:
         # Real production scenes must keep absolute RGB within the historical
@@ -1001,7 +1825,89 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
         )
 
     # Shared-clock audio drift measurement. Production cannot pass without it.
-    if audio_source and audio_candidate:
+    if pressure_expect_silence:
+        try:
+            ref_origin = _probe_pressure_audio_origin(runner, audio_source)
+            cand_origin = _probe_pressure_audio_origin(runner, audio_candidate)
+            ref_decoded = _decode_pressure_silence(
+                runner, audio_source, audio_sample_rate, ref_origin
+            )
+            cand_decoded = _decode_pressure_silence(
+                runner, audio_candidate, audio_sample_rate, cand_origin
+            )
+            silence = _evaluate_pressure_silence(
+                ref_origin, cand_origin, ref_decoded, cand_decoded
+            )
+            audio_check = c05.make_check(
+                "audio-drift",
+                group="audio",
+                kind=kind,
+                expect="pass",
+                status="pass" if silence["pass"] else "fail",
+                metrics={
+                    "source": audio_source,
+                    "candidate": audio_candidate,
+                    "sampleRate": audio_sample_rate,
+                    "expectedAudio": "silence",
+                    "pressureExpectSilence": True,
+                    "audioSyncMarkers": AUDIO_SYNC_MARKERS_NOT_APPLICABLE,
+                    "audioSyncMarkersReason": PRESSURE_SILENCE_REASON,
+                    "audioSyncMarkersDeclaration": PRESSURE_SILENCE_DECLARATION,
+                    "markerSyncCertified": False,
+                    "markers": [],
+                    "offsets": [],
+                    "pass": bool(silence["pass"]),
+                    "checks": {**silence["checks"], "markers": False},
+                    "problems": silence["problems"],
+                    "reason": silence["reason"],
+                    "maxTickSeconds": silence["maxTickSeconds"],
+                    "sampleCountDelta": silence["sampleCountDelta"],
+                    "startPtsDeltaSeconds": silence["startPtsDeltaSeconds"],
+                    "durationDeltaSeconds": silence["durationDeltaSeconds"],
+                    "sourceProbe": ref_origin,
+                    "candidateProbe": cand_origin,
+                    "sourceDecoded": ref_decoded,
+                    "candidateDecoded": cand_decoded,
+                    "proofInputs": {
+                        "scope": PRESSURE_SILENCE_REASON,
+                        "source": {
+                            "path": audio_source,
+                            "sha256": ref_origin.get("sha256"),
+                            "origin": ref_origin,
+                            "decoded": ref_decoded,
+                        },
+                        "candidate": {
+                            "path": audio_candidate,
+                            "sha256": cand_origin.get("sha256"),
+                            "origin": cand_origin,
+                            "decoded": cand_decoded,
+                        },
+                    },
+                },
+                notes="frozen MG-only pressure fixture: both actual stereo streams "
+                "are proved exact zero with count/duration/start-PTS alignment and "
+                "original-length gates. Audio sync markers are not applicable and "
+                "are not certified; this is not a general silence bypass",
+            )
+        except Exception as exc:  # noqa: BLE001 - recorded as a real error
+            audio_check = c05.make_check(
+                "audio-drift",
+                group="audio",
+                kind=kind,
+                expect="pass",
+                status="error",
+                metrics={
+                    "source": audio_source,
+                    "candidate": audio_candidate,
+                    "pressureExpectSilence": True,
+                    "audioSyncMarkers": AUDIO_SYNC_MARKERS_NOT_APPLICABLE,
+                    "audioSyncMarkersReason": PRESSURE_SILENCE_REASON,
+                    "markerSyncCertified": False,
+                },
+                notes="expected-silence proof failed closed: %s" % exc,
+            )
+        checks.append(audio_check)
+    elif audio_source and audio_candidate:
         try:
             ref_probe = c05.probe_audio(runner, audio_source)
             cand_probe = c05.probe_audio(runner, audio_candidate)
@@ -1033,6 +1939,18 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
                     "requestedFrames": requested_indices,
                     "productionForcedAll": bool(production and requested_indices is not None),
                     "pressure": bool(pressure),
+                    "pressureExpectSilence": bool(pressure_expect_silence),
+                    "audioSyncMarkers": (
+                        AUDIO_SYNC_MARKERS_NOT_APPLICABLE
+                        if pressure_expect_silence else None
+                    ),
+                    "audioSyncMarkersReason": (
+                        PRESSURE_SILENCE_REASON if pressure_expect_silence else None
+                    ),
+                    "audioSyncMarkersDeclaration": (
+                        PRESSURE_SILENCE_DECLARATION
+                        if pressure_expect_silence else None
+                    ),
                 }
                 return c05.build_result(checks, runner, versions, extra=extra)
             ref_audio = c05.decode_audio(runner, audio_source, audio_sample_rate)
@@ -1125,6 +2043,16 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
         "requestedFrames": requested_indices,
         "productionForcedAll": bool(production and requested_indices is not None),
         "pressure": bool(pressure),
+        "pressureExpectSilence": bool(pressure_expect_silence),
+        "audioSyncMarkers": (
+            AUDIO_SYNC_MARKERS_NOT_APPLICABLE if pressure_expect_silence else None
+        ),
+        "audioSyncMarkersReason": (
+            PRESSURE_SILENCE_REASON if pressure_expect_silence else None
+        ),
+        "audioSyncMarkersDeclaration": (
+            PRESSURE_SILENCE_DECLARATION if pressure_expect_silence else None
+        ),
     }
     return c05.build_result(checks, runner, versions, extra=extra)
 
@@ -1162,9 +2090,17 @@ def main(argv=None):
     p_fix.add_argument("--audio-sample-rate", type=int, default=48000,
                        help="shared decode sample rate for the audio drift gate")
     p_fix.add_argument("--pressure", action="store_true",
-                       help="declare a full pressure fixture: absolute-RGB is "
-                            "recorded as an expected failure instead of gating; "
-                            "requires --kind production and --frames all")
+                       help="declare a full pressure fixture: absolute-RGB is an "
+                            "expected-fail control instead of gating; requires "
+                            "--kind production and --frames all")
+    p_fix.add_argument("--pressure-expect-silence", action="store_true",
+                       help="narrow opt-in for the frozen MG-only pressure "
+                            "fixture: prove both actual audio inputs are exact-"
+                            "zero stereo with count/duration/start-PTS alignment "
+                            "while declaring sync markers not applicable. Requires "
+                            "--pressure and actual reference/candidate media; when "
+                            "separate audio inputs are omitted their muxed stereo "
+                            "streams are used. Not a general silence bypass")
 
     args = parser.parse_args(argv)
     if args.cmd == "oracle":
@@ -1182,6 +2118,7 @@ def main(argv=None):
                 pressure=args.pressure,
                 result_path=args.result,
                 reference_hashes=args.reference_hashes,
+                pressure_expect_silence=args.pressure_expect_silence,
             )
         except ValueError as exc:
             parser.error(str(exc))

@@ -117,7 +117,12 @@ fn encoder_choices(profile: ExportProfile) -> Vec<(&'static str, &'static str)> 
 fn software_quality_args(codec: &str) -> Vec<OsString> {
     match codec {
         "libx264" => vec!["-qp".into(), "1".into()],
-        "libx265" => vec!["-x265-params".into(), "qp=1".into()],
+        "libx265" => vec![
+            "-preset".into(),
+            "ultrafast".into(),
+            "-x265-params".into(),
+            "qp=1".into(),
+        ],
         _ => Vec::new(),
     }
 }
@@ -127,7 +132,7 @@ fn software_quality_args(codec: &str) -> Vec<OsString> {
 fn encoder_label(codec: &str) -> &'static str {
     match codec {
         "libx264" => "libx264 -qp 1",
-        "libx265" => "libx265 -x265-params qp=1",
+        "libx265" => "libx265 -preset ultrafast -x265-params qp=1",
         _ => "ffv1",
     }
 }
@@ -432,11 +437,19 @@ mod signal_tests {
         let x265 = software_quality_args("libx265");
         assert_eq!(
             x265,
-            vec![OsString::from("-x265-params"), OsString::from("qp=1")]
+            vec![
+                OsString::from("-preset"),
+                OsString::from("ultrafast"),
+                OsString::from("-x265-params"),
+                OsString::from("qp=1"),
+            ]
         );
         assert!(software_quality_args("ffv1").is_empty());
         assert_eq!(encoder_label("libx264"), "libx264 -qp 1");
-        assert_eq!(encoder_label("libx265"), "libx265 -x265-params qp=1");
+        assert_eq!(
+            encoder_label("libx265"),
+            "libx265 -preset ultrafast -x265-params qp=1"
+        );
         assert_eq!(encoder_label("ffv1"), "ffv1");
     }
 

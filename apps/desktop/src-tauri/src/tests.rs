@@ -988,7 +988,67 @@ mod pinned_ffv1_e2e {
         ExportInput, SnapshotInput,
     };
     use nle_media::quality::QualityOptions;
+    use nle_media::{Ffmpeg, MediaConfig, ProjectRoot};
     use serde_json::{json, Value};
+
+    fn editable_source_project(locator: &str, content_hash: &str) -> Value {
+        let mut project = tiny_project();
+        project["timebase"]["fps"] = json!({"numerator": 30, "denominator": 1});
+        project["assets"] = json!([{
+            "id": "33333333-3333-4333-8333-333333333335",
+            "kind": "footage",
+            "relativePath": locator,
+            "contentHash": content_hash,
+        }]);
+        project["tracks"] = json!([{
+            "id": "44444444-4444-4444-8444-444444444448",
+            "kind": "video",
+            "name": "Pinned actual source",
+            "muted": false,
+            "locked": false,
+            "clips": [{
+                "type": "footage",
+                "id": "55555555-5555-4555-8555-555555555560",
+                "name": "Pinned actual source clip",
+                "startMicros": "0",
+                "durationMicros": "100000",
+                "sourceInMicros": "0",
+                "sourceOutMicros": "100000",
+                "assetId": "33333333-3333-4333-8333-333333333335",
+                "playbackRate": {"numerator": 1, "denominator": 1},
+                "transform": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0},
+            }],
+        }]);
+        project
+    }
+
+    fn write_actual_source(
+        ffmpeg: &Ffmpeg,
+        root: &ProjectRoot,
+        locator: &str,
+    ) -> (std::path::PathBuf, String) {
+        let source = root.output(locator).unwrap();
+        ffmpeg
+            .run(
+                &[
+                    "-n".into(),
+                    "-f".into(),
+                    "lavfi".into(),
+                    "-i".into(),
+                    "testsrc2=size=16x16:rate=30".into(),
+                    "-t".into(),
+                    "0.2".into(),
+                    "-c:v".into(),
+                    "ffv1".into(),
+                    source.as_os_str().to_owned(),
+                ],
+                None,
+                1024,
+            )
+            .unwrap();
+        let content_hash = nle_media::hash_file(&source).unwrap();
+        (source, content_hash)
+    }
 
     fn wait_for_job(session: &Session, job_id: &str) -> Value {
         for _ in 0..600 {
@@ -1120,6 +1180,94 @@ mod pinned_ffv1_e2e {
         assert_eq!(error.data["locator"], json!(locator));
         assert_eq!(error.data["expectedContentHash"], json!(bytes));
         assert_eq!(error.data["actualContentHash"], json!(mutated));
+        assert!(session.resolve_pin(&token).is_ok());
+    }
+
+    #[test]
+    fn pinned_job_whose_real_source_disappears_fails_and_audit_rejects_not_ready() {
+        let scratch = Scratch::new();
+        let root = ProjectRoot::new(&scratch.0).unwrap();
+        let ffmpeg = Ffmpeg::discover(MediaConfig {
+            ffmpeg: std::env::var_os("NLE_FFMPEG").map(Into::into),
+            ffprobe: std::env::var_os("NLE_FFPROBE").map(Into::into),
+            ..MediaConfig::default()
+        })
+        .unwrap();
+        let source_locator = "media/actual-pinned.mkv";
+        let (source, content_hash) = write_actual_source(&ffmpeg, &root, source_locator);
+
+        let backend = ManagedBackend::default();
+        backend
+            .activate(
+                scratch.root(),
+                Some(editable_source_project(source_locator, &content_hash)),
+                None,
+                None,
+            )
+            .unwrap();
+        let session = backend.session().unwrap();
+        let pin_input: SnapshotInput = parse_input(json!({
+            "includeSessionId": true,
+            "pinRender": {
+                "expectedSessionId": session.session_id(),
+                "expectedRevision": 3,
+            },
+        }))
+        .unwrap();
+        let response = snapshot_response(&session, pin_input).unwrap();
+        let token = response["renderPin"]["snapshotToken"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let pin_hash = response["renderPin"]["snapshotHash"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            pin_hash,
+            session.resolve_pin(&token).unwrap().snapshot.determinant
+        );
+        let pinned_state = session.pin_store_state().unwrap();
+
+        // The pin froze the actual source identity. Remove that on-disk fixture
+        // before submission: queue admission validates the spec, not the bytes,
+        // so the admitted worker must be the thing that discovers the loss.
+        std::fs::remove_file(&source).unwrap();
+        assert!(!source.exists());
+
+        let exports: ExportInput = parse_input(json!({
+            "expectedRevision": 3,
+            "exports": [{"locator": "exports/source-gone.mkv", "startMicros": "0", "endMicros": "100000", "profile": "ffv1"}],
+        }))
+        .unwrap();
+        let started = exports_response(&session, Some(token.clone()), exports).unwrap();
+        assert_eq!(started["snapshotHash"], json!(pin_hash));
+        let job_id = started["jobIds"][0].as_str().unwrap().to_owned();
+        let job = wait_for_job(&session, &job_id);
+        assert_eq!(job["state"], "FAILED", "{job}");
+        assert_eq!(job["error"]["code"], "RENDER_SOURCE_IO", "{job}");
+        assert!(job.get("result").is_none(), "{job}");
+
+        // A real audit of the failed admitted job must fail closed before any
+        // parity receipt can be produced, and must not disturb the live pin.
+        let audit_options: QualityOptions = parse_input(json!({
+            "capture": {"startMicros": "0", "endMicros": "100000", "expectedRevision": 3},
+        }))
+        .unwrap();
+        let error = audit_response(
+            &session,
+            Some(token.clone()),
+            Some(job_id),
+            AuditExplicit::from_input(&json!({})),
+            audit_options,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "NOT_READY");
+        assert_eq!(error.message, "pinned export job has not succeeded");
+        let error_wire = serde_json::to_value(&error).unwrap();
+        assert!(error_wire.get("exportParity").is_none());
+        assert!(error_wire["data"].get("exportParity").is_none());
+        assert_eq!(session.pin_store_state().unwrap(), pinned_state);
         assert!(session.resolve_pin(&token).is_ok());
     }
 }
