@@ -1,0 +1,778 @@
+#!/usr/bin/env python3
+"""Narrow CLI for the C05 delivery comparator.
+
+Subcommands
+-----------
+``oracle``
+    Self-contained control suite: independent BT.709 color-ramp oracle, wrong
+    matrix / wrong range expected-fail controls, lossless 4:2:0 zero-residual
+    control, single localized block negative (global aggregate passes, local
+    window fails), and an equal-sample-count middle-drift audio negative.
+    Emits a structured raw result. Controls are never counted as production.
+
+``fixture``
+    Runs the full paired comparator on an existing reference/candidate pair.
+    The A06 fixtures under ``/tmp/a06-final-gates-*/bench-candidate`` are
+    *historical*: they exercise the comparator but do not certify the current
+    tree. Results are tagged ``kind=historical`` and never counted as a
+    production pass. Product fixtures arrive from B later; feed them here and
+    tag with ``--kind production``.
+
+Every external command and its exit code is recorded in the result JSON.
+Exit code: 0 when all production checks pass, all controls match their expected
+outcome, and no check errored; 1 otherwise.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+
+import numpy as np
+
+import c05_compare as c05
+
+
+# --------------------------------------------------------------------------- #
+# Oracle controls
+# --------------------------------------------------------------------------- #
+
+def run_oracle(tmpdir):
+    runner = c05.Runner()
+    checks = []
+    versions = {
+        "ffmpeg": runner.tool_version("ffmpeg"),
+        "ffprobe": runner.tool_version("ffprobe"),
+        "numpy": np.__version__,
+        "python": sys.version.split()[0],
+    }
+
+    # 1-3. Independent color oracle: same literal BT.709 ramp YUV, different tags.
+    cases = [
+        ("oracle-correct-bt709-tv", "bt709", "tv", "pass"),
+        ("oracle-wrong-matrix-bt601", "bt601", "tv", "fail"),
+        ("oracle-wrong-range-pc", "bt709", "pc", "fail"),
+    ]
+    for cid, tag_matrix, tag_range, expect in cases:
+        res = c05.color_oracle_case(runner, tmpdir, tag_matrix, tag_range, cid)
+        status = "pass" if res["pass"] else "fail"
+        checks.append(
+            c05.make_check(
+                cid,
+                group="color-oracle",
+                kind="control",
+                expect=expect,
+                status=status,
+                metrics={
+                    "maeRGB": res["maeRGB"],
+                    "outlier": res["outlier"],
+                    "declared": res["declared"],
+                    "reconstructedWith": res["reconstructedWith"],
+                },
+                notes="independent ramp target; wrong signalling must fail even "
+                "if paired decoders share the mistake",
+            )
+        )
+
+    # 4. Lossless 4:2:0 same-planes zero-residual control.
+    w, h = 320, 192
+    ramp = c05.build_ramp(width=w, height=h)
+    q_planes = c05.make_q420(runner, [ramp], w, h, fps=1)
+    lossless = os.path.join(tmpdir, "q420-lossless.mkv")
+    c05.encode_lossless_yuv420(runner, q_planes, w, h, 1, lossless)
+    decoded = list(c05.iter_frames(runner, lossless, "yuv420p", w, h))[0][1]
+    plane_equal = all(
+        np.array_equal(q_planes[0][k], decoded[k]) for k in ("Y", "U", "V")
+    )
+    zero = c05.frame_metrics(decoded, decoded, ramp)
+    zero_ok = (
+        plane_equal
+        and zero["maeY"] == 0.0
+        and zero["maeRGB"] == 0.0
+        and zero["outlier"] == 0.0
+        and zero["alphaMae"] == 0.0
+    )
+    checks.append(
+        c05.make_check(
+            "lossless-420-zero-residual",
+            group="lossless",
+            kind="control",
+            expect="pass",
+            status="pass" if zero_ok else "fail",
+            metrics={
+                "planesByteIdentical": bool(plane_equal),
+                "maeY": zero["maeY"],
+                "maeRGB": zero["maeRGB"],
+                "outlier": zero["outlier"],
+                "alphaMae": zero["alphaMae"],
+            },
+            notes="FFV1 yuv420p lossless round-trip must yield zero residual",
+        )
+    )
+
+    # 5-6. Localized degradation: global aggregate passes, local window fails.
+    w2, h2 = 256, 256
+    base_rgb = c05.build_ramp(width=w2, height=h2)
+    q2 = c05.make_q420(runner, [base_rgb], w2, h2, fps=1)[0]
+    d2 = {k: v.copy() for k, v in q2.items()}
+    bx, by, bs = 96, 96, 32
+    d2["Y"][by : by + bs, bx : bx + bs] = np.clip(
+        d2["Y"][by : by + bs, bx : bx + bs].astype(np.int16) + 50, 0, 255
+    ).astype(np.uint8)
+    half = bs // 2
+    d2["U"][by // 2 : by // 2 + half, bx // 2 : bx // 2 + half] = np.clip(
+        d2["U"][by // 2 : by // 2 + half, bx // 2 : bx // 2 + half].astype(np.int16) + 50,
+        0,
+        255,
+    ).astype(np.uint8)
+    d2["V"][by // 2 : by // 2 + half, bx // 2 : bx // 2 + half] = np.clip(
+        d2["V"][by // 2 : by // 2 + half, bx // 2 : bx // 2 + half].astype(np.int16) + 50,
+        0,
+        255,
+    ).astype(np.uint8)
+    m = c05.frame_metrics(q2, d2, base_rgb)
+    win = c05.window_metrics(m["_dy"], m["_drgb"])
+    checks.append(
+        c05.make_check(
+            "localized-block-global-pass",
+            group="localized",
+            kind="control",
+            expect="pass",
+            status="pass" if m["pass"] else "fail",
+            metrics={
+                "maeY": m["maeY"],
+                "maeRGB": m["maeRGB"],
+                "outlier": m["outlier"],
+            },
+            notes="single 32x32 block; whole-frame aggregate stays inside limits",
+        )
+    )
+    checks.append(
+        c05.make_check(
+            "localized-block-local-fail",
+            group="localized",
+            kind="control",
+            expect="fail",
+            status="pass" if win["pass"] else "fail",
+            metrics={
+                "maxMaeY": win["maxMaeY"],
+                "maxMaeRGB": win["maxMaeRGB"],
+                "maxOutlier": win["maxOutlier"],
+                "failingWindows": win["failingWindows"],
+                "failures": win["failures"][:3],
+                "block": {"x": bx, "y": by, "size": bs},
+            },
+            notes="16x16/stride-8 grid must catch the localized block",
+        )
+    )
+
+    # 7-8. Audio gate: aligned pass control and equal-sample-count mid-drift fail.
+    sr = 48000
+    t = np.arange(int(sr * 0.5)) / sr
+    ref = np.sin(2 * np.pi * 440 * t) * 0.5
+    ref[int(sr * 0.1) : int(sr * 0.1) + 50] += 0.2  # start marker
+    ref[int(sr * 0.9) : int(sr * 0.9) + 50] += 0.2  # end marker
+    ref[int(sr * 0.5) : int(sr * 0.5) + 50] += 0.2  # middle marker
+    aligned = ref.copy()
+    gate_ok = c05.audio_gate(ref, aligned, sample_rate=sr)
+    checks.append(
+        c05.make_check(
+            "audio-aligned-pass",
+            group="audio",
+            kind="control",
+            expect="pass",
+            status="pass" if gate_ok["pass"] else "fail",
+            metrics=gate_ok,
+            notes="identical audio must satisfy count/offset/RMS gates",
+        )
+    )
+    drifted = ref.copy()
+    mid = int(0.5 * len(ref))
+    seg = 2000
+    drifted[mid : mid + seg] = ref[mid + 5 : mid + seg + 5]
+    gate_bad = c05.audio_gate(ref, drifted, sample_rate=sr)
+    checks.append(
+        c05.make_check(
+            "audio-equal-count-mid-drift",
+            group="audio",
+            kind="control",
+            expect="fail",
+            status="pass" if gate_bad["pass"] else "fail",
+            metrics=gate_bad,
+            notes="equal sample count, middle-only 5-sample drift must fail the "
+            "mid marker offset gate as a real signal check",
+        )
+    )
+
+    return c05.build_result(checks, runner, versions)
+
+
+# --------------------------------------------------------------------------- #
+# Fixture comparison
+# --------------------------------------------------------------------------- #
+
+def parse_indices(text):
+    if text is None or text.lower() == "all":
+        return None
+    return [int(x) for x in text.split(",") if x.strip() != ""]
+
+
+def run_fixture(golden, candidate, kind, indices_text, result_label,
+                roi_manifest=None, audio_source=None, audio_candidate=None,
+                audio_sample_rate=48000):
+    runner = c05.Runner()
+    checks = []
+    versions = {
+        "ffmpeg": runner.tool_version("ffmpeg"),
+        "ffprobe": runner.tool_version("ffprobe"),
+        "numpy": np.__version__,
+        "python": sys.version.split()[0],
+    }
+    production = kind == "production"
+    requested_indices = parse_indices(indices_text)
+    # Production certification is never allowed to sample: decode every frame.
+    indices = None if production else requested_indices
+
+    gmeta = c05.probe_video(runner, golden)
+    cmeta = c05.probe_video(runner, candidate)
+    width, height = gmeta["width"], gmeta["height"]
+    fps = gmeta["frameRate"]
+    try:
+        fps_int = int(str(fps).split("/")[0])
+    except (ValueError, AttributeError):
+        fps_int = 60
+
+    # Signal metadata: candidate completeness plus reference/candidate conflicts.
+    sig_ok, sig_problems = c05.validate_signal(cmeta)
+    checks.append(
+        c05.make_check(
+            "signal-metadata",
+            group="signal",
+            kind=kind,
+            expect="pass",
+            status="pass" if sig_ok else "fail",
+            metrics={"declared": cmeta, "problems": sig_problems},
+            notes="missing/ambiguous/incompatible signalling blocks certification",
+        )
+    )
+    conflicts = c05.signal_conflicts(gmeta, cmeta)
+    checks.append(
+        c05.make_check(
+            "signal-metadata-parity",
+            group="signal",
+            kind=kind,
+            expect="pass",
+            status="pass" if not conflicts else "fail",
+            metrics={
+                "reference": gmeta,
+                "candidate": cmeta,
+                "conflicts": conflicts,
+            },
+            notes="record both sources; contradictory reference/candidate "
+            "signalling blocks certification",
+        )
+    )
+
+    # Frame count parity.
+    count_ok = gmeta["frameCount"] == cmeta["frameCount"]
+    checks.append(
+        c05.make_check(
+            "frame-count-parity",
+            group="timing",
+            kind=kind,
+            expect="pass",
+            status="pass" if count_ok else "fail",
+            metrics={
+                "reference": gmeta["frameCount"],
+                "candidate": cmeta["frameCount"],
+            },
+        )
+    )
+
+    # Actual PTS parity within one real container tick, not just frame counts.
+    ref_times = c05.probe_frame_times(runner, golden)
+    cand_times = c05.probe_frame_times(runner, candidate)
+    pts = c05.pts_parity(
+        ref_times,
+        cand_times,
+        c05.parse_rational(gmeta.get("timeBase")),
+        c05.parse_rational(cmeta.get("timeBase")),
+    )
+    checks.append(
+        c05.make_check(
+            "pts-within-tick",
+            group="timing",
+            kind=kind,
+            expect="pass",
+            status="pass" if pts["pass"] else "fail",
+            metrics=pts,
+            notes="ordered frame PTS must agree within the actual container tick",
+        )
+    )
+
+    if (gmeta["width"], gmeta["height"]) != (cmeta["width"], cmeta["height"]):
+        checks.append(
+            c05.make_check(
+                "geometry-parity",
+                group="timing",
+                kind=kind,
+                expect="pass",
+                status="fail",
+                metrics={"reference": [width, height], "candidate": [cmeta["width"], cmeta["height"]]},
+            )
+        )
+        return c05.build_result(checks, runner, versions, extra={"label": result_label})
+
+    # Decode reference frames as opaque-black RGB. For an FFV1 reference, hash
+    # every decoded straight-RGBA frame to make the 60/60 pairing auditable.
+    ref_frames = {}
+    ref_hashes = []
+    ffv1_full_decode = gmeta["codec"] == "ffv1" and indices is None
+    for idx, frame in c05.iter_frames(runner, golden, "rgba", width, height, indices):
+        ref_frames[idx] = c05.opaque_black(frame["RGBA"])
+        if ffv1_full_decode:
+            ref_hashes.append(hashlib.sha256(frame["RGBA"].tobytes()).hexdigest())
+    order = sorted(ref_frames.keys())
+
+    if production and gmeta["codec"] != "ffv1":
+        checks.append(
+            c05.make_check(
+                "ffv1-rgba-full-decode",
+                group="lossless",
+                kind="production",
+                expect="pass",
+                status="fail",
+                metrics={"referenceCodec": gmeta["codec"]},
+                notes="production reference must be lossless FFV1 so the "
+                "60/60 straight-RGBA pairing can be certified",
+            )
+        )
+    elif ffv1_full_decode:
+        ffv1_ok = (
+            len(ref_hashes) == gmeta["frameCount"]
+            and order == list(range(gmeta["frameCount"]))
+        )
+        combined = (
+            hashlib.sha256("".join(ref_hashes).encode("ascii")).hexdigest()
+            if ref_hashes
+            else None
+        )
+        checks.append(
+            c05.make_check(
+                "ffv1-rgba-full-decode",
+                group="lossless",
+                kind=kind,
+                expect="pass",
+                status="pass" if ffv1_ok else "fail",
+                metrics={
+                    "decodedFrames": len(ref_hashes),
+                    "frameCount": gmeta["frameCount"],
+                    "ordered": order == list(range(gmeta["frameCount"])),
+                    "firstHash": ref_hashes[0] if ref_hashes else None,
+                    "lastHash": ref_hashes[-1] if ref_hashes else None,
+                    "combinedHash": combined,
+                },
+                command="ffmpeg -v error -i %s -f rawvideo -pix_fmt rgba -" % golden,
+                notes="all FFV1 frames decoded as straight RGBA and paired in "
+                "matching order/count",
+            )
+        )
+
+    coverage_ok = (
+        len(order) == gmeta["frameCount"]
+        and order == list(range(gmeta["frameCount"]))
+    )
+    checks.append(
+        c05.make_check(
+            "all-frames-coverage",
+            group="timing",
+            kind=kind,
+            expect="pass",
+            status="pass" if coverage_ok else "fail",
+            metrics={
+                "requested": requested_indices,
+                "decoded": len(order),
+                "frameCount": gmeta["frameCount"],
+                "productionForcedAll": bool(production and requested_indices is not None),
+            },
+            notes="production requires every frame; sampled runs remain "
+            "historical diagnostics only",
+        )
+    )
+
+    # Build Q420 once with the fixed recipe, store losslessly, confirm byte parity.
+    rgb_list = [ref_frames[i] for i in order]
+    q_planes = c05.make_q420(runner, rgb_list, width, height, fps=fps_int)
+    q_lossless = os.path.join(c05.make_tempdir("c05-q-"), "q420.mkv")
+    c05.encode_lossless_yuv420(runner, q_planes, width, height, fps_int, q_lossless)
+    q_decoded = [p for _, p in c05.iter_frames(runner, q_lossless, "yuv420p", width, height)]
+    byte_equal = all(
+        all(np.array_equal(q_planes[i][k], q_decoded[i][k]) for k in ("Y", "U", "V"))
+        for i in range(len(order))
+    )
+    checks.append(
+        c05.make_check(
+            "lossless-420-byte-identical",
+            group="lossless",
+            kind="control",
+            expect="pass",
+            status="pass" if byte_equal else "fail",
+            metrics={"frames": len(order), "byteIdentical": bool(byte_equal)},
+            notes="lossless FFV1 reference planes must decode byte-identical",
+        )
+    )
+    q_by_idx = {idx: q_decoded[k] for k, idx in enumerate(order)}
+
+    # Decode candidate planes at the same indices.
+    d_by_idx = {}
+    for idx, frame in c05.iter_frames(runner, candidate, "yuv420p", width, height, indices):
+        d_by_idx[idx] = frame
+    if sorted(d_by_idx.keys()) != order:
+        checks.append(
+            c05.make_check(
+                "sample-alignment",
+                group="timing",
+                kind=kind,
+                expect="pass",
+                status="fail",
+                metrics={"reference": order, "candidate": sorted(d_by_idx.keys())},
+            )
+        )
+        c05.cleanup(os.path.dirname(q_lossless))
+        return c05.build_result(checks, runner, versions, extra={"label": result_label})
+
+    # Semantic ROI manifest: required for production, optional historical diagnostic.
+    rois = []
+    roi_problems = []
+    if roi_manifest:
+        rois, roi_problems = c05.load_roi_manifest(
+            roi_manifest, width, height, gmeta["frameCount"]
+        )
+    if production:
+        manifest_ok = bool(rois) and not roi_problems
+        checks.append(
+            c05.make_check(
+                "semantic-roi-manifest",
+                group="roi",
+                kind="production",
+                expect="pass",
+                status="pass" if manifest_ok else "fail",
+                metrics={
+                    "path": roi_manifest,
+                    "roiCount": len(rois),
+                    "rois": rois,
+                    "problems": roi_problems,
+                },
+                notes="production requires a valid predeclared semantic ROI manifest",
+            )
+        )
+    elif roi_manifest:
+        checks.append(
+            c05.make_check(
+                "semantic-roi-manifest",
+                group="roi",
+                kind="historical",
+                expect="pass",
+                status="pass" if (rois and not roi_problems) else "fail",
+                metrics={
+                    "path": roi_manifest,
+                    "roiCount": len(rois),
+                    "rois": rois,
+                    "problems": roi_problems,
+                },
+                notes="historical ROI diagnostic",
+            )
+        )
+
+    # Reconstruction signalling: honour the candidate's declared matrix/range.
+    matrix = c05._matrix_key(cmeta["matrix"]) or "bt709"
+    range_ = c05._range_key(cmeta["range"]) or "tv"
+
+    per_frame = []
+    roi_results = []
+    worst_win = {"maxMaeY": -1.0, "maxMaeRGB": -1.0, "maxOutlier": -1.0}
+    worst_win_frame = None
+    worst_tile = None
+    for idx in order:
+        m = c05.frame_metrics(q_by_idx[idx], d_by_idx[idx], ref_frames[idx], matrix=matrix, range_=range_)
+        win = c05.window_metrics(m["_dy"], m["_drgb"])
+        pub = c05.public_metrics(m)
+        pub["frame"] = idx
+        pub["window"] = {
+            "maxMaeY": win["maxMaeY"],
+            "maxMaeRGB": win["maxMaeRGB"],
+            "maxOutlier": win["maxOutlier"],
+            "failingWindows": win["failingWindows"],
+            "pass": win["pass"],
+        }
+        per_frame.append(pub)
+        if win["maxMaeY"] > worst_win["maxMaeY"]:
+            worst_win_frame = idx
+            if win["failures"]:
+                worst_tile = win["failures"][0]
+        worst_win["maxMaeY"] = max(worst_win["maxMaeY"], win["maxMaeY"])
+        worst_win["maxMaeRGB"] = max(worst_win["maxMaeRGB"], win["maxMaeRGB"])
+        worst_win["maxOutlier"] = max(worst_win["maxOutlier"], win["maxOutlier"])
+        for roi in rois:
+            if roi.get("frame") is not None and roi["frame"] != idx:
+                continue
+            rr = c05.region_metrics(m["_dy"], m["_drgb"], roi)
+            rr["frame"] = idx
+            roi_results.append(rr)
+
+    max_mae_y = max(f["maeY"] for f in per_frame)
+    max_mae_rgb = max(f["maeRGB"] for f in per_frame)
+    max_outlier = max(f["outlier"] for f in per_frame)
+    max_alpha = max(f["alphaMae"] for f in per_frame)
+    min_psnr = min(f["psnr"] for f in per_frame)
+    abs_mae_mean = float(np.mean([f["absMae"] for f in per_frame]))
+    abs_mae_max = max(f["absMae"] for f in per_frame)
+    abs_outlier_max = max(f["absOutlier"] for f in per_frame)
+    baseline_max = max(f["baselineMae"] for f in per_frame)
+
+    common = {"label": result_label, "sampleFrames": order, "codec": cmeta["codec"]}
+
+    checks.append(
+        c05.make_check(
+            "paired-mae-y",
+            group="residual",
+            kind=kind,
+            expect="pass",
+            status="pass" if max_mae_y <= c05.MAE_Y_LIMIT else "fail",
+            metrics={"maxMaeY": max_mae_y, "limit": c05.MAE_Y_LIMIT},
+        )
+    )
+    checks.append(
+        c05.make_check(
+            "paired-mae-rgb",
+            group="residual",
+            kind=kind,
+            expect="pass",
+            status="pass" if max_mae_rgb <= c05.MAE_RGB_LIMIT else "fail",
+            metrics={"maxMaeRGB": max_mae_rgb, "limit": c05.MAE_RGB_LIMIT},
+        )
+    )
+    checks.append(
+        c05.make_check(
+            "paired-outlier",
+            group="residual",
+            kind=kind,
+            expect="pass",
+            status="pass" if max_outlier <= c05.OUTLIER_LIMIT else "fail",
+            metrics={"maxOutlier": max_outlier, "limit": c05.OUTLIER_LIMIT},
+        )
+    )
+    checks.append(
+        c05.make_check(
+            "alpha-mae-zero",
+            group="residual",
+            kind=kind,
+            expect="pass",
+            status="pass" if max_alpha <= c05.ALPHA_MAE_LIMIT else "fail",
+            metrics={"maxAlphaMae": max_alpha},
+        )
+    )
+    win_ok = (
+        worst_win["maxMaeY"] <= c05.MAE_Y_LIMIT
+        and worst_win["maxMaeRGB"] <= c05.MAE_RGB_LIMIT
+        and worst_win["maxOutlier"] <= c05.OUTLIER_LIMIT
+    )
+    checks.append(
+        c05.make_check(
+            "window-16x16-stride-8",
+            group="window",
+            kind=kind,
+            expect="pass",
+            status="pass" if win_ok else "fail",
+            metrics={
+                "maxMaeY": worst_win["maxMaeY"],
+                "maxMaeRGB": worst_win["maxMaeRGB"],
+                "maxOutlier": worst_win["maxOutlier"],
+                "worstFrame": worst_win_frame,
+                "worstTile": worst_tile,
+                "size": c05.WINDOW_SIZE,
+                "stride": c05.WINDOW_STRIDE,
+            },
+        )
+    )
+    checks.append(
+        c05.make_check(
+            "absolute-rgb",
+            group="absolute",
+            # The full-to-original RGB measurement is reported with its
+            # historical limit but never certifies the tree (README: "a
+            # reported diagnostic, not a certification gate"). Tag it
+            # ``historical`` so a legitimate 4:2:0 chroma loss on a pressure
+            # fixture is reported as a failure without failing overallPass;
+            # product composites still assert this check passes explicitly.
+            kind="historical",
+            expect="pass",
+            status="pass"
+            if (abs_mae_max <= c05.ABS_MAE_HISTORICAL_LIMIT
+                and abs_outlier_max <= c05.ABS_OUTLIER_HISTORICAL_LIMIT)
+            else "fail",
+            metrics={
+                "absMaeMean": abs_mae_mean,
+                "absMaeMax": abs_mae_max,
+                "absOutlierMax": abs_outlier_max,
+                "baselineMaeMax": baseline_max,
+                "minPsnr": min_psnr,
+                "maeLimit": c05.ABS_MAE_HISTORICAL_LIMIT,
+                "outlierLimit": c05.ABS_OUTLIER_HISTORICAL_LIMIT,
+            },
+            notes="absolute D_RGB vs original R; historical limit reported, not a "
+            "product certification",
+        )
+    )
+
+    # Semantic ROI residual/window results. A missing manifest cannot pass.
+    if rois:
+        roi_ok = all(r["pass"] for r in roi_results)
+        failing = [r for r in roi_results if not r["pass"]]
+        checks.append(
+            c05.make_check(
+                "semantic-roi-residual",
+                group="roi",
+                kind=kind,
+                expect="pass",
+                status="pass" if roi_ok else "fail",
+                metrics={
+                    "roiCount": len(rois),
+                    "evaluated": len(roi_results),
+                    "failing": len(failing),
+                    "failures": failing[:8],
+                    "maxMaeY": max((r.get("maeY", 0.0) for r in roi_results), default=None),
+                    "maxMaeRGB": max((r.get("maeRGB", 0.0) for r in roi_results), default=None),
+                    "maxOutlier": max((r.get("outlier", 0.0) for r in roi_results), default=None),
+                },
+                notes="same frozen residual and window limits applied to every "
+                "predeclared semantic ROI",
+            )
+        )
+    elif production:
+        checks.append(
+            c05.make_check(
+                "semantic-roi-residual",
+                group="roi",
+                kind="production",
+                expect="pass",
+                status="fail",
+                metrics={},
+                notes="no valid semantic ROIs; required ROI verification is absent",
+            )
+        )
+
+    # Shared-clock audio drift measurement. Production cannot pass without it.
+    if audio_source and audio_candidate:
+        try:
+            ref_audio = c05.decode_audio(runner, audio_source, audio_sample_rate)
+            cand_audio = c05.decode_audio(runner, audio_candidate, audio_sample_rate)
+            audio = c05.audio_gate_channels(ref_audio, cand_audio, audio_sample_rate)
+            audio_ok = audio["pass"]
+            audio_check = c05.make_check(
+                "audio-drift",
+                group="audio",
+                kind=kind,
+                expect="pass",
+                status="pass" if audio_ok else "fail",
+                metrics={
+                    "source": audio_source,
+                    "candidate": audio_candidate,
+                    "sampleRate": audio_sample_rate,
+                    **audio,
+                },
+                notes="shared-clock start/middle/end offset, per-channel RMS and "
+                "total sample-count gates",
+            )
+        except Exception as exc:  # noqa: BLE001 - recorded as a real error
+            audio_check = c05.make_check(
+                "audio-drift",
+                group="audio",
+                kind=kind,
+                expect="pass",
+                status="error",
+                metrics={"source": audio_source, "candidate": audio_candidate},
+                notes="audio decode/measurement failed: %s" % exc,
+            )
+        checks.append(audio_check)
+    elif production:
+        checks.append(
+            c05.make_check(
+                "audio-drift",
+                group="audio",
+                kind="production",
+                expect="pass",
+                status="fail",
+                metrics={"source": audio_source, "candidate": audio_candidate},
+                notes="required shared-clock source/candidate audio inputs are absent; "
+                "audio drift cannot be certified",
+            )
+        )
+
+    c05.cleanup(os.path.dirname(q_lossless))
+    extra = {
+        **common,
+        "frames": per_frame,
+        "roiResults": roi_results,
+        "pts": pts,
+        "requestedFrames": requested_indices,
+        "productionForcedAll": bool(production and requested_indices is not None),
+    }
+    return c05.build_result(checks, runner, versions, extra=extra)
+
+
+# --------------------------------------------------------------------------- #
+# Entry point
+# --------------------------------------------------------------------------- #
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="C05 delivery comparator")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_oracle = sub.add_parser("oracle", help="run self-contained control suite")
+    p_oracle.add_argument("--result", required=True, help="path for structured JSON result")
+
+    p_fix = sub.add_parser("fixture", help="compare reference vs candidate media")
+    p_fix.add_argument("--golden", required=True, help="reference RGBA/lossless media")
+    p_fix.add_argument("--candidate", required=True, help="candidate 4:2:0 delivery media")
+    p_fix.add_argument("--result", required=True, help="path for structured JSON result")
+    p_fix.add_argument("--kind", default="historical",
+                       choices=["historical", "production"],
+                       help="tag: historical A06 media vs production product fixture")
+    p_fix.add_argument("--frames", default="0,1,15,30,45,59",
+                       help="comma frame indices or 'all'; production always decodes all")
+    p_fix.add_argument("--label", default=None, help="free-form label for the receipt")
+    p_fix.add_argument("--roi-manifest", default=None,
+                       help="predeclared semantic ROI manifest (required for production)")
+    p_fix.add_argument("--audio-source", default=None,
+                       help="shared-clock source audio file (required for production)")
+    p_fix.add_argument("--audio-candidate", default=None,
+                       help="shared-clock candidate audio file (required for production)")
+    p_fix.add_argument("--audio-sample-rate", type=int, default=48000,
+                       help="shared decode sample rate for the audio drift gate")
+
+    args = parser.parse_args(argv)
+    if args.cmd == "oracle":
+        result = run_oracle(c05.make_tempdir("c05-oracle-"))
+        path = c05.write_result(result, args.result)
+    else:
+        result = run_fixture(
+            args.golden, args.candidate, args.kind, args.frames,
+            args.label or os.path.basename(args.candidate),
+            roi_manifest=args.roi_manifest,
+            audio_source=args.audio_source,
+            audio_candidate=args.audio_candidate,
+            audio_sample_rate=args.audio_sample_rate,
+        )
+        path = c05.write_result(result, args.result)
+
+    summary = result["summary"]
+    print(json.dumps({"result": path, "summary": summary}, indent=2))
+    return 0 if summary["overallPass"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

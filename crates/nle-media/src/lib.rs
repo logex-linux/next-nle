@@ -3,6 +3,7 @@
 compile_error!("nle-media supports macOS only");
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 pub mod analysis;
 pub mod audio;
@@ -119,6 +120,187 @@ impl ProjectRoot {
         }
         Ok(path)
     }
+    /// Resolve a project-relative provider *file* without accepting case aliases,
+    /// symlinks or directories. macOS volumes are commonly case-insensitive, so
+    /// `canonicalize` alone would admit `Provider.rgba` for `provider.rgba`.
+    pub fn resolve_exact_file(&self, locator: &str) -> Result<PathBuf> {
+        nle_core::normalize_locator(locator)?;
+        let components: Vec<&str> = locator.split('/').collect();
+        let mut current = self.0.clone();
+        for (index, name) in components.iter().enumerate() {
+            let mut matched: Option<PathBuf> = None;
+            for entry in std::fs::read_dir(&current)? {
+                let entry = entry?;
+                if entry.file_name() == std::ffi::OsStr::new(name) {
+                    if matched.is_some() {
+                        return Err(MediaError::new(
+                            "INVALID_PATH",
+                            "ambiguous case-insensitive path component",
+                        ));
+                    }
+                    matched = Some(entry.path());
+                }
+            }
+            let path = matched.ok_or_else(|| {
+                MediaError::new(
+                    "INVALID_PATH",
+                    "provider path component does not match on-disk case",
+                )
+            })?;
+            let metadata = std::fs::symlink_metadata(&path)?;
+            if metadata.file_type().is_symlink() {
+                return Err(MediaError::new(
+                    "INVALID_PATH",
+                    "provider path must not contain symlinks",
+                ));
+            }
+            let last = index + 1 == components.len();
+            if last {
+                if !metadata.is_file() {
+                    return Err(MediaError::new(
+                        "INVALID_PATH",
+                        "provider locator must name a regular file",
+                    ));
+                }
+            } else if !metadata.is_dir() {
+                return Err(MediaError::new(
+                    "INVALID_PATH",
+                    "provider path component must be a directory",
+                ));
+            }
+            current = path;
+        }
+        if !current.starts_with(&self.0) {
+            return Err(MediaError::new(
+                "PATH_ESCAPE",
+                "provider file escapes project root",
+            ));
+        }
+        Ok(current)
+    }
+    /// Open a provider *file* through one exact-case, symlink-free path and
+    /// verify the returned descriptor really names that project-confined file.
+    ///
+    /// The descriptor is opened `O_NOFOLLOW`; the caller must consume the
+    /// returned `File` rather than re-resolving the locator. `F_GETPATH` on the
+    /// held descriptor rejects a parent-directory symlink swap that happened
+    /// between resolution and open, and the dev/inode comparison rejects a
+    /// final-component replacement.
+    pub fn open_confined_exact(&self, locator: &str) -> Result<(std::fs::File, u64)> {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let exact = self.resolve_exact_file(locator)?;
+        let path_meta = std::fs::symlink_metadata(&exact)?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&exact)
+            .map_err(|e| {
+                MediaError::new(
+                    "INVALID_PATH",
+                    format!("provider file cannot be opened without following links: {e}"),
+                )
+            })?;
+        let fd_meta = file.metadata()?;
+        if !fd_meta.is_file() {
+            return Err(MediaError::new(
+                "INVALID_PATH",
+                "provider locator must name a regular file",
+            ));
+        }
+        if fd_meta.dev() != path_meta.dev() || fd_meta.ino() != path_meta.ino() {
+            return Err(MediaError::new(
+                "SOURCE_CHANGED",
+                "provider file was replaced between resolution and open",
+            ));
+        }
+        if !opened_path(&file)?.starts_with(&self.0) {
+            return Err(MediaError::new(
+                "PATH_ESCAPE",
+                "opened provider descriptor escapes project root",
+            ));
+        }
+        // Re-run the exact-case walk against the now-held descriptor. A parent
+        // directory swapped for a case-alias tree between the first walk and the
+        // open no longer names the same inode and is rejected here.
+        let confirm_meta = std::fs::symlink_metadata(&self.resolve_exact_file(locator)?)?;
+        if confirm_meta.dev() != fd_meta.dev() || confirm_meta.ino() != fd_meta.ino() {
+            return Err(MediaError::new(
+                "SOURCE_CHANGED",
+                "provider file changed while being opened",
+            ));
+        }
+        Ok((file, fd_meta.len()))
+    }
+    /// Copy a provider file from a held exact-case descriptor into a private,
+    /// immutable staging file under the project root.
+    ///
+    /// Both raw and video ingest decode the copy, never the mutable original, so
+    /// a concurrent writer cannot change the bytes between hashing and decode.
+    /// The copy is bounded by `max_bytes` and removed when the guard drops.
+    pub fn confine_input(&self, locator: &str, max_bytes: u64) -> Result<ConfinedInput> {
+        let (mut file, len) = self.open_confined_exact(locator)?;
+        if len == 0 {
+            return Err(MediaError::new("INVALID_PATH", "provider input is empty"));
+        }
+        if len > max_bytes {
+            return Err(MediaError::new(
+                "RESOURCE_LIMIT",
+                format!("provider input exceeds {max_bytes} byte ingest budget"),
+            ));
+        }
+        static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let name = format!(
+            ".ingest-{}-{}-{stamp}",
+            std::process::id(),
+            ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let dir = self.0.join(&name);
+        std::fs::create_dir(&dir)?;
+        let mut guard = StagingGuard(Some(dir));
+        let path = guard.0.as_ref().unwrap().join("input.bin");
+        let mut output = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        let mut hash = Sha256::new();
+        let mut buffer = [0u8; 65536];
+        let mut total = 0u64;
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            total += count as u64;
+            if total > max_bytes {
+                return Err(MediaError::new(
+                    "RESOURCE_LIMIT",
+                    "provider input grew past the ingest budget",
+                ));
+            }
+            hash.update(&buffer[..count]);
+            output.write_all(&buffer[..count])?;
+        }
+        output.sync_all()?;
+        drop(output);
+        if total != len {
+            return Err(MediaError::new(
+                "SOURCE_CHANGED",
+                "provider file changed size while being copied",
+            ));
+        }
+        let dir = guard.0.take().unwrap();
+        Ok(ConfinedInput {
+            path: dir.join("input.bin"),
+            locator: format!("{name}/input.bin"),
+            digest: format!("sha256:{}", hex(&hash.finalize())),
+            len: total,
+            dir,
+        })
+    }
     pub fn output(&self, locator: &str) -> Result<PathBuf> {
         nle_core::normalize_locator(locator)?;
         let path = self.0.join(locator);
@@ -136,6 +318,60 @@ impl ProjectRoot {
         }
         std::fs::create_dir_all(path.parent().unwrap())?;
         Ok(path)
+    }
+}
+
+/// Return the canonical path backing an open descriptor (`fcntl(F_GETPATH)`).
+fn opened_path(file: &std::fs::File) -> Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let mut buffer = vec![0 as libc::c_char; libc::PATH_MAX as usize];
+    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) };
+    if rc < 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let bytes = unsafe { std::ffi::CStr::from_ptr(buffer.as_ptr()) }.to_bytes();
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+}
+
+/// A private, immutable copy of a provider input plus the guard that removes it.
+#[derive(Debug)]
+pub struct ConfinedInput {
+    path: PathBuf,
+    locator: String,
+    digest: String,
+    len: u64,
+    dir: PathBuf,
+}
+impl ConfinedInput {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    /// Project-relative locator of the copy, safe to hand to the decoder.
+    pub fn locator(&self) -> &str {
+        &self.locator
+    }
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+impl Drop for ConfinedInput {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+struct StagingGuard(Option<PathBuf>);
+impl Drop for StagingGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
 pub fn temporary_sibling(path: &Path) -> Result<PathBuf> {

@@ -82,9 +82,46 @@ pub struct RenderSnapshot {
     pub canvas: Value,
     pub mg: BTreeMap<String, crate::mg::MgCache>,
     pub determinant: String,
+    /// Normalized selector this snapshot was pinned to (`base:` or `variant:<id>`).
+    pub variant: String,
     pub semantic_anchors: Arc<[Value]>,
     pub cue_sfx: Arc<[Value]>,
     layers: Arc<[RenderLayer]>,
+}
+impl std::fmt::Debug for RenderSnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RenderSnapshot")
+            .field("variant", &self.variant)
+            .field("determinant", &self.determinant)
+            .field("canvas", &self.canvas)
+            .field("mg", &self.mg.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+/// Binding identity: one MG cache per `(clipId, canvasId, variantId)`.
+/// `canvas: None` is the legacy `bind_mg` wildcard; determinants still gate it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct MgBindingKey {
+    clip: String,
+    canvas: Option<String>,
+    variant: String,
+}
+/// Normalize an optional variant selector to a distinct, non-colliding token.
+/// `None` (base project) and every variant id keep separate identities even when
+/// their evaluated content is equal.
+pub fn normalize_variant(variant: Option<&str>) -> Result<String> {
+    match variant {
+        None => Ok("base:".into()),
+        Some(id) => {
+            if id.is_empty() || id.len() > 128 || id.chars().any(|c| c.is_control()) {
+                return Err(MediaError::new(
+                    "INVALID_ARGUMENTS",
+                    "invalid variant selector",
+                ));
+            }
+            Ok(format!("variant:{id}"))
+        }
+    }
 }
 #[derive(Clone)]
 struct RenderLayer {
@@ -106,7 +143,7 @@ pub struct RenderEngine {
     cache: Mutex<FrameCache>,
     decoder: Mutex<crate::stream::DecoderPool>,
     indices: Mutex<BTreeMap<String, SourceIndex>>,
-    mg: Mutex<BTreeMap<String, crate::mg::MgCache>>,
+    mg: Mutex<BTreeMap<MgBindingKey, crate::mg::MgCache>>,
 }
 impl RenderEngine {
     pub fn new(root: ProjectRoot, ffmpeg: Ffmpeg, budget: usize) -> Self {
@@ -129,14 +166,62 @@ impl RenderEngine {
         let p = self.decoder.lock().unwrap();
         json!({"cache":self.cache_stats(),"decoderSessions":p.sessions(),"decoderSessionPeak":p.peak,"decoderRestarts":p.restarts,"decodedFrames":p.frames,"jobProcessPeak":self.ffmpeg.peak_processes(),"decoderQueueFramesPerSession":2,"decoderSessionLimit":2})
     }
+    /// Legacy public binder: preserved for existing callers/tests. The cache is
+    /// stored against the base (no-variant) selector and any canvas; its admitted
+    /// determinants still gate selection in `snapshot`.
     pub fn bind_mg(&self, clip_id: String, cache: crate::mg::MgCache) {
-        self.mg.lock().unwrap().insert(clip_id, cache);
+        let key = MgBindingKey {
+            clip: clip_id,
+            canvas: None,
+            variant: normalize_variant(None).expect("base selector is valid"),
+        };
+        self.mg.lock().unwrap().insert(key, cache);
+    }
+    /// Scoped binder: isolate one clip's cache to an exact canvas/variant pair.
+    pub fn bind_mg_scoped(
+        &self,
+        clip_id: &str,
+        canvas_id: &str,
+        variant: Option<&str>,
+        cache: crate::mg::MgCache,
+    ) -> Result<()> {
+        if clip_id.is_empty()
+            || canvas_id.is_empty()
+            || canvas_id.len() > 128
+            || canvas_id.chars().any(|c| c.is_control())
+        {
+            return Err(MediaError::new(
+                "INVALID_ARGUMENTS",
+                "invalid MG binding scope",
+            ));
+        }
+        let key = MgBindingKey {
+            clip: clip_id.into(),
+            canvas: Some(canvas_id.into()),
+            variant: normalize_variant(variant)?,
+        };
+        self.mg.lock().unwrap().insert(key, cache);
+        Ok(())
+    }
+    pub fn mg_binding_count(&self) -> usize {
+        self.mg.lock().unwrap().len()
     }
     pub fn snapshot(
         &self,
         project: nle_core::Snapshot,
         canvas_id: Option<&str>,
     ) -> Result<RenderSnapshot> {
+        self.snapshot_variant(project, canvas_id, None)
+    }
+    /// Variant-aware snapshot: selects only MG bindings scoped to the resolved
+    /// canvas and the normalized variant, from a single consistent table view.
+    pub fn snapshot_variant(
+        &self,
+        project: nle_core::Snapshot,
+        canvas_id: Option<&str>,
+        variant: Option<&str>,
+    ) -> Result<RenderSnapshot> {
+        let normalized_variant = normalize_variant(variant)?;
         nle_core::timeline::validate_project(&project)?;
         let canvas = project["canvases"]
             .as_array()
@@ -146,7 +231,10 @@ impl RenderEngine {
             .ok_or_else(|| MediaError::new("NOT_FOUND", "canvas missing"))?
             .clone();
         dimensions(&canvas)?;
-        let mg = self.mg.lock().unwrap().clone();
+        let canvas_id = canvas["id"].as_str().unwrap_or_default().to_owned();
+        // One consistent view of the binding table for the whole pin.
+        let table = self.mg.lock().unwrap().clone();
+        let mut selected_mg: BTreeMap<String, crate::mg::MgCache> = BTreeMap::new();
         let mut layers = Vec::new();
         let mut sources: BTreeMap<String, SourceIndex> = BTreeMap::new();
         for track in project["tracks"]
@@ -204,8 +292,17 @@ impl RenderEngine {
                 } else {
                     None
                 };
-                if let Some(cache) = mg.get(clip["id"].as_str().unwrap()) {
-                    cache.matches_clip(clip, &canvas, &project["timebase"]["fps"])?;
+                if clip["type"] == "mg" {
+                    let clip_id = clip["id"].as_str().unwrap_or_default();
+                    let binding = table.iter().find(|(key, _)| {
+                        key.clip == clip_id
+                            && key.variant == normalized_variant
+                            && key.canvas.as_deref().map_or(true, |c| c == canvas_id)
+                    });
+                    if let Some((_, cache)) = binding {
+                        cache.matches_clip(clip, &canvas, &project["timebase"]["fps"])?;
+                        selected_mg.insert(clip_id.into(), cache.clone());
+                    }
                 }
                 layers.push(RenderLayer {
                     clip: clip.clone(),
@@ -216,9 +313,28 @@ impl RenderEngine {
                 });
             }
         }
-        let bindings: BTreeMap<_,_> = mg.iter().map(|(id,c)| (id, json!({"key":c.key,"frameCount":c.frame_count,"rawLocator":c.relative_path,"frameHashes":c.frame_hashes}))).collect();
+        // Only selected MG bindings, with hash provenance, enter the identity.
+        let bindings: BTreeMap<_, _> = selected_mg
+            .iter()
+            .map(|(id, c)| {
+                (
+                    id,
+                    json!({
+                        "key":c.key,
+                        "frameCount":c.frame_count,
+                        "rawLocator":c.relative_path,
+                        "rawBytes":c.raw_bytes,
+                        "encodedLocator":c.encoded_relative_path,
+                        "encodedCodec":c.encoded_codec,
+                        "encodedBytes":c.encoded_bytes,
+                        "frameHashes":c.frame_hashes,
+                        "codecValidation":c.codec_validation,
+                    }),
+                )
+            })
+            .collect();
         let determinant = crate::digest(&crate::canonical_json(
-            &json!({"version":2,"project":project.as_ref(),"canvas":canvas,"mg":bindings}),
+            &json!({"version":3,"variant":normalized_variant,"project":project.as_ref(),"canvas":canvas,"mg":bindings}),
         )?);
         let semantic_anchors = project["semanticAnchors"]
             .as_array()
@@ -229,8 +345,9 @@ impl RenderEngine {
         Ok(RenderSnapshot {
             project,
             canvas,
-            mg,
+            mg: selected_mg,
             determinant,
+            variant: normalized_variant,
             semantic_anchors,
             cue_sfx,
             layers: layers.into(),
