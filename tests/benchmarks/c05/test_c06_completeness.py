@@ -47,7 +47,7 @@ def _write_tone(path, sample_rate=48000, duration=2.0):
         data = bytearray()
         for i in range(frames):
             value = int(0.4 * 32767 * math.sin(2 * math.pi * 440 * i / sample_rate))
-            if any(int(sample_rate * mark) <= i < int(sample_rate * mark) + 50
+            if any(int(frames * mark) <= i < int(frames * mark) + 50
                    for mark in (0.1, 0.5, 0.9)):
                 value = min(32767, value + 8000)
             data += struct.pack("<hh", value, value)
@@ -118,10 +118,14 @@ class ProductionCompletenessTest(unittest.TestCase):
         c05.cleanup(cls.tmp)
 
     def _run(self, **over):
+        # The synthetic hard-edge testsrc2 plate is a pressure fixture: 4:2:0
+        # chroma subsampling legitimately pushes absolute RGB past the
+        # historical limit, so the run declares that expected outcome.
         kwargs = dict(
             roi_manifest=self.roi,
             audio_source=self.audio,
             audio_candidate=self.audio,
+            pressure=True,
         )
         kwargs.update(over)
         return cli.run_fixture(
@@ -150,6 +154,86 @@ class ProductionCompletenessTest(unittest.TestCase):
         self.assertEqual(checks["pts-within-tick"]["metrics"]["maxDeltaSeconds"], 0.0)
         self.assertTrue(checks["semantic-roi-residual"]["metrics"]["evaluated"] >= 120)
         self.assertTrue(checks["audio-drift"]["metrics"]["pass"])
+
+    def test_pressure_records_absolute_expected_fail(self):
+        result = self._run()
+        checks = _check_map(result)
+        absolute = checks["absolute-rgb"]
+        self.assertEqual(absolute["kind"], "historical")
+        self.assertEqual(absolute["expect"], "fail")
+        self.assertFalse(absolute["metrics"]["affectsExit"])
+        self.assertTrue(absolute["metrics"]["expectedFailConfirmed"])
+        self.assertTrue(result["summary"]["overallPass"])
+
+    def test_production_without_pressure_fails_on_absolute_loss(self):
+        result = self._run(pressure=False)
+        checks = _check_map(result)
+        absolute = checks["absolute-rgb"]
+        self.assertEqual(absolute["kind"], "production")
+        self.assertTrue(absolute["metrics"]["affectsExit"])
+        self.assertEqual(absolute["status"], "fail")
+        self.assertFalse(result["summary"]["overallPass"])
+        self.assertEqual(result["summary"]["production"]["failed"], 1)
+
+    def test_pressure_requires_production_kind(self):
+        with self.assertRaises(ValueError):
+            cli.run_fixture(
+                self.golden, self.candidate, "historical", "0,1", "c06-hist",
+                pressure=True,
+            )
+
+    def test_pressure_measures_a_full_fixture(self):
+        # Production forces every frame; a pressure receipt must therefore be
+        # measured over the full distinct sequence, never a sample.
+        result = self._run()
+        self.assertEqual(result["extra"]["sampleFrames"], list(range(60)))
+        self.assertTrue(result["extra"]["pressure"])
+        self.assertFalse(
+            _check_map(result)["all-frames-coverage"]["metrics"]["productionForcedAll"]
+            is False
+        )
+
+    def test_missing_audio_timed_metadata_fails(self):
+        video_only = os.path.join(self.tmp, "video-only.mkv")
+        _run([
+            "ffmpeg", "-y", "-v", "error", "-i", self.candidate,
+            "-an", "-c:v", "copy", video_only,
+        ])
+        result = cli.run_fixture(
+            self.golden, self.candidate, "production", "all", "c06-noaudio-meta",
+            roi_manifest=self.roi,
+            audio_source=video_only,
+            audio_candidate=video_only,
+            pressure=True,
+        )
+        checks = _check_map(result)
+        self.assertEqual(checks["audio-drift"]["status"], "fail")
+        self.assertIn("timed metadata", checks["audio-drift"]["notes"])
+
+    def test_alpha_is_measured_from_decoded_rgba(self):
+        result = self._run()
+        checks = _check_map(result)
+        alpha = checks["alpha-mae-zero"]
+        self.assertEqual(alpha["status"], "pass")
+        self.assertTrue(alpha["metrics"]["alphaMeasured"])
+        self.assertEqual(alpha["metrics"]["maxAlphaMae"], 0.0)
+        self.assertEqual(alpha["metrics"]["alphaMeasuredFrames"], 60)
+
+    def test_ffv1_gate_requires_full_distinct_sequence(self):
+        result = self._run()
+        check = _check_map(result)["ffv1-rgba-full-decode"]
+        self.assertEqual(check["status"], "pass")
+        self.assertEqual(check["metrics"]["decodedFrames"], 60)
+        self.assertEqual(check["metrics"]["distinctFrames"], 60)
+        self.assertTrue(check["metrics"]["fullDistinctSequence"])
+        self.assertTrue(check["metrics"]["hashesIndependent"])
+
+    def test_pts_check_reports_measured_positive_tick(self):
+        result = self._run()
+        pts = _check_map(result)["pts-within-tick"]
+        self.assertEqual(pts["status"], "pass")
+        self.assertTrue(pts["metrics"]["ticksMeasured"])
+        self.assertGreater(pts["metrics"]["maxTick"], 0.0)
 
     def test_sampled_request_is_forced_to_all_frames_in_production(self):
         result = self._run()
@@ -217,10 +301,12 @@ class WindowClippingTest(unittest.TestCase):
     def test_region_metrics_clips_a_small_roi(self):
         dy = np.zeros((20, 20), dtype=np.float64)
         drgb = np.zeros((20, 20, 3), dtype=np.float64)
+        alpha_dev = np.zeros((20, 20), dtype=np.float64)
         dy[5:15, 5:15] = 100.0
         inside = c05.region_metrics(
             dy, drgb, {"name": "inside", "frame": None, "x": 5, "y": 5,
-                       "width": 10, "height": 10}
+                       "width": 10, "height": 10},
+            alpha_dev=alpha_dev,
         )
         self.assertFalse(inside["pass"])
         self.assertEqual(inside["window"]["effectiveHeight"], 10)
@@ -228,10 +314,33 @@ class WindowClippingTest(unittest.TestCase):
         self.assertEqual(inside["window"]["windowCount"], 1)
         outside = c05.region_metrics(
             dy, drgb, {"name": "outside", "frame": None, "x": 0, "y": 0,
-                       "width": 5, "height": 5}
+                       "width": 5, "height": 5},
+            alpha_dev=alpha_dev,
         )
         self.assertTrue(outside["pass"])
         self.assertEqual(outside["window"]["windowCount"], 1)
+
+    def test_region_metrics_without_alpha_cannot_pass(self):
+        dy = np.zeros((20, 20), dtype=np.float64)
+        drgb = np.zeros((20, 20, 3), dtype=np.float64)
+        roi = {"name": "no-alpha", "frame": None, "x": 0, "y": 0,
+               "width": 8, "height": 8}
+        result = c05.region_metrics(dy, drgb, roi)
+        self.assertIsNone(result["alphaMae"])
+        self.assertFalse(result["checks"]["alpha"])
+        self.assertFalse(result["pass"])
+
+    def test_region_metrics_measures_non_opaque_alpha(self):
+        dy = np.zeros((20, 20), dtype=np.float64)
+        drgb = np.zeros((20, 20, 3), dtype=np.float64)
+        alpha_dev = np.zeros((20, 20), dtype=np.float64)
+        alpha_dev[2:6, 2:6] = 127.0
+        roi = {"name": "semi", "frame": None, "x": 0, "y": 0,
+               "width": 8, "height": 8}
+        result = c05.region_metrics(dy, drgb, roi, alpha_dev=alpha_dev)
+        self.assertGreater(result["alphaMae"], 0.0)
+        self.assertFalse(result["checks"]["alpha"])
+        self.assertFalse(result["pass"])
 
 
 class PtsParityTest(unittest.TestCase):
@@ -252,6 +361,25 @@ class PtsParityTest(unittest.TestCase):
         result = c05.pts_parity([0.0, 0.1], [0.0], 0.001, 0.001)
         self.assertFalse(result["pass"])
         self.assertFalse(result["countEqual"])
+
+    def test_missing_tick_cannot_certify(self):
+        times = [0.0, 1.0 / 30.0]
+        result = c05.pts_parity(times, times, None, None)
+        self.assertFalse(result["pass"])
+        self.assertFalse(result["ticksMeasured"])
+        self.assertIsNone(result["maxTick"])
+
+    def test_zero_tick_cannot_certify(self):
+        times = [0.0, 1.0 / 30.0]
+        result = c05.pts_parity(times, times, 0.0, 0.0)
+        self.assertFalse(result["pass"])
+        self.assertFalse(result["ticksMeasured"])
+
+    def test_one_missing_tick_cannot_certify(self):
+        times = [0.0, 1.0 / 30.0]
+        result = c05.pts_parity(times, times, 1.0 / 1000.0, None)
+        self.assertFalse(result["pass"])
+        self.assertFalse(result["ticksMeasured"])
 
 
 class SignalConflictTest(unittest.TestCase):
@@ -344,6 +472,19 @@ class AudioDriftControlTest(unittest.TestCase):
         self.assertTrue(checks["audio-equal-count-mid-drift"]["confirmed"])
         self.assertGreater(abs(checks["audio-equal-count-mid-drift"]["metrics"]["offsets"][1]), 1)
         self.assertTrue(checks["audio-aligned-pass"]["confirmed"])
+        # The localized positive control must measure alpha from the actual
+        # RGBA reference plane instead of omitting it (which fails closed).
+        localized = checks["localized-block-global-pass"]
+        self.assertTrue(localized["confirmed"], localized)
+        self.assertTrue(localized["metrics"]["alphaMeasured"], localized)
+        self.assertEqual(localized["metrics"]["alphaMae"], 0.0)
+        # Marker absence must be proven by predeclared windows with no samples,
+        # not by a periodic tone that aligns to itself.
+        markers = checks["audio-markers-unavailable-rejected"]
+        self.assertTrue(markers["confirmed"], markers)
+        self.assertTrue(markers["metrics"]["noValidWindows"], markers)
+        self.assertFalse(markers["metrics"]["checks"]["markers"], markers)
+        self.assertFalse(markers["metrics"]["pass"], markers)
 
     @unittest.skipUnless(os.path.exists(os.path.join(B_ROOT, "media/tone-48k.wav")),
                          "B tone absent")

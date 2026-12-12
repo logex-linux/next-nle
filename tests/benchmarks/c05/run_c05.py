@@ -87,7 +87,8 @@ def run_oracle(tmpdir):
     plane_equal = all(
         np.array_equal(q_planes[0][k], decoded[k]) for k in ("Y", "U", "V")
     )
-    zero = c05.frame_metrics(decoded, decoded, ramp)
+    opaque_alpha = np.full((h, w), 255, dtype=np.uint8)
+    zero = c05.frame_metrics(decoded, decoded, ramp, alpha=opaque_alpha)
     zero_ok = (
         plane_equal
         and zero["maeY"] == 0.0
@@ -113,9 +114,52 @@ def run_oracle(tmpdir):
         )
     )
 
+    # 4b. Alpha must be measured from RGBA; a transparent reference cannot pass.
+    transparent_alpha = np.full((h, w), 128, dtype=np.uint8)
+    alpha_bad = c05.frame_metrics(decoded, decoded, ramp, alpha=transparent_alpha)
+    checks.append(
+        c05.make_check(
+            "alpha-transparent-reference-fails",
+            group="alpha",
+            kind="control",
+            expect="fail",
+            status="pass" if alpha_bad["pass"] else "fail",
+            metrics={
+                "alphaMae": alpha_bad["alphaMae"],
+                "alphaMeasured": alpha_bad["alphaMeasured"],
+                "checks": alpha_bad["checks"],
+            },
+            notes="decoded alpha=128 must produce a non-zero measured alpha MAE and "
+            "fail the frozen alpha gate",
+        )
+    )
+    # 4c. Unmeasured alpha can never certify (no hardcoded pass).
+    alpha_missing = c05.frame_metrics(decoded, decoded, ramp)
+    checks.append(
+        c05.make_check(
+            "alpha-unmeasured-cannot-pass",
+            group="alpha",
+            kind="control",
+            expect="fail",
+            status="pass" if alpha_missing["pass"] else "fail",
+            metrics={
+                "alphaMae": alpha_missing["alphaMae"],
+                "alphaMeasured": alpha_missing["alphaMeasured"],
+                "checks": alpha_missing["checks"],
+            },
+            notes="without a decoded RGBA alpha plane the alpha gate must not pass",
+        )
+    )
+
     # 5-6. Localized degradation: global aggregate passes, local window fails.
     w2, h2 = 256, 256
     base_rgb = c05.build_ramp(width=w2, height=h2)
+    # The reference is a real RGBA array; its alpha plane is measured, not
+    # assumed, so the frozen alpha gate is exercised on actual data.
+    ref_rgba = np.dstack(
+        [base_rgb, np.full((h2, w2), 255, dtype=np.uint8)]
+    )
+    localized_alpha = ref_rgba[..., 3].copy()
     q2 = c05.make_q420(runner, [base_rgb], w2, h2, fps=1)[0]
     d2 = {k: v.copy() for k, v in q2.items()}
     bx, by, bs = 96, 96, 32
@@ -133,7 +177,9 @@ def run_oracle(tmpdir):
         0,
         255,
     ).astype(np.uint8)
-    m = c05.frame_metrics(q2, d2, base_rgb)
+    m = c05.frame_metrics(
+        q2, d2, base_rgb, alpha=localized_alpha
+    )
     win = c05.window_metrics(m["_dy"], m["_drgb"])
     checks.append(
         c05.make_check(
@@ -146,8 +192,11 @@ def run_oracle(tmpdir):
                 "maeY": m["maeY"],
                 "maeRGB": m["maeRGB"],
                 "outlier": m["outlier"],
+                "alphaMae": m["alphaMae"],
+                "alphaMeasured": m["alphaMeasured"],
             },
-            notes="single 32x32 block; whole-frame aggregate stays inside limits",
+            notes="single 32x32 block; whole-frame aggregate stays inside limits; "
+            "alpha is measured from the actual opaque RGBA reference plane",
         )
     )
     checks.append(
@@ -173,9 +222,10 @@ def run_oracle(tmpdir):
     sr = 48000
     t = np.arange(int(sr * 0.5)) / sr
     ref = np.sin(2 * np.pi * 440 * t) * 0.5
-    ref[int(sr * 0.1) : int(sr * 0.1) + 50] += 0.2  # start marker
-    ref[int(sr * 0.9) : int(sr * 0.9) + 50] += 0.2  # end marker
-    ref[int(sr * 0.5) : int(sr * 0.5) + 50] += 0.2  # middle marker
+    n = len(ref)
+    for frac in (0.1, 0.5, 0.9):  # markers at the comparator's probe fractions
+        start = int(n * frac)
+        ref[start : start + 50] += 0.2
     aligned = ref.copy()
     gate_ok = c05.audio_gate(ref, aligned, sample_rate=sr)
     checks.append(
@@ -207,6 +257,71 @@ def run_oracle(tmpdir):
         )
     )
 
+    # 9-11. Audio negatives that used to pass for the wrong reason.
+    empty_gate = c05.audio_gate(np.zeros(0), np.zeros(0), sample_rate=sr)
+    checks.append(
+        c05.make_check(
+            "audio-empty-rejected",
+            group="audio",
+            kind="control",
+            expect="fail",
+            status="pass" if empty_gate["pass"] else "fail",
+            metrics={k: v for k, v in empty_gate.items() if k != "markers"},
+            notes="empty audio has no measurable drift and must fail",
+        )
+    )
+    silent_gate = c05.audio_gate(np.zeros(sr // 2), np.zeros(sr // 2), sample_rate=sr)
+    checks.append(
+        c05.make_check(
+            "audio-silent-tie-rejected",
+            group="audio",
+            kind="control",
+            expect="fail",
+            status="pass" if silent_gate["pass"] else "fail",
+            metrics={k: v for k, v in silent_gate.items() if k != "markers"},
+            notes="stable zero signal ties every lag; it must not certify",
+        )
+    )
+    # A periodic tone has no identifiable marker transients: a lag search can
+    # align it by periodicity alone, so it is not a valid "markers absent"
+    # control. Instead declare probe windows that fall entirely outside the
+    # reference stream. There are no valid windows to measure and the gate must
+    # fail closed rather than forge a pass from the periodic alignment.
+    tone = np.sin(2 * np.pi * 440 * t) * 0.5
+    absent_markers = (1.5, 1.75, 2.0)
+    absent_windows = c05.audio_marker_windows(
+        tone, markers=absent_markers, sample_rate=sr
+    )
+    no_valid_windows = all(w["lo"] >= w["hi"] for w in absent_windows)
+    no_marker_gate = c05.audio_gate(
+        tone, tone.copy(), sample_rate=sr, markers=absent_markers
+    )
+    marker_absence_confirmed = (
+        no_valid_windows
+        and not no_marker_gate["pass"]
+        and not no_marker_gate["checks"]["markers"]
+    )
+    checks.append(
+        c05.make_check(
+            "audio-markers-unavailable-rejected",
+            group="audio",
+            kind="control",
+            expect="fail",
+            status="fail" if marker_absence_confirmed else "pass",
+            metrics={
+                "markerWindows": absent_windows,
+                "noValidWindows": no_valid_windows,
+                "checks": no_marker_gate["checks"],
+                "pass": no_marker_gate["pass"],
+                "reason": no_marker_gate["reason"],
+                "offsets": no_marker_gate["offsets"],
+                "markers": no_marker_gate["markers"],
+            },
+            notes="predeclared marker windows outside the stream contain no valid "
+            "samples; the gate must reject rather than certify a periodic tone",
+        )
+    )
+
     return c05.build_result(checks, runner, versions)
 
 
@@ -222,9 +337,10 @@ def parse_indices(text):
 
 def run_fixture(golden, candidate, kind, indices_text, result_label,
                 roi_manifest=None, audio_source=None, audio_candidate=None,
-                audio_sample_rate=48000):
+                audio_sample_rate=48000, pressure=False, result_path=None):
     runner = c05.Runner()
     checks = []
+    extra_meta = {"label": result_label, "pressure": bool(pressure)}
     versions = {
         "ffmpeg": runner.tool_version("ffmpeg"),
         "ffprobe": runner.tool_version("ffprobe"),
@@ -232,9 +348,13 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
         "python": sys.version.split()[0],
     }
     production = kind == "production"
+    if pressure and not production:
+        raise ValueError("--pressure requires --kind production")
     requested_indices = parse_indices(indices_text)
     # Production certification is never allowed to sample: decode every frame.
     indices = None if production else requested_indices
+    if pressure and indices is not None:
+        raise ValueError("--pressure requires a full fixture (--frames all)")
 
     gmeta = c05.probe_video(runner, golden)
     cmeta = c05.probe_video(runner, candidate)
@@ -244,6 +364,17 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
         fps_int = int(str(fps).split("/")[0])
     except (ValueError, AttributeError):
         fps_int = 60
+
+    def snapshot(extra_extra=None):
+        """Write the receipt-so-far so long runs stay observable incrementally."""
+        if not result_path:
+            return
+        extra = dict(extra_meta)
+        if extra_extra:
+            extra.update(extra_extra)
+        c05.write_result(
+            c05.build_result(checks, runner, versions, extra=extra), result_path
+        )
 
     # Signal metadata: candidate completeness plus reference/candidate conflicts.
     sig_ok, sig_problems = c05.validate_signal(cmeta)
@@ -313,6 +444,8 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
         )
     )
 
+    snapshot()
+
     if (gmeta["width"], gmeta["height"]) != (cmeta["width"], cmeta["height"]):
         checks.append(
             c05.make_check(
@@ -329,12 +462,17 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
     # Decode reference frames as opaque-black RGB. For an FFV1 reference, hash
     # every decoded straight-RGBA frame to make the 60/60 pairing auditable.
     ref_frames = {}
+    ref_alpha = {}
     ref_hashes = []
     ffv1_full_decode = gmeta["codec"] == "ffv1" and indices is None
     for idx, frame in c05.iter_frames(runner, golden, "rgba", width, height, indices):
-        ref_frames[idx] = c05.opaque_black(frame["RGBA"])
+        rgba = frame["RGBA"]
+        ref_frames[idx] = c05.opaque_black(rgba)
+        # Real decoded alpha: the delivery is opaque, so alpha MAE measures
+        # |A-255| and is never assumed to be zero.
+        ref_alpha[idx] = rgba[..., 3].copy()
         if ffv1_full_decode:
-            ref_hashes.append(hashlib.sha256(frame["RGBA"].tobytes()).hexdigest())
+            ref_hashes.append(hashlib.sha256(rgba.tobytes()).hexdigest())
     order = sorted(ref_frames.keys())
 
     if production and gmeta["codec"] != "ffv1":
@@ -351,9 +489,12 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
             )
         )
     elif ffv1_full_decode:
+        distinct_hashes = len(set(ref_hashes))
+        distinct_ok = bool(ref_hashes) and distinct_hashes == len(ref_hashes)
         ffv1_ok = (
             len(ref_hashes) == gmeta["frameCount"]
             and order == list(range(gmeta["frameCount"]))
+            and distinct_ok
         )
         combined = (
             hashlib.sha256("".join(ref_hashes).encode("ascii")).hexdigest()
@@ -371,13 +512,18 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
                     "decodedFrames": len(ref_hashes),
                     "frameCount": gmeta["frameCount"],
                     "ordered": order == list(range(gmeta["frameCount"])),
+                    "distinctFrames": distinct_hashes,
+                    "duplicateFrames": len(ref_hashes) - distinct_hashes,
+                    "fullDistinctSequence": bool(distinct_ok),
+                    "hashesIndependent": True,
                     "firstHash": ref_hashes[0] if ref_hashes else None,
                     "lastHash": ref_hashes[-1] if ref_hashes else None,
                     "combinedHash": combined,
                 },
                 command="ffmpeg -v error -i %s -f rawvideo -pix_fmt rgba -" % golden,
-                notes="all FFV1 frames decoded as straight RGBA and paired in "
-                "matching order/count",
+                notes="all FFV1 frames decoded as straight RGBA, hashed "
+                "independently of the metric path, and required to form a full "
+                "distinct ordered sequence",
             )
         )
 
@@ -425,6 +571,7 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
         )
     )
     q_by_idx = {idx: q_decoded[k] for k, idx in enumerate(order)}
+    snapshot({"decodedFrames": len(order)})
 
     # Decode candidate planes at the same indices.
     d_by_idx = {}
@@ -497,7 +644,14 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
     worst_win_frame = None
     worst_tile = None
     for idx in order:
-        m = c05.frame_metrics(q_by_idx[idx], d_by_idx[idx], ref_frames[idx], matrix=matrix, range_=range_)
+        m = c05.frame_metrics(
+            q_by_idx[idx],
+            d_by_idx[idx],
+            ref_frames[idx],
+            matrix=matrix,
+            range_=range_,
+            alpha=ref_alpha[idx],
+        )
         win = c05.window_metrics(m["_dy"], m["_drgb"])
         pub = c05.public_metrics(m)
         pub["frame"] = idx
@@ -519,14 +673,18 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
         for roi in rois:
             if roi.get("frame") is not None and roi["frame"] != idx:
                 continue
-            rr = c05.region_metrics(m["_dy"], m["_drgb"], roi)
+            rr = c05.region_metrics(
+                m["_dy"], m["_drgb"], roi, alpha_dev=m["_alphaDev"]
+            )
             rr["frame"] = idx
             roi_results.append(rr)
 
     max_mae_y = max(f["maeY"] for f in per_frame)
     max_mae_rgb = max(f["maeRGB"] for f in per_frame)
     max_outlier = max(f["outlier"] for f in per_frame)
-    max_alpha = max(f["alphaMae"] for f in per_frame)
+    alpha_values = [f["alphaMae"] for f in per_frame if f["alphaMae"] is not None]
+    max_alpha = max(alpha_values) if len(alpha_values) == len(per_frame) else None
+    alpha_measured_all = len(alpha_values) == len(per_frame) and bool(per_frame)
     min_psnr = min(f["psnr"] for f in per_frame)
     abs_mae_mean = float(np.mean([f["absMae"] for f in per_frame]))
     abs_mae_max = max(f["absMae"] for f in per_frame)
@@ -571,8 +729,26 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
             group="residual",
             kind=kind,
             expect="pass",
-            status="pass" if max_alpha <= c05.ALPHA_MAE_LIMIT else "fail",
-            metrics={"maxAlphaMae": max_alpha},
+            status="pass"
+            if (alpha_measured_all and max_alpha <= c05.ALPHA_MAE_LIMIT)
+            else "fail",
+            metrics={
+                "maxAlphaMae": max_alpha,
+                "alphaMeasuredFrames": len(alpha_values),
+                "frameCount": len(per_frame),
+                "alphaMeasured": bool(alpha_measured_all),
+                "maxAlphaDeviation": max(
+                    (f["alphaMaxDeviation"] for f in per_frame
+                     if f["alphaMaxDeviation"] is not None),
+                    default=None,
+                ),
+                "minAlphaOpaqueFraction": min(
+                    (f["alphaOpaqueFraction"] for f in per_frame
+                     if f["alphaOpaqueFraction"] is not None),
+                    default=None,
+                ),
+            },
+            notes="alpha MAE measured from decoded RGBA (|A-255|), not assumed",
         )
     )
     win_ok = (
@@ -598,22 +774,44 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
             },
         )
     )
+    abs_ok = (
+        abs_mae_max <= c05.ABS_MAE_HISTORICAL_LIMIT
+        and abs_outlier_max <= c05.ABS_OUTLIER_HISTORICAL_LIMIT
+    )
+    if pressure:
+        # An explicit pressure fixture is a deliberately degraded delivery: the
+        # absolute D_RGB-vs-original loss is expected to exceed the historical
+        # limit. Record that expected outcome instead of gating the tree.
+        abs_kind = "historical"
+        abs_expect = "fail"
+        abs_notes = (
+            "pressure fixture: absolute D_RGB vs original R is expected to exceed "
+            "the historical limit and is recorded as an expected failure; the "
+            "paired/window gates still certify"
+        )
+    elif production:
+        # Real production scenes must keep absolute RGB within the historical
+        # limit; this metric affects the exit code.
+        abs_kind = "production"
+        abs_expect = "pass"
+        abs_notes = (
+            "absolute D_RGB vs original R; real production scenes must stay "
+            "within the historical limit and this gates the exit code"
+        )
+    else:
+        abs_kind = "historical"
+        abs_expect = "pass"
+        abs_notes = (
+            "historical A06 diagnostic: absolute D_RGB vs original R reported "
+            "with its historical limit; does not certify the current tree"
+        )
     checks.append(
         c05.make_check(
             "absolute-rgb",
             group="absolute",
-            # The full-to-original RGB measurement is reported with its
-            # historical limit but never certifies the tree (README: "a
-            # reported diagnostic, not a certification gate"). Tag it
-            # ``historical`` so a legitimate 4:2:0 chroma loss on a pressure
-            # fixture is reported as a failure without failing overallPass;
-            # product composites still assert this check passes explicitly.
-            kind="historical",
-            expect="pass",
-            status="pass"
-            if (abs_mae_max <= c05.ABS_MAE_HISTORICAL_LIMIT
-                and abs_outlier_max <= c05.ABS_OUTLIER_HISTORICAL_LIMIT)
-            else "fail",
+            kind=abs_kind,
+            expect=abs_expect,
+            status="pass" if abs_ok else "fail",
             metrics={
                 "absMaeMean": abs_mae_mean,
                 "absMaeMax": abs_mae_max,
@@ -622,11 +820,15 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
                 "minPsnr": min_psnr,
                 "maeLimit": c05.ABS_MAE_HISTORICAL_LIMIT,
                 "outlierLimit": c05.ABS_OUTLIER_HISTORICAL_LIMIT,
+                "pressure": bool(pressure),
+                "affectsExit": bool(production and not pressure),
+                "expectedOutcome": abs_expect,
+                "expectedFailConfirmed": (not abs_ok) if pressure else None,
             },
-            notes="absolute D_RGB vs original R; historical limit reported, not a "
-            "product certification",
+            notes=abs_notes,
         )
     )
+    snapshot({"absoluteMeasured": abs_ok})
 
     # Semantic ROI residual/window results. A missing manifest cannot pass.
     if rois:
@@ -668,6 +870,38 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
     # Shared-clock audio drift measurement. Production cannot pass without it.
     if audio_source and audio_candidate:
         try:
+            ref_probe = c05.probe_audio(runner, audio_source)
+            cand_probe = c05.probe_audio(runner, audio_candidate)
+            metadata_ok = ref_probe["available"] and cand_probe["available"]
+            if not metadata_ok:
+                audio_check = c05.make_check(
+                    "audio-drift",
+                    group="audio",
+                    kind=kind,
+                    expect="pass",
+                    status="fail",
+                    metrics={
+                        "source": audio_source,
+                        "candidate": audio_candidate,
+                        "sampleRate": audio_sample_rate,
+                        "sourceProbe": ref_probe,
+                        "candidateProbe": cand_probe,
+                    },
+                    notes="audio timed metadata (stream time base / positive "
+                    "duration) is unavailable; drift cannot be certified",
+                )
+                checks.append(audio_check)
+                c05.cleanup(os.path.dirname(q_lossless))
+                extra = {
+                    **common,
+                    "frames": per_frame,
+                    "roiResults": roi_results,
+                    "pts": pts,
+                    "requestedFrames": requested_indices,
+                    "productionForcedAll": bool(production and requested_indices is not None),
+                    "pressure": bool(pressure),
+                }
+                return c05.build_result(checks, runner, versions, extra=extra)
             ref_audio = c05.decode_audio(runner, audio_source, audio_sample_rate)
             cand_audio = c05.decode_audio(runner, audio_candidate, audio_sample_rate)
             audio = c05.audio_gate_channels(ref_audio, cand_audio, audio_sample_rate)
@@ -682,10 +916,13 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
                     "source": audio_source,
                     "candidate": audio_candidate,
                     "sampleRate": audio_sample_rate,
+                    "sourceProbe": ref_probe,
+                    "candidateProbe": cand_probe,
                     **audio,
                 },
                 notes="shared-clock start/middle/end offset, per-channel RMS and "
-                "total sample-count gates",
+                "total sample-count gates; empty audio, silent ties and missing "
+                "markers fail",
             )
         except Exception as exc:  # noqa: BLE001 - recorded as a real error
             audio_check = c05.make_check(
@@ -712,6 +949,7 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
             )
         )
 
+    snapshot({"framesEvaluated": len(per_frame)})
     c05.cleanup(os.path.dirname(q_lossless))
     extra = {
         **common,
@@ -720,6 +958,7 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
         "pts": pts,
         "requestedFrames": requested_indices,
         "productionForcedAll": bool(production and requested_indices is not None),
+        "pressure": bool(pressure),
     }
     return c05.build_result(checks, runner, versions, extra=extra)
 
@@ -753,20 +992,29 @@ def main(argv=None):
                        help="shared-clock candidate audio file (required for production)")
     p_fix.add_argument("--audio-sample-rate", type=int, default=48000,
                        help="shared decode sample rate for the audio drift gate")
+    p_fix.add_argument("--pressure", action="store_true",
+                       help="declare a full pressure fixture: absolute-RGB is "
+                            "recorded as an expected failure instead of gating; "
+                            "requires --kind production and --frames all")
 
     args = parser.parse_args(argv)
     if args.cmd == "oracle":
         result = run_oracle(c05.make_tempdir("c05-oracle-"))
         path = c05.write_result(result, args.result)
     else:
-        result = run_fixture(
-            args.golden, args.candidate, args.kind, args.frames,
-            args.label or os.path.basename(args.candidate),
-            roi_manifest=args.roi_manifest,
-            audio_source=args.audio_source,
-            audio_candidate=args.audio_candidate,
-            audio_sample_rate=args.audio_sample_rate,
-        )
+        try:
+            result = run_fixture(
+                args.golden, args.candidate, args.kind, args.frames,
+                args.label or os.path.basename(args.candidate),
+                roi_manifest=args.roi_manifest,
+                audio_source=args.audio_source,
+                audio_candidate=args.audio_candidate,
+                audio_sample_rate=args.audio_sample_rate,
+                pressure=args.pressure,
+                result_path=args.result,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
         path = c05.write_result(result, args.result)
 
     summary = result["summary"]
