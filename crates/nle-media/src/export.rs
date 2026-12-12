@@ -89,6 +89,49 @@ fn delivery_signal_filter(codec: &str) -> Option<&'static str> {
     }
 }
 
+/// Fixed RGB -> 8-bit 4:2:0 conversion shared by every lossy production
+/// profile: BT.709 matrix, studio/limited range and left chroma siting with
+/// deterministic swscale rounding. It is the approximate inverse of the frozen
+/// parity decode in `consistency::export_parity`
+/// (`scale=in_color_matrix=bt709:in_range=tv:out_range=pc`; for 4:2:0 that
+/// decoder's `in_chroma_loc` resolves to the same left siting), so paired
+/// residuals measure the encoder rather than a mismatched scaler.
+const DELIVERY_SCALE_FILTER: &str =
+    "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:flags=accurate_rnd+full_chroma_int+bitexact";
+
+/// Production lossy profiles are software-only and quality-first. VideoToolbox
+/// realtime encoding cannot satisfy the frozen C05 colour windows, so it is no
+/// longer offered as a delivery choice: a missing software encoder is an
+/// explicit `ENCODER_UNAVAILABLE`/`NO_EXPORT_ENCODER` error instead of a silent
+/// fallback to a known-failing profile.
+fn encoder_choices(profile: ExportProfile) -> Vec<(&'static str, &'static str)> {
+    match profile {
+        ExportProfile::Ffv1 => vec![("ffv1", "bgra")],
+        ExportProfile::H264 => vec![("libx264", "yuv420p")],
+        ExportProfile::Hevc => vec![("libx265", "yuv420p")],
+    }
+}
+
+/// Highest-fidelity rate control these encoders expose. Quantiser 1 is still
+/// lossy, so these profiles are never advertised as lossless.
+fn software_quality_args(codec: &str) -> Vec<OsString> {
+    match codec {
+        "libx264" => vec!["-qp".into(), "1".into()],
+        "libx265" => vec!["-x265-params".into(), "qp=1".into()],
+        _ => Vec::new(),
+    }
+}
+
+/// Actual encoder label recorded in the export receipt: binary plus the exact
+/// rate-control option, never a generic hardware/software claim.
+fn encoder_label(codec: &str) -> &'static str {
+    match codec {
+        "libx264" => "libx264 -qp 1",
+        "libx265" => "libx265 -x265-params qp=1",
+        _ => "ffv1",
+    }
+}
+
 /// Encoder arguments that carry the C05 signal; empty for lossless FFV1, which
 /// stores straight RGBA and has no 4:2:0 signalling contract.
 fn delivery_signal_args(codec: &str) -> Vec<OsString> {
@@ -209,26 +252,8 @@ impl RenderEngine {
                 "insufficient disk space for export encoder",
             ));
         }
-        let mut choices = Vec::new();
-        match profile {
-            ExportProfile::Ffv1 => choices.push(("ffv1", "bgra", None)),
-            ExportProfile::H264 => {
-                choices.extend([
-                    ("h264_videotoolbox", "nv12", Some(false)),
-                    ("h264_videotoolbox", "nv12", Some(true)),
-                    ("libx264", "yuv420p", None),
-                ]);
-            }
-            ExportProfile::Hevc => {
-                choices.extend([
-                    ("hevc_videotoolbox", "nv12", Some(false)),
-                    ("hevc_videotoolbox", "nv12", Some(true)),
-                    ("libx265", "yuv420p", None),
-                ]);
-            }
-        }
         let mut fallbacks = Vec::new();
-        for (codec, pixel_format, software) in choices {
+        for (codec, pixel_format) in encoder_choices(profile) {
             if !available.iter().any(|e| e == codec) {
                 fallbacks.push(json!({"codec":codec,"code":"ENCODER_UNAVAILABLE"}));
                 continue;
@@ -279,24 +304,9 @@ impl RenderEngine {
                 "-colorspace".into(),
                 "bt709".into(),
             ];
-            if let Some(allowed) = software {
-                args.extend([
-                    "-allow_sw".into(),
-                    if allowed { "1" } else { "0" }.into(),
-                    "-b:v".into(),
-                    "40M".into(),
-                    "-realtime".into(),
-                    "1".into(),
-                ]);
-            }
-            if codec.starts_with("libx") {
-                args.extend(["-preset".into(), "fast".into(), "-crf".into(), "15".into()]);
-            }
+            args.extend(software_quality_args(codec));
             if profile != ExportProfile::Ffv1 {
-                args.extend([
-                    "-vf".into(),
-                    "scale=out_color_matrix=bt709:out_range=tv".into(),
-                ]);
+                args.extend(["-vf".into(), DELIVERY_SCALE_FILTER.into()]);
                 args.extend(delivery_signal_args(codec));
             }
             if profile == ExportProfile::Hevc && extension != "mkv" {
@@ -367,14 +377,14 @@ impl RenderEngine {
                             .collect::<String>()
                     );
                     return Ok(
-                        json!({"relativePath":locator,"frameCount":count,"frameHashes":frame_hashes,"frameHashesComplete":count<=4096,"referenceFrameHashSequence":reference_sequence,"audioChunkMicros":crate::audio::EXPORT_CHUNK_MICROS,"audioPreparation":audio_preparation,"exportLimits":limits,"encoderTimeoutSeconds":encoder_timeout.as_secs(),"encodedLimitBytes":encoded_limit,"mixedPcmBytes":mixed_bytes,"contentHash":content_hash,"revision":snapshot.project["revision"],"snapshotHash":snapshot.determinant,"pipeline":"preview-frame-export-shared","codec":codec,"profile":profile,"acceleration":match software { Some(false)=>"hardware-required",Some(true)=>"software-allowed",None=>"software" },"alphaPolicy":if profile==ExportProfile::Ffv1{"straight-rgba"}else{"opaque-black"},"referenceSpoolBytes":0,"producerFrameLimit":1,"writerBufferBytes":256*1024,"seconds":started.elapsed().as_secs_f64(),"fallbacks":fallbacks}),
+                        json!({"relativePath":locator,"frameCount":count,"frameHashes":frame_hashes,"frameHashesComplete":count<=4096,"referenceFrameHashSequence":reference_sequence,"audioChunkMicros":crate::audio::EXPORT_CHUNK_MICROS,"audioPreparation":audio_preparation,"exportLimits":limits,"encoderTimeoutSeconds":encoder_timeout.as_secs(),"encodedLimitBytes":encoded_limit,"mixedPcmBytes":mixed_bytes,"contentHash":content_hash,"revision":snapshot.project["revision"],"snapshotHash":snapshot.determinant,"pipeline":"preview-frame-export-shared","codec":codec,"encoder":encoder_label(codec),"conversion":if profile==ExportProfile::Ffv1{Value::Null}else{json!(DELIVERY_SCALE_FILTER)},"profile":profile,"acceleration":"software","alphaPolicy":if profile==ExportProfile::Ffv1{"straight-rgba"}else{"opaque-black"},"referenceSpoolBytes":0,"producerFrameLimit":1,"writerBufferBytes":256*1024,"seconds":started.elapsed().as_secs_f64(),"fallbacks":fallbacks}),
                     );
                 }
                 Err(error) => {
                     if !["MEDIA_PROCESS_FAILED", "IO"].contains(&error.code.as_str()) {
                         return Err(error);
                     }
-                    fallbacks.push(json!({"codec":codec,"softwareAllowed":software,"error":error}));
+                    fallbacks.push(json!({"codec":codec,"error":error}));
                 }
             }
         }
@@ -387,7 +397,59 @@ impl RenderEngine {
 
 #[cfg(test)]
 mod signal_tests {
-    use super::{delivery_signal_args, delivery_signal_filter};
+    use super::{
+        delivery_signal_args, delivery_signal_filter, encoder_choices, encoder_label,
+        software_quality_args, ExportProfile, DELIVERY_SCALE_FILTER,
+    };
+    use std::ffi::OsString;
+
+    /// The production lossy profiles are software-only quality encoders. The
+    /// VideoToolbox realtime profiles that fail the frozen C05 windows must not
+    /// be offered as a silent fallback.
+    #[test]
+    fn production_lossy_choices_are_software_only() {
+        assert_eq!(
+            encoder_choices(ExportProfile::H264),
+            vec![("libx264", "yuv420p")]
+        );
+        assert_eq!(
+            encoder_choices(ExportProfile::Hevc),
+            vec![("libx265", "yuv420p")]
+        );
+        assert_eq!(encoder_choices(ExportProfile::Ffv1), vec![("ffv1", "bgra")]);
+        for profile in [ExportProfile::H264, ExportProfile::Hevc] {
+            for (codec, _) in encoder_choices(profile) {
+                assert!(!codec.ends_with("videotoolbox"), "{codec}");
+            }
+        }
+    }
+
+    /// Quality-first rate control is the exact option pair the C06 trials used.
+    #[test]
+    fn software_quality_options_are_exact_and_lossless_is_untouched() {
+        let x264 = software_quality_args("libx264");
+        assert_eq!(x264, vec![OsString::from("-qp"), OsString::from("1")]);
+        let x265 = software_quality_args("libx265");
+        assert_eq!(
+            x265,
+            vec![OsString::from("-x265-params"), OsString::from("qp=1")]
+        );
+        assert!(software_quality_args("ffv1").is_empty());
+        assert_eq!(encoder_label("libx264"), "libx264 -qp 1");
+        assert_eq!(encoder_label("libx265"), "libx265 -x265-params qp=1");
+        assert_eq!(encoder_label("ffv1"), "ffv1");
+    }
+
+    /// The fixed conversion must stay the approximate inverse of the frozen
+    /// parity decode: BT.709 limited range and explicit left 4:2:0 chroma
+    /// siting with deterministic rounding.
+    #[test]
+    fn delivery_scale_filter_is_fixed_bt709_limited_left_chroma() {
+        assert_eq!(
+            DELIVERY_SCALE_FILTER,
+            "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:flags=accurate_rnd+full_chroma_int+bitexact"
+        );
+    }
 
     /// Every lossy delivery encoder must carry explicit BT.709 primaries,
     /// sRGB transfer and BT.709 matrix in the elementary stream, because the
@@ -422,5 +484,115 @@ mod signal_tests {
         assert!(delivery_signal_args("ffv1").is_empty());
         assert!(delivery_signal_args("prores_ks").is_empty());
         assert!(delivery_signal_filter("ffv1").is_none());
+    }
+}
+
+/// Real-encoder check for the production software option set. It drives the
+/// configured FFmpeg with exactly the arguments `export_profile` builds and
+/// reads the resulting stream back, so the fixed conversion and bitstream
+/// signal are verified against actual bytes rather than strings alone.
+#[cfg(all(test, feature = "external-tools"))]
+mod delivery_option_tests {
+    use super::{delivery_signal_args, software_quality_args, DELIVERY_SCALE_FILTER};
+    use crate::{Ffmpeg, MediaConfig};
+    use serde_json::Value;
+    use std::ffi::OsString;
+
+    fn frames(width: u32, height: u32, count: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for frame in 0..count {
+            for y in 0..height {
+                for x in 0..width {
+                    bytes.extend([
+                        ((x + frame * 3) % 256) as u8,
+                        ((y * 2 + frame) % 256) as u8,
+                        ((x + y + frame * 7) % 256) as u8,
+                        if (x + frame) % 7 == 0 { 64 } else { 255 },
+                    ]);
+                }
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn production_software_options_write_tagged_bt709_limited_420_left_chroma() {
+        let ffmpeg = Ffmpeg::discover(MediaConfig::default())
+            .expect("external-tools gate requires a local FFmpeg");
+        let available = ffmpeg.encoders().unwrap();
+        let (width, height, count) = (64u32, 36u32, 3u32);
+        let dir = std::env::temp_dir().join(format!("nle-c06-delivery-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("frames.rgba");
+        std::fs::write(&raw, frames(width, height, count)).unwrap();
+        let probe = ffmpeg
+            .ffprobe
+            .as_ref()
+            .expect("external-tools gate requires a local ffprobe");
+        for (codec, name) in [("libx264", "h264"), ("libx265", "hevc")] {
+            if !available.iter().any(|encoder| encoder == codec) {
+                continue;
+            }
+            let output = dir.join(format!("{codec}.mp4"));
+            let mut args: Vec<OsString> = vec![
+                "-n".into(),
+                "-xerror".into(),
+                "-f".into(),
+                "rawvideo".into(),
+                "-pixel_format".into(),
+                "rgba".into(),
+                "-video_size".into(),
+                format!("{width}x{height}").into(),
+                "-framerate".into(),
+                "30/1".into(),
+                "-i".into(),
+                raw.as_os_str().to_owned(),
+                "-c:v".into(),
+                codec.into(),
+                "-pix_fmt".into(),
+                "yuv420p".into(),
+                "-color_primaries".into(),
+                "bt709".into(),
+                "-color_trc".into(),
+                "iec61966-2-1".into(),
+                "-colorspace".into(),
+                "bt709".into(),
+            ];
+            args.extend(software_quality_args(codec));
+            args.extend(["-vf".into(), DELIVERY_SCALE_FILTER.into()]);
+            args.extend(delivery_signal_args(codec));
+            if codec == "libx265" {
+                args.extend(["-tag:v".into(), "hvc1".into()]);
+            }
+            args.push(output.as_os_str().to_owned());
+            ffmpeg.run(&args, None, 8 * 1024 * 1024).unwrap();
+            let bytes = ffmpeg
+                .run_executable(
+                    probe,
+                    &[
+                        "-v".into(),
+                        "error".into(),
+                        "-protocol_whitelist".into(),
+                        "file,pipe".into(),
+                        "-show_streams".into(),
+                        "-of".into(),
+                        "json".into(),
+                        output.as_os_str().to_owned(),
+                    ],
+                    None,
+                    1024 * 1024,
+                )
+                .unwrap();
+            let streams: Value = serde_json::from_slice(&bytes).unwrap();
+            let stream = &streams["streams"][0];
+            assert_eq!(stream["codec_name"], name, "{codec}");
+            assert_eq!(stream["pix_fmt"], "yuv420p", "{codec}");
+            assert_eq!(stream["color_range"], "tv", "{codec}");
+            assert_eq!(stream["color_space"], "bt709", "{codec}");
+            assert_eq!(stream["color_primaries"], "bt709", "{codec}");
+            assert_eq!(stream["color_transfer"], "iec61966-2-1", "{codec}");
+            assert_eq!(stream["chroma_location"], "left", "{codec}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
