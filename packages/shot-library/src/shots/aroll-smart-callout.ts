@@ -235,6 +235,8 @@ function render(ctx: ShotContext<ArollSmartCalloutProps>) {
 
 export const arollSmartCalloutModule: ShotModule<ArollSmartCalloutProps> = {
   shotId: 'aroll-smart-callout',
+  // Overlay on a live-action plate: clip the final scene (incl. the transition's outgoing layer) to the safe rect.
+  clipToSafeArea: true,
   render,
   keyMoments: (ctx) => ({ entry: ctx.at(0.24), peak: ctx.at(0.58), freeze: ctx.lastFrame }),
 };

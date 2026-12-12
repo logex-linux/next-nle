@@ -7,8 +7,9 @@ import { assertDeterministicRenderInput, frameToMicros, type RenderRequest } fro
 import { canonicalJson, digestJson, sha256 } from '../hash/sha256';
 import { resolveHandoff, type Handoff } from '../handoff/protocol';
 import type { Rect } from '../math/geometry';
-import { safeAreaOf, type Orientation } from '../layout/viewport';
+import { safeAreaOf, safeRect, type Orientation, type Viewport } from '../layout/viewport';
 import { applyDefaults, formatSchemaErrors, validateSchema } from '../schema/validate';
+import { group } from '../scene/build';
 import { sceneToSvg, type SvgOptions } from '../scene/svg';
 import type { Scene } from '../scene/types';
 import { createShotContext, type KeyMoments, type ShotContext, type ShotDefinitionLike, type ShotModule } from './shot';
@@ -87,6 +88,38 @@ export interface SvgRenderResult extends RenderResult {
 const outgoingCache = new Map<string, Scene | null>();
 
 /**
+ * Guard added inside the pixel-snapped safe rect. SVG clip-paths are antialiased, so a
+ * clip edge that lands on a fractional pixel leaves partial coverage on the pixel just
+ * outside it; a quarter pixel keeps that coverage at zero without visibly shaving the
+ * titles and straps that sit flush against the safe edge.
+ */
+const CLIP_GUARD_PX = 0.25;
+
+/** Safe rect snapped *inward* to whole pixels (+ guard): no paintable pixel lies outside it. */
+function safeClipRect(viewport: Viewport): Rect {
+  const s = safeRect(viewport);
+  const x = Math.ceil(s.x) + CLIP_GUARD_PX;
+  const y = Math.ceil(s.y) + CLIP_GUARD_PX;
+  const right = Math.floor(s.x + s.width) - CLIP_GUARD_PX;
+  const bottom = Math.floor(s.y + s.height) - CLIP_GUARD_PX;
+  return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
+}
+
+/**
+ * Final-scene safe clip, applied only for modules that opt in with `clipToSafeArea`
+ * (overlay shots on live-action plates: everything they paint — shadows, focus rings,
+ * the outgoing layer of the previous clip — must stay inside the canvas safe rect).
+ * The wrapper carries no transform of its own, so its clip stays in stage coordinates
+ * while every layer below it (including the transition's transformed outgoing group)
+ * is clipped *after* the transition has been applied. Shots without the flag keep their
+ * intentional full-bleed background field.
+ */
+function applySafeClip(scene: Scene, module: ShotModule<any>, viewport: Viewport): Scene {
+  if (module.clipToSafeArea !== true) return scene;
+  return { ...scene, root: { ...scene.root, children: [group(scene.root.children, { clip: safeClipRect(viewport) })] } };
+}
+
+/**
  * Settled final frame of the outgoing clip, rendered through the same entry with
  * its default (neutral) handoff. Content at a settled final frame never depends on
  * the clip's own handoffIn, so this is exact and non-recursive. Memoized (pure).
@@ -103,7 +136,10 @@ function outgoingResolver(registry: ShotRegistry, handoff: Handoff, viewport: Re
       const { outgoing: _drop, ...neutral } = entry.definition.defaultHandoff as Handoff;
       void _drop;
       try {
-        scene = renderFrame(registry, {
+        // Raw layer source through the same entry, minus the final safe clip: this scene
+        // feeds the next clip, and the clip that matters is the one applied to the final
+        // scene after the transition transform. Transparent default kept as in renderFrame.
+        const resolved = resolveRender(registry, {
           shotId: og.shotId,
           frame: og.durationInFrames - 1,
           fpsNumerator: og.fpsNumerator,
@@ -113,7 +149,9 @@ function outgoingResolver(registry: ShotRegistry, handoff: Handoff, viewport: Re
           viewport,
           seed: og.seed,
           handoff: neutral as Handoff,
-        }).scene;
+        });
+        const raw = resolved.entry.module.render(resolved.ctx).scene;
+        scene = resolved.ctx.transparent ? { ...raw, background: null } : raw;
       } catch (error) {
         throw new MotionRenderError('HANDOFF_INVALID', `handoff.outgoing (${og.shotId}) cannot be rendered: ${(error as Error).message}`);
       }
@@ -179,7 +217,9 @@ export function resolveRender(registry: ShotRegistry, request: RenderRequest): R
 export function renderFrame(registry: ShotRegistry, request: RenderRequest): RenderResult {
   const resolved = resolveRender(registry, request);
   const out = resolved.entry.module.render(resolved.ctx);
-  const scene = request.transparent ? { ...out.scene, background: null } : out.scene;
+  const viewport = { ...request.viewport, safeArea: safeAreaOf(request.viewport) };
+  const unclipped = request.transparent ? { ...out.scene, background: null } : out.scene;
+  const scene = applySafeClip(unclipped, resolved.entry.module, viewport);
   return {
     shotId: resolved.entry.definition.shotId,
     shotVersion: resolved.entry.definition.version,

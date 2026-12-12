@@ -136,6 +136,8 @@ function render(ctx: ShotContext<SpeakerLowerThirdProps>) {
 
 export const speakerLowerThirdModule: ShotModule<SpeakerLowerThirdProps> = {
   shotId: 'speaker-lower-third',
+  // Overlay on a live-action plate: clip the final scene (incl. the transition's outgoing layer) to the safe rect.
+  clipToSafeArea: true,
   render,
   keyMoments: (ctx) => ({ entry: ctx.at(0.2), peak: ctx.at(0.45), freeze: ctx.lastFrame }),
 };
