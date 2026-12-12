@@ -389,8 +389,15 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
     report('提交 FFV1 导出…');
     const spec: Record<string, unknown> = { locator, startMicros: capture.startMicros, endMicros: capture.endMicros, canvasId, profile: 'ffv1' };
     if (variantId !== null) spec.variantId = variantId;
-    const started = await invoke('start_exports', { input: { expectedRevision: pin.revision, exports: [spec] } });
-    if (isRecord(started) && typeof started.revision === 'number' && started.revision !== pin.revision) {
+    const started = await invoke('start_exports', { input: { expectedRevision: pin.revision, exports: [spec] }, snapshotToken: pin.snapshotToken });
+    // Fail closed: the export session must echo the very pin it was started with, or its job proves nothing.
+    const startedRecord = isRecord(started) ? started : {};
+    const startedHash = str(startedRecord.snapshotHash);
+    const startedToken = str(startedRecord.snapshotToken);
+    if (startedHash !== pin.snapshotHash || startedToken !== pin.snapshotToken) {
+      throw new NativeQcError(startedHash === null || startedToken === null ? 'blocked' : 'fail', 'SNAPSHOT_MISMATCH', '导出会话未回显 pin 的 snapshotHash/snapshotToken');
+    }
+    if (typeof startedRecord.revision === 'number' && startedRecord.revision !== pin.revision) {
       throw new NativeQcError('fail', 'REVISION_CONFLICT', '导出会话修订与 pin 不一致');
     }
     const ids = isRecord(started) && Array.isArray(started.jobIds) ? started.jobIds : [];
