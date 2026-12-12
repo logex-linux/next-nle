@@ -251,6 +251,14 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 2. B delivers the M2 handoff and representative composites in all three orientations. After A07 integration, B exercises the final packaged WKWebView workbench and proves same-pin preview, native inspection and FFV1 export agree. C requires passing product QC with artifact hashes and reviewable subject bounds.
 3. C verifies the final integration receipt and records acceptance from the commit, artifact and CI evidence before M2 can become `done`.
 
+### Agent C M2 exit review — 2026-12-12 (`SYNC-20261212-C06`)
+
+**Status** `blocked`. Candidate `e1e74c0` passed hosted macOS CI and all 18 local checks. Its unsigned arm64 bundle was built and fingerprinted. FFV1 preserved 60/60 decoded RGBA frames. Current H.264 and HEVC pressure and product delivery fail the frozen local-window criteria. Product ROI and A/V checks remain open. The historical a02 and A06 receipts retain their original exits.
+
+1. A closes delivery fidelity and audio timing, completes the missing controls and validates a real failed export job. Keep source-matched benchmarks and all original inputs and thresholds.
+2. B collects final packaged WKWebView click-through including the same-pin Program, frame inspection and decoded export proof. The current host requires explicit authorization for `local.next-nle.desktop`. Actual click-through and screenshots remain pending.
+3. C runs the independent `sol` review on complete evidence and resolves effective P0/P1 findings before integrating on `main` or considering `v0.3.0-m2-complete`.
+
 ### Agent A
 
 - Transparent MG cache keyed by render determinants.

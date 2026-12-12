@@ -757,3 +757,56 @@ The first hosted workflow run `48815634877` failed the existing Tauri native aud
 ### Independent review disposition
 
 The read-only blind review used `magpie/codex/gpt-6.2-sol` and returned P0 1, P1 7, P2 4. The P0 is the pre-merge CI ordering. The execution now stages a candidate and holds `main` until the workflow for that tree succeeds. The P1 revisions add local-window gates, an independent color oracle, multi-point A/V timing with an equal-length drift control, case/control-character path checks, activation and binding linearization, variant-specific pins and success-job-derived audit parameters. The P2 revisions add the replay evidence, verify all 39 candidate source hashes at `b4ed39e4`, preserve old response envelopes and retain historical failure details in the board. None of the A07 implementation or product acceptance checks has run in this review.
+
+## SYNC-20261212-B-M2-HISTORICAL — Frontend integration handoff
+
+Agent C reconstructed this handoff from the original commits and their ancestry in `main`. `4db223775be731abb105598b65ebeb5d4e9a00d8` integrated the following sequence. The dates and evidence scopes in earlier records still apply.
+
+| Original commit | Delivered scope |
+|---|---|
+| `75fb9fc4d11d88dbdfc0a9cba7d6f6806989e5a7` | Desktop shell handshake, project dialog, asset import/proxy and export job UI. Main paths are `apps/desktop/src/bridge/`, the asset pipeline, native environment and shell. |
+| `cfe76a65cf62f636bec50218da18232b7ca746e7` | Determinant and RGBA work in `packages/motion-engine/src/runtime/`, plus `chapter-transition-band`, `key-data-checklist`, and `split-screen-compare` in `packages/shot-library/`. The library reached 13 shots. |
+| `c7dd00f20194a890229705d2b1ffa8eef90f1bea` | Director QC panel and evidence checks under `apps/desktop/src/qc/`, with handoff updates in `skills/vibe-motion-director/`. |
+
+All three are ancestors of `652bf0159f0216b432a78a3222ab4e28772aa069`. The three-commit source history is now recorded. The original packaged workbench exit evidence remains pending.
+
+## SYNC-20261212-A07 — Active native session and pinned render candidate
+
+The A07 branch contains `310c197dfe922a27765a741c4f008a8a08d42e4d` (native pinning and ingest), `8568c499e830dcf33e8a982bbb1affcfaa4604c7` (comparison and real fixture runner), `53d231f9dfb535ef24f2902d7744dfdd34895989` (reactivation, rebind and export drift regressions), and `f8548217298a5ca535e5d20360c4e9d48610473a` (opaque reference and probe evidence correction). The scoped candidate has `media_cache_ingest` via the existing Full RPC and active native session, case-sensitive confined provider reads, per-canvas and per-variant bindings, opt-in pin receipts, and same-snapshot frame, capture, export and audit commands. Successful pinned jobs retain the admitted spec and identity. Completed jobs release the render snapshot. The shared `1.1.0` wire contract, root lockfile, workflow and all earlier benchmark blobs are byte-identical to `652bf01`. No lint suppression was added.
+
+Focused coverage includes strict legacy/default DTO and capture forms, two-thread scoped MG rebind and complete snapshot selection, reopening the same revision under a new activation, exact-case and project-relative provider errors, and pinned job identity. The external-tools suite exercises a successful native-service FFV1 audit and rejects the same output after its bytes change. Failed-terminal admission is covered at the helper boundary. A real worker-generated FAILED job, a complete Red-before-Green receipt for every first-wave change, and native IPC interaction remain outstanding. A07 status is `CANDIDATE`, with delivery acceptance blocked below.
+
+## SYNC-20261212-B-CLOSING — Native Program and Director QC candidate
+
+Candidate commits `885218eee30e57dc31aeccc7bffb22e24ae0aa36`, `91f963d0574408956a39337d6fec5211d039343a`, and `b588ecf29b4460332fc6f03d9c5978337192fa81` add native MG preparation, Program RGBA validation and drawing, frame-grid-aware Director QC, and a same-pin FFV1 and audit path with authoritative job polling. The frontend registry and type checks are scoped to their tests. Independent native-service tests prove FFV1 export/audit behavior for controlled fixture inputs.
+
+`validate:shots` exited 0 (13 shots, 159 configurations, 187 handoff pairs, zero errors/warnings). `evidence:shots` exited 0 on `e1e74c0`, with 78/78 browser-raster configurations across three orientations and two locales and 3/3 continuity chains. Agent C checked the 234 frame hashes declared by the report and recorded SHA-256 for all 657 files under `packages/shot-library/.tmp/qc-evidence` in the candidate worktree. Separate product fixture intake rendered six alpha providers with 51 generated frames across the three canvases. The native fixture runner exported 17 frames per profile and orientation, with matching reference-frame sequences within each source. The artifact evidence covers Chromium rendering and the native Full service. Final packaged WKWebView workbench evidence remains pending.
+
+## SYNC-20261212-C06 — M2 exit adjudication
+
+**Status** `blocked`. Candidate code `e1e74c0c06cbc12c844de472df0964757bbae478` is published on `review/c06-m2-integration`. Local `main` stays at `652bf0159f0216b432a78a3222ab4e28772aa069`. The suffix is a blocked-decision record and carries no release approval or tag. Earlier a02 and A06 results, exits and waiver scope are preserved.
+
+### Hosted and local gates
+
+The exact candidate passed [hosted macOS CI](https://github.com/logex-linux/next-nle/actions/runs/48916876713). The earlier `04a4132` CI run `48915346350` failed Rust formatting. A prior local candidate failed the determinism checker. C rechecked both fixes on the final code candidate. All 18 local gate rows exited 0. They include diff checks, contract generation and validation, full Node checks, desktop build, locked unsigned arm64 bundle, both shot commands, Rust format, both strict Clippy configurations, default and external-tools locked tests (104/133 passed respectively with zero failures), release build, comparator tests (92 passed) and the oracle (13 expected outcomes confirmed). Cargo used the local offline vendored cache. `target/c06/local-gates.tsv` and `target/c06/hosted-ci.json` are compact receipts in the original workspace.
+
+### Final C05 comparison results
+
+Backend non-test blobs match the code that generated the fresh native fixtures and pressure outputs. The final comparator was replayed on those exact inputs. The standalone legacy `bench_perf` exited 1 and retained its raw `exportComparisons`, `captureQuality` and `audioAlignment` failures. An earlier replay incorrectly routed real shots through the pressure mode. The table uses corrected production classification and an independent native reference hash list. The C05 limits were frozen throughout.
+
+| Case | H.264 | HEVC |
+|---|---|---|
+| Pressure, 60 frames | Exit 1. Worst frame residual RGB MAE 2.811, outliers 11.339%. Worst window RGB MAE 9.641, outliers 78.516%. Absolute RGB MAE 7.898, expected absolute failure. | Exit 1. Worst frame residual RGB MAE 1.929, outliers 4.253%. Worst window RGB MAE 4.977, outliers 55.469%. Absolute RGB MAE 7.550, expected absolute failure. |
+| Product 16:9, 17 frames | Exit 1. Absolute RGB MAE 0.684. Worst window RGB MAE 7.826, outliers 78.906%. | Exit 1. Absolute RGB MAE 0.682. Worst window RGB MAE 5.813, outliers 40.625%. |
+| Product 9:16, 17 frames | Exit 1. Absolute RGB MAE 0.686. Worst window RGB MAE 6.299, outliers 57.813%. | Exit 1. Absolute RGB MAE 0.688. Worst window RGB MAE 4.896, outliers 33.984%. |
+| Product 1:1, 17 frames | Exit 1. Absolute RGB MAE 0.685. Worst window RGB MAE 5.089, outliers 50.391%. | Exit 1. Absolute RGB MAE 0.687. Worst window RGB MAE 4.648, outliers 37.891%. |
+
+- FFV1 golden, spooled and streaming each decoded to 60/60 matching straight RGBA frame hashes against the preserved independent render sequence, in count/order and within the actual 1 ms container tick. Product FFV1 sources matched their independent native 17/17 per orientation. The full-frame reports and receipts are `target/c06/ffv1-all60.json` and `target/c06/benchmark-summary.json` in the original workspace.
+- Wrong matrix and wrong range failed as expected at RGB MAE 6.832 and 8.073. A local block passed the full-frame check (RGB MAE 1.594), then failed 25 windows (worst outlier 100%). Equal-length middle-only audio drift failed offset with sample-count delta zero. The lag estimate for this control does not establish exact shift magnitude. Combined oracle exit 0 records expected failures and positives.
+- Pressures contain silent audio that cannot certify marker timing. Product comparisons fail the protected ROI and audio gates. The audio capture shows 408,000 versus 408,576 samples and nonzero marker offsets. The reports do not settle which AAC trim or timeline stage accounts for the difference. The A07 real low-bitrate and combined audio-pass/video-fail controls remain open. Exploratory QP=1 software profiles showed promising 16:9 results. Three-orientation production and performance validation are still required for any profile change.
+
+### Packaged workbench and independent review
+
+`npm run tauri --workspace @next-nle/desktop -- build --bundles app --ci --no-sign -- --locked` exited 0. Bundle path from the candidate worktree is `target/release/bundle/macos/next-nle.app`. Executable `Contents/MacOS/next-nle-desktop` is Mach-O arm64 with SHA-256 `e7462bc207516f5e0346888c74c9b799099277224057d0fd28eccdb57a3fb0c8`. The `--no-sign` signature check exited 1 as expected.
+
+`step-use` rejected `local.next-nle.desktop` as `APP_NOT_ALLOWED`. No acceptance screenshot or in-workbench same-pin pixel receipt exists. The pending checks are startup/titlebar, open/create, edit/undo/redo with revision events, media import/proxy, three-canvas and variant native preview, FFV1 progress and event-gap recovery, and Director QC with replayable subject bounds and actual raster/export hashes. The user requires these original artifacts before `sol` may enter independent blind review. Pi reviews found and drove fixes for native hash encoding, failed-invoke pin eviction, retained snapshots after jobs, QC time snapping and export token propagation, and comparator false outcomes. Those reviews do not constitute the independent release review.
