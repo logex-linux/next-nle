@@ -67,6 +67,12 @@ export interface ShotRenderResult {
 export interface ShotModule<P = Record<string, unknown>> {
   readonly shotId: string;
   render(ctx: ShotContext<P>): ShotRenderResult;
+  /**
+   * Internal opt-in: the shot is an overlay on a live-action plate, so the runtime clips
+   * its final scene (including the transition's transformed outgoing layer) to the canvas
+   * safe rect. Omitted / false keeps the default full-bleed behaviour.
+   */
+  readonly clipToSafeArea?: boolean;
   /** Representative frames for contact sheets (entry / action peak / final freeze). */
   keyMoments?(ctx: ShotContext<P>): KeyMoments;
 }
