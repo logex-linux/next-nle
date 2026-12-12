@@ -854,6 +854,65 @@ mod pinned_native {
     }
 
     #[test]
+    fn same_project_same_revision_reactivation_invalidates_old_session_and_pins() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (scratch, backend) = activated();
+        let first = backend.session().unwrap();
+        let first_session = first.session_id().to_owned();
+        let first_snapshot = snapshot_response(&first, pinned_input(&first_session, 3)).unwrap();
+        assert_eq!(first_snapshot["revision"], 3);
+        let old_token = first_snapshot["renderPin"]["snapshotToken"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // Saving at the live revision makes replacing the active session legal;
+        // the replacement still opens the same project at the same revision.
+        first.save("project.json", 3, None).unwrap();
+
+        let reopened = backend
+            .activate(scratch.root(), Some(tiny_project()), None, None)
+            .unwrap();
+        assert_eq!(reopened["revision"], 3);
+        let second = backend.session().unwrap();
+        assert_ne!(second.session_id(), first_session);
+
+        // The old activation id is no longer the active session, and the guard
+        // rejects it before running any caller closure.
+        let executed = AtomicBool::new(false);
+        let error = backend
+            .with_active_session(&first_session, |_| {
+                executed.store(true, Ordering::SeqCst);
+                Ok(json!(null))
+            })
+            .unwrap_err();
+        assert_eq!(error.code, "SESSION_CONFLICT");
+        assert!(!executed.load(Ordering::SeqCst));
+
+        // A pin token minted by the old activation is foreign to the new one.
+        assert_eq!(
+            second.resolve_pin(&old_token).err().unwrap().code,
+            "SESSION_CONFLICT"
+        );
+        assert_eq!(
+            snapshot_response(&second, pinned_input(&first_session, 3))
+                .unwrap_err()
+                .code,
+            "SESSION_CONFLICT"
+        );
+
+        // The replacement session remains fully usable through the same guard.
+        let ran = AtomicBool::new(false);
+        backend
+            .with_active_session(second.session_id(), |session| {
+                ran.store(true, Ordering::SeqCst);
+                Ok(json!(session.session_id()))
+            })
+            .unwrap();
+        assert!(ran.load(Ordering::SeqCst));
+    }
+
+    #[test]
     fn unknown_or_failed_export_job_is_rejected_without_touching_the_pin() {
         let (_scratch, backend) = activated();
         let session = backend.session().unwrap();
@@ -1029,6 +1088,38 @@ mod pinned_ffv1_e2e {
         .unwrap_err();
         assert_eq!(error.code, "NOT_FOUND");
         assert_eq!(session.pin_store_state().unwrap(), before);
+        assert!(session.resolve_pin(&token).is_ok());
+
+        // The audited bytes are the exported bytes: mutating the generated
+        // fixture after a successful audit must fail closed with SOURCE_CHANGED
+        // and never yield a parity success for the same admitted job.
+        use std::io::Write;
+        let export_path = session.service.root.resolve(locator).unwrap();
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&export_path)
+            .unwrap();
+        file.write_all(b"tampered-after-audit").unwrap();
+        file.sync_all().unwrap();
+        drop(file);
+        let mutated = nle_media::hash_file(&export_path).unwrap();
+        assert_ne!(mutated, bytes);
+        let tampered_options: QualityOptions = parse_input(json!({
+            "capture": {"startMicros": "0", "endMicros": "100000", "expectedRevision": 3, "thumbnailWidth": 96},
+        }))
+        .unwrap();
+        let error = audit_response(
+            &session,
+            Some(token.clone()),
+            Some(job_id),
+            AuditExplicit::from_input(&json!({})),
+            tampered_options,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "SOURCE_CHANGED");
+        assert_eq!(error.data["locator"], json!(locator));
+        assert_eq!(error.data["expectedContentHash"], json!(bytes));
+        assert_eq!(error.data["actualContentHash"], json!(mutated));
         assert!(session.resolve_pin(&token).is_ok());
     }
 }
