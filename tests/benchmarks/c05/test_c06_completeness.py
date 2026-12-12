@@ -9,6 +9,7 @@ Run:  python3 -m unittest discover -s tests/benchmarks/c05 -p 'test_*.py' -v
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -54,6 +55,35 @@ def _write_tone(path, sample_rate=48000, duration=2.0):
         fh.writeframes(bytes(data))
 
 
+def _write_reference_hashes(media, width, height, frames, path):
+    """Hash a source media independently of the golden file under test.
+
+    ``frames=None`` hashes every complete decoded frame in the source.
+    """
+    proc = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", media, "-f", "rawvideo",
+         "-pix_fmt", "rgba", "-"],
+        check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    size = width * height * 4
+    if len(proc.stdout) % size:
+        raise AssertionError("source decode ended mid-frame")
+    available = len(proc.stdout) // size
+    if frames is None:
+        frames = available
+    elif available < frames:
+        raise AssertionError(
+            "source decode has %d frames, expected %d" % (available, frames)
+        )
+    hashes = []
+    for index in range(frames):
+        chunk = proc.stdout[index * size : (index + 1) * size]
+        hashes.append("sha256:" + hashlib.sha256(chunk).hexdigest())
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"referenceFrameHashes": hashes}, fh)
+    return path
+
+
 def _build_lossless_pair(root, width=160, height=96, frames=60, fps=30):
     golden = os.path.join(root, "golden.mkv")
     candidate = os.path.join(root, "candidate.mkv")
@@ -73,6 +103,40 @@ def _build_lossless_pair(root, width=160, height=96, frames=60, fps=30):
         "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
         "-pix_fmt", "yuv420p", "-frames:v", str(frames), "-c:v", "ffv1", source420,
     ])
+    # The source reference is a plain RGBA/BGRA lossless file. It must not
+    # masquerade as the delivery signal oracle (it reports gbr/pc).
+    _run([
+        "ffmpeg", "-y", "-v", "error", "-i", source420,
+        "-vf", "format=bgra",
+        "-frames:v", str(frames), "-c:v", "ffv1", golden,
+    ])
+    _run([
+        "ffmpeg", "-y", "-v", "error", "-i", golden,
+        "-vf",
+        "scale=out_color_matrix=bt709:out_range=tv:"
+        "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
+        "-pix_fmt", "yuv420p", "-c:v", "ffv1", "-frames:v", str(frames), candidate,
+    ])
+    return golden, candidate, source420
+
+
+def _build_static_pair(root, width=32, height=32, frames=17, fps=1):
+    golden = os.path.join(root, "static-golden.mkv")
+    candidate = os.path.join(root, "static-candidate.mkv")
+    source420 = os.path.join(root, "static-source420.mkv")
+    tags = (
+        "setparams=color_primaries=bt709:color_trc=iec61966-2-1:"
+        "colorspace=bt709:range=tv:chroma_location=left"
+    )
+    _run([
+        "ffmpeg", "-y", "-v", "error",
+        "-f", "lavfi", "-i",
+        "color=c=gray:size=%dx%d:rate=%d:duration=%d" % (width, height, fps, frames),
+        "-vf",
+        "scale=out_color_matrix=bt709:out_range=tv:"
+        "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
+        "-pix_fmt", "yuv420p", "-frames:v", str(frames), "-c:v", "ffv1", source420,
+    ])
     _run([
         "ffmpeg", "-y", "-v", "error", "-i", source420,
         "-vf", "format=bgra," + tags,
@@ -85,7 +149,7 @@ def _build_lossless_pair(root, width=160, height=96, frames=60, fps=30):
         "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
         "-pix_fmt", "yuv420p", "-c:v", "ffv1", "-frames:v", str(frames), candidate,
     ])
-    return golden, candidate
+    return golden, candidate, source420
 
 
 def _check_map(result):
@@ -97,7 +161,9 @@ class ProductionCompletenessTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = c05.make_tempdir("c06-complete-")
-        cls.golden, cls.candidate = _build_lossless_pair(cls.tmp)
+        cls.golden, cls.candidate, cls.source420 = _build_lossless_pair(cls.tmp)
+        cls.reference_hashes = os.path.join(cls.tmp, "reference-hashes.json")
+        _write_reference_hashes(cls.source420, 160, 96, 60, cls.reference_hashes)
         cls.audio = os.path.join(cls.tmp, "tone.wav")
         _write_tone(cls.audio)
         cls.roi = os.path.join(cls.tmp, "roi.json")
@@ -126,6 +192,7 @@ class ProductionCompletenessTest(unittest.TestCase):
             audio_source=self.audio,
             audio_candidate=self.audio,
             pressure=True,
+            reference_hashes=self.reference_hashes,
         )
         kwargs.update(over)
         return cli.run_fixture(
@@ -228,6 +295,75 @@ class ProductionCompletenessTest(unittest.TestCase):
         self.assertTrue(check["metrics"]["fullDistinctSequence"])
         self.assertTrue(check["metrics"]["hashesIndependent"])
 
+    def test_signal_parity_uses_tagged_q420_not_rgba_source(self):
+        result = self._run()
+        checks = _check_map(result)
+        parity = checks["signal-metadata-parity"]
+        self.assertEqual(parity["status"], "pass", parity)
+        self.assertEqual(parity["metrics"]["conflicts"], [])
+        self.assertEqual(parity["metrics"]["q420Problems"], [])
+        self.assertEqual(parity["metrics"]["reference"]["matrix"], "bt709")
+        self.assertEqual(parity["metrics"]["reference"]["range"], "tv")
+        self.assertEqual(parity["metrics"]["source"]["matrix"], "gbr")
+        self.assertEqual(parity["metrics"]["source"]["range"], "pc")
+        self.assertTrue(
+            any("matrix" in problem for problem in parity["metrics"]["sourceConflicts"])
+        )
+        self.assertTrue(parity["metrics"]["sourceConflictsExpected"])
+
+    def test_reference_hash_sequence_is_required_and_checked(self):
+        result = self._run(reference_hashes=None)
+        checks = _check_map(result)
+        self.assertFalse(result["summary"]["overallPass"])
+        self.assertEqual(checks["reference-hash-sequence"]["status"], "fail")
+        self.assertIn(
+            "no independent reference-hashes",
+            " ".join(checks["reference-hash-sequence"]["metrics"]["problems"]),
+        )
+
+    def test_reference_hash_mismatch_fails_production(self):
+        bad = os.path.join(self.tmp, "bad-reference-hashes.json")
+        with open(self.reference_hashes, encoding="utf-8") as fh:
+            hashes = json.load(fh)["referenceFrameHashes"]
+        hashes[0] = "sha256:" + ("0" * 64)
+        with open(bad, "w", encoding="utf-8") as fh:
+            json.dump({"referenceFrameHashes": hashes}, fh)
+        result = self._run(reference_hashes=bad)
+        checks = _check_map(result)
+        self.assertFalse(result["summary"]["overallPass"])
+        ref = checks["reference-hash-sequence"]
+        self.assertEqual(ref["status"], "fail")
+        self.assertEqual(ref["metrics"]["hashMismatchCount"], 1)
+        self.assertFalse(ref["metrics"]["hashSequenceEqual"])
+
+    def test_product_17_duplicate_frames_use_independent_full_sequence_hashes(self):
+        tmp = c05.make_tempdir("c06-static17-")
+        try:
+            golden, candidate, source420 = _build_static_pair(tmp)
+            ref_hashes = os.path.join(tmp, "reference-hashes.json")
+            _write_reference_hashes(source420, 32, 32, 17, ref_hashes)
+            result = cli.run_fixture(
+                golden, candidate, "production", "all", "c06-static17",
+                roi_manifest=self.roi,
+                audio_source=self.audio,
+                audio_candidate=self.audio,
+                pressure=True,
+                reference_hashes=ref_hashes,
+            )
+            checks = _check_map(result)
+            self.assertTrue(result["summary"]["overallPass"], result["summary"])
+            ffv1 = checks["ffv1-rgba-full-decode"]
+            self.assertEqual(ffv1["status"], "pass")
+            self.assertEqual(ffv1["metrics"]["decodedFrames"], 17)
+            self.assertFalse(ffv1["metrics"]["fullDistinctSequence"])
+            self.assertGreater(ffv1["metrics"]["duplicateFrames"], 0)
+            ref = checks["reference-hash-sequence"]
+            self.assertEqual(ref["status"], "pass")
+            self.assertTrue(ref["metrics"]["hashSequenceEqual"])
+            self.assertEqual(ref["metrics"]["hashMismatchCount"], 0)
+        finally:
+            c05.cleanup(tmp)
+
     def test_pts_check_reports_measured_positive_tick(self):
         result = self._run()
         pts = _check_map(result)["pts-within-tick"]
@@ -273,10 +409,79 @@ class ProductionCompletenessTest(unittest.TestCase):
             roi_manifest=self.roi,
             audio_source=self.audio,
             audio_candidate=self.audio,
+            reference_hashes=self.reference_hashes,
         )
         checks = _check_map(result)
         self.assertFalse(result["summary"]["overallPass"])
         self.assertEqual(checks["ffv1-rgba-full-decode"]["status"], "fail")
+
+
+@unittest.skipUnless(have_ffmpeg(), "ffmpeg/ffprobe not available")
+class AlphaSemanticsTest(unittest.TestCase):
+    def test_translucent_reference_still_measures_opaque_delivery_alpha(self):
+        tmp = c05.make_tempdir("c06-alpha-")
+        try:
+            width, height = 32, 32
+            rgba = np.zeros((height, width, 4), dtype=np.uint8)
+            rgba[..., :3] = 200
+            rgba[..., 3] = 128  # translucent reference; R is opaque after composite
+            golden = os.path.join(tmp, "translucent-golden.mkv")
+            proc = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-v", "error", "-f", "rawvideo",
+                    "-pix_fmt", "rgba", "-s", "%dx%d" % (width, height),
+                    "-r", "1", "-i", "-", "-c:v", "ffv1", "-pix_fmt", "bgra",
+                    golden,
+                ],
+                input=rgba.tobytes(), check=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            self.assertEqual(proc.returncode, 0)
+            runner = c05.Runner()
+            base = c05.opaque_black(rgba)
+            planes = c05.make_q420(runner, [base], width, height, fps=1)
+            candidate = os.path.join(tmp, "opaque-candidate.mkv")
+            c05.encode_lossless_yuv420(
+                runner, planes, width, height, 1, candidate, tag_signal=True
+            )
+            result = cli.run_fixture(
+                golden, candidate, "historical", "all", "alpha-translucent"
+            )
+            alpha = _check_map(result)["alpha-mae-zero"]
+            self.assertEqual(alpha["status"], "pass", alpha)
+            self.assertTrue(alpha["metrics"]["alphaMeasured"])
+            self.assertEqual(alpha["metrics"]["maxAlphaMae"], 0.0)
+            self.assertEqual(alpha["metrics"]["alphaSource"], "decoded candidate RGBA")
+        finally:
+            c05.cleanup(tmp)
+
+
+class ReferenceHashLoaderTest(unittest.TestCase):
+    def test_accepts_prefixed_list_and_nested_export_result(self):
+        tmp = c05.make_tempdir("c06-hash-loader-")
+        try:
+            digest = "a" * 64
+            path = os.path.join(tmp, "hashes.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"result": {"referenceFrameHashes": ["sha256:" + digest]}}, fh)
+            hashes, problems, source = c05.load_reference_hashes(path)
+            self.assertEqual(problems, [])
+            self.assertEqual(hashes, [digest])
+            self.assertEqual(source["key"], "referenceFrameHashes")
+        finally:
+            c05.cleanup(tmp)
+
+    def test_rejects_malformed_digest(self):
+        tmp = c05.make_tempdir("c06-hash-loader-bad-")
+        try:
+            path = os.path.join(tmp, "hashes.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"referenceFrameHashes": ["not-a-hash"]}, fh)
+            hashes, problems, _ = c05.load_reference_hashes(path)
+            self.assertEqual(hashes, [])
+            self.assertTrue(problems)
+        finally:
+            c05.cleanup(tmp)
 
 
 class WindowClippingTest(unittest.TestCase):
@@ -538,6 +743,8 @@ class BFixtureProductionIntegrationTest(unittest.TestCase):
             "flags=accurate_rnd+full_chroma_int+bitexact," + tags,
             "-pix_fmt", "yuv420p", "-c:v", "ffv1", cls.candidate,
         ])
+        cls.reference_hashes = os.path.join(cls.tmp, "reference-hashes.json")
+        _write_reference_hashes(plate, 1920, 1080, None, cls.reference_hashes)
 
     @classmethod
     def tearDownClass(cls):
@@ -549,6 +756,7 @@ class BFixtureProductionIntegrationTest(unittest.TestCase):
             roi_manifest=B_MANIFEST,
             audio_source=self.tone,
             audio_candidate=self.tone,
+            reference_hashes=self.reference_hashes,
         )
         checks = _check_map(result)
         self.assertTrue(result["summary"]["overallPass"], result["summary"])
@@ -561,6 +769,7 @@ class BFixtureProductionIntegrationTest(unittest.TestCase):
             "pts-within-tick",
             "all-frames-coverage",
             "ffv1-rgba-full-decode",
+            "reference-hash-sequence",
             "semantic-roi-manifest",
             "semantic-roi-residual",
             "audio-drift",

@@ -43,12 +43,30 @@ python3 tests/benchmarks/c05/run_c05.py fixture \
     --candidate <candidate yuv420p delivery> \
     --kind historical|production \
     --frames 0,1,15,30,45,59 \
+    --reference-hashes <independent native-export reference hashes.json> \
     --label  <free-form label> \
     --result <path/to/result.json>
 ```
 
 `--frames` accepts a comma list or `all`. Keep it to a small sample until the
 engine is integrated; `all` over a 60-frame 1080p source is heavy.
+
+`--reference-hashes` is required for `--kind production`. It accepts a JSON
+list of SHA-256 frame hashes or an object with a `referenceFrameHashes` /
+`frameHashes` list (the native export receipt/log shape). The full decoded FFV1
+RGBA sequence is compared frame-by-frame with that external oracle. The golden
+file itself is never used as its own hash oracle. Duplicate frames are legal in
+real product references; 60/60 distinctness is only a stress diagnostic.
+
+Signal parity compares the candidate against the independently tagged Q420
+recipe, not against the original RGBA source (which legitimately reports
+`gbr`/`pc`). The source-vs-delivery conflicts are recorded separately and do not
+fail parity. Missing candidate tags still fail `signal-metadata`.
+
+Alpha is measured from the delivery's actual decoded RGBA alpha against 255.
+The original reference alpha is never reused as the delivery alpha; a
+translucent reference therefore does not create a false alpha failure, and an
+unmeasured alpha still fails closed.
 
 ### Thresholds are frozen
 

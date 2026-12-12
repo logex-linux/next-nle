@@ -160,7 +160,12 @@ mod helpers {
         let mut cache = cache(key);
         let salt = nle_media::digest(b"alternate-mg-view");
         cache.frame_hashes = (0..cache.frame_count)
-            .map(|n| format!("sha256:{}", nle_media::digest(format!("{salt}:{n}").as_bytes())))
+            .map(|n| {
+                format!(
+                    "sha256:{}",
+                    nle_media::digest(format!("{salt}:{n}").as_bytes())
+                )
+            })
             .collect();
         cache.relative_path = format!(".mg-cache/{}.alt.rgba", cache.key);
         cache.encoded_relative_path = format!(".mg-cache/{}.alt.mkv", cache.key);
@@ -327,22 +332,21 @@ fn concurrent_scoped_rebinds_expose_exactly_one_complete_precomputed_view() {
     let cache_json = |cache: &nle_media::mg::MgCache| serde_json::to_value(cache).unwrap();
     let cache_a_json = cache_json(&cache_a);
     let cache_alt_json = cache_json(&cache_alt);
-    let check_complete = |snapshot: &nle_media::RenderSnapshot,
-                          seen_a: &mut usize,
-                          seen_alt: &mut usize| {
-        assert_eq!(snapshot.mg.len(), 1);
-        let selected = snapshot.mg.get(CLIP).expect("selected MG binding");
-        let selected_json = cache_json(selected);
-        if selected_json == cache_a_json {
-            assert_eq!(snapshot.determinant, expected_a.determinant);
-            *seen_a += 1;
-        } else if selected_json == cache_alt_json {
-            assert_eq!(snapshot.determinant, expected_alt.determinant);
-            *seen_alt += 1;
-        } else {
-            panic!("snapshot selected a partial/foreign MG cache: {selected:?}");
-        }
-    };
+    let check_complete =
+        |snapshot: &nle_media::RenderSnapshot, seen_a: &mut usize, seen_alt: &mut usize| {
+            assert_eq!(snapshot.mg.len(), 1);
+            let selected = snapshot.mg.get(CLIP).expect("selected MG binding");
+            let selected_json = cache_json(selected);
+            if selected_json == cache_a_json {
+                assert_eq!(snapshot.determinant, expected_a.determinant);
+                *seen_a += 1;
+            } else if selected_json == cache_alt_json {
+                assert_eq!(snapshot.determinant, expected_alt.determinant);
+                *seen_alt += 1;
+            } else {
+                panic!("snapshot selected a partial/foreign MG cache: {selected:?}");
+            }
+        };
 
     let start = Barrier::new(2);
     let consumer_started = AtomicBool::new(false);

@@ -154,8 +154,8 @@ def run_oracle(tmpdir):
     # 5-6. Localized degradation: global aggregate passes, local window fails.
     w2, h2 = 256, 256
     base_rgb = c05.build_ramp(width=w2, height=h2)
-    # The reference is a real RGBA array; its alpha plane is measured, not
-    # assumed, so the frozen alpha gate is exercised on actual data.
+    # The control delivery is an actual opaque RGBA plane; its decoded alpha is
+    # measured, not assumed, so the frozen alpha gate is exercised on real data.
     ref_rgba = np.dstack(
         [base_rgb, np.full((h2, w2), 255, dtype=np.uint8)]
     )
@@ -196,7 +196,7 @@ def run_oracle(tmpdir):
                 "alphaMeasured": m["alphaMeasured"],
             },
             notes="single 32x32 block; whole-frame aggregate stays inside limits; "
-            "alpha is measured from the actual opaque RGBA reference plane",
+            "alpha is measured from the actual decoded opaque RGBA plane",
         )
     )
     checks.append(
@@ -337,7 +337,8 @@ def parse_indices(text):
 
 def run_fixture(golden, candidate, kind, indices_text, result_label,
                 roi_manifest=None, audio_source=None, audio_candidate=None,
-                audio_sample_rate=48000, pressure=False, result_path=None):
+                audio_sample_rate=48000, pressure=False, result_path=None,
+                reference_hashes=None):
     runner = c05.Runner()
     checks = []
     extra_meta = {"label": result_label, "pressure": bool(pressure)}
@@ -365,6 +366,25 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
     except (ValueError, AttributeError):
         fps_int = 60
 
+    # Explicit independent reference hashes. A production reference cannot be
+    # certified by hashing the same golden file and comparing it to itself.
+    expected_hashes = None
+    hash_problems = []
+    hash_source = {}
+    if reference_hashes:
+        expected_hashes, hash_problems, hash_source = c05.load_reference_hashes(
+            reference_hashes
+        )
+        if os.path.realpath(reference_hashes) in {
+            os.path.realpath(golden), os.path.realpath(candidate)
+        }:
+            hash_problems.append(
+                "reference-hashes file is the golden/candidate media itself; "
+                "a same-file hash is not an independent oracle"
+            )
+    elif production:
+        hash_problems = ["no independent reference-hashes file supplied"]
+
     def snapshot(extra_extra=None):
         """Write the receipt-so-far so long runs stay observable incrementally."""
         if not result_path:
@@ -389,24 +409,6 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
             notes="missing/ambiguous/incompatible signalling blocks certification",
         )
     )
-    conflicts = c05.signal_conflicts(gmeta, cmeta)
-    checks.append(
-        c05.make_check(
-            "signal-metadata-parity",
-            group="signal",
-            kind=kind,
-            expect="pass",
-            status="pass" if not conflicts else "fail",
-            metrics={
-                "reference": gmeta,
-                "candidate": cmeta,
-                "conflicts": conflicts,
-            },
-            notes="record both sources; contradictory reference/candidate "
-            "signalling blocks certification",
-        )
-    )
-
     # Frame count parity.
     count_ok = gmeta["frameCount"] == cmeta["frameCount"]
     checks.append(
@@ -462,18 +464,72 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
     # Decode reference frames as opaque-black RGB. For an FFV1 reference, hash
     # every decoded straight-RGBA frame to make the 60/60 pairing auditable.
     ref_frames = {}
-    ref_alpha = {}
     ref_hashes = []
     ffv1_full_decode = gmeta["codec"] == "ffv1" and indices is None
     for idx, frame in c05.iter_frames(runner, golden, "rgba", width, height, indices):
         rgba = frame["RGBA"]
         ref_frames[idx] = c05.opaque_black(rgba)
-        # Real decoded alpha: the delivery is opaque, so alpha MAE measures
-        # |A-255| and is never assumed to be zero.
-        ref_alpha[idx] = rgba[..., 3].copy()
         if ffv1_full_decode:
             ref_hashes.append(hashlib.sha256(rgba.tobytes()).hexdigest())
     order = sorted(ref_frames.keys())
+
+    decoded_ordered = order == list(range(gmeta["frameCount"]))
+    decoded_full = len(ref_hashes) == gmeta["frameCount"]
+    distinct_hashes = len(set(ref_hashes))
+    distinct_ok = bool(ref_hashes) and distinct_hashes == len(ref_hashes)
+    hash_mismatches = []
+    if expected_hashes is not None:
+        for index in range(min(len(ref_hashes), len(expected_hashes))):
+            if ref_hashes[index] != expected_hashes[index]:
+                hash_mismatches.append(
+                    {
+                        "frame": index,
+                        "decoded": ref_hashes[index],
+                        "expected": expected_hashes[index],
+                    }
+                )
+    hash_sequence_equal = (
+        expected_hashes is not None
+        and len(ref_hashes) == len(expected_hashes)
+        and not hash_mismatches
+    )
+    combined_decoded = (
+        hashlib.sha256("".join(ref_hashes).encode("ascii")).hexdigest()
+        if ref_hashes
+        else None
+    )
+    combined_expected = (
+        hashlib.sha256("".join(expected_hashes).encode("ascii")).hexdigest()
+        if expected_hashes
+        else None
+    )
+    hash_metrics = {
+        "decodedFrames": len(ref_hashes),
+        "frameCount": gmeta["frameCount"],
+        "ordered": decoded_ordered,
+        "distinctFrames": distinct_hashes,
+        "duplicateFrames": len(ref_hashes) - distinct_hashes,
+        "fullDistinctSequence": bool(distinct_ok),
+        "referenceHashesProvided": expected_hashes is not None,
+        "hashesIndependent": bool(
+            expected_hashes is not None and not hash_problems
+        ),
+        "referenceHashCount": len(expected_hashes) if expected_hashes is not None else None,
+        "referenceHashesSource": hash_source,
+        "referenceHashProblems": hash_problems,
+        "hashMatchCount": (
+            len(ref_hashes) - len(hash_mismatches)
+            if expected_hashes is not None and len(ref_hashes) == len(expected_hashes)
+            else 0
+        ),
+        "hashMismatchCount": len(hash_mismatches),
+        "hashSequenceEqual": bool(hash_sequence_equal),
+        "mismatches": hash_mismatches[:8],
+        "firstHash": ref_hashes[0] if ref_hashes else None,
+        "lastHash": ref_hashes[-1] if ref_hashes else None,
+        "combinedHash": combined_decoded,
+        "combinedExpectedHash": combined_expected,
+    }
 
     if production and gmeta["codec"] != "ffv1":
         checks.append(
@@ -483,24 +539,28 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
                 kind="production",
                 expect="pass",
                 status="fail",
-                metrics={"referenceCodec": gmeta["codec"]},
+                metrics={"referenceCodec": gmeta["codec"], **hash_metrics},
                 notes="production reference must be lossless FFV1 so the "
-                "60/60 straight-RGBA pairing can be certified",
+                "full straight-RGBA sequence can be certified",
             )
         )
     elif ffv1_full_decode:
-        distinct_hashes = len(set(ref_hashes))
-        distinct_ok = bool(ref_hashes) and distinct_hashes == len(ref_hashes)
-        ffv1_ok = (
-            len(ref_hashes) == gmeta["frameCount"]
-            and order == list(range(gmeta["frameCount"]))
-            and distinct_ok
-        )
-        combined = (
-            hashlib.sha256("".join(ref_hashes).encode("ascii")).hexdigest()
-            if ref_hashes
-            else None
-        )
+        # Decode proof only. A production reference additionally needs an
+        # explicit independent hash sequence; duplicates are legal for real
+        # 17-frame products and are not by themselves a failure.
+        if expected_hashes is not None:
+            ffv1_ok = decoded_full and decoded_ordered and hash_sequence_equal
+            ffv1_notes = (
+                "all FFV1 frames decoded as straight RGBA and the full sequence "
+                "matches the explicit independent reference hashes"
+            )
+        else:
+            ffv1_ok = decoded_full and decoded_ordered and not production
+            ffv1_notes = (
+                "all FFV1 frames decoded as straight RGBA; 60/60 distinctness "
+                "is a stress diagnostic, not a product hash oracle. Production "
+                "requires explicit independent reference hashes."
+            )
         checks.append(
             c05.make_check(
                 "ffv1-rgba-full-decode",
@@ -508,22 +568,51 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
                 kind=kind,
                 expect="pass",
                 status="pass" if ffv1_ok else "fail",
+                metrics=hash_metrics,
+                command="ffmpeg -v error -i %s -f rawvideo -pix_fmt rgba -" % golden,
+                notes=ffv1_notes,
+            )
+        )
+
+    if production or expected_hashes is not None:
+        hash_ok = (
+            bool(expected_hashes is not None)
+            and not hash_problems
+            and decoded_full
+            and decoded_ordered
+            and hash_sequence_equal
+        )
+        checks.append(
+            c05.make_check(
+                "reference-hash-sequence",
+                group="lossless",
+                kind="production" if production else "historical",
+                expect="pass",
+                status="pass" if hash_ok else "fail",
                 metrics={
+                    "source": reference_hashes,
+                    "sourceInfo": hash_source,
+                    "problems": hash_problems,
+                    "expectedFrames": len(expected_hashes) if expected_hashes is not None else None,
                     "decodedFrames": len(ref_hashes),
                     "frameCount": gmeta["frameCount"],
-                    "ordered": order == list(range(gmeta["frameCount"])),
-                    "distinctFrames": distinct_hashes,
-                    "duplicateFrames": len(ref_hashes) - distinct_hashes,
-                    "fullDistinctSequence": bool(distinct_ok),
-                    "hashesIndependent": True,
-                    "firstHash": ref_hashes[0] if ref_hashes else None,
-                    "lastHash": ref_hashes[-1] if ref_hashes else None,
-                    "combinedHash": combined,
+                    "hashMatchCount": hash_metrics["hashMatchCount"],
+                    "hashMismatchCount": len(hash_mismatches),
+                    "hashSequenceEqual": bool(hash_sequence_equal),
+                    "mismatches": hash_mismatches[:8],
+                    "combinedDecodedHash": combined_decoded,
+                    "combinedExpectedHash": combined_expected,
+                    "sameFileAsReference": bool(
+                        reference_hashes
+                        and os.path.realpath(reference_hashes) == os.path.realpath(golden)
+                    ),
+                    "sameFileAsCandidate": bool(
+                        reference_hashes
+                        and os.path.realpath(reference_hashes) == os.path.realpath(candidate)
+                    ),
                 },
-                command="ffmpeg -v error -i %s -f rawvideo -pix_fmt rgba -" % golden,
-                notes="all FFV1 frames decoded as straight RGBA, hashed "
-                "independently of the metric path, and required to form a full "
-                "distinct ordered sequence",
+                notes="full decoded FFV1 RGBA sequence compared against an "
+                "explicit independent native-export reference hash sequence",
             )
         )
 
@@ -553,7 +642,9 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
     rgb_list = [ref_frames[i] for i in order]
     q_planes = c05.make_q420(runner, rgb_list, width, height, fps=fps_int)
     q_lossless = os.path.join(c05.make_tempdir("c05-q-"), "q420.mkv")
-    c05.encode_lossless_yuv420(runner, q_planes, width, height, fps_int, q_lossless)
+    c05.encode_lossless_yuv420(
+        runner, q_planes, width, height, fps_int, q_lossless, tag_signal=True
+    )
     q_decoded = [p for _, p in c05.iter_frames(runner, q_lossless, "yuv420p", width, height)]
     byte_equal = all(
         all(np.array_equal(q_planes[i][k], q_decoded[i][k]) for k in ("Y", "U", "V"))
@@ -570,6 +661,38 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
             notes="lossless FFV1 reference planes must decode byte-identical",
         )
     )
+    # Signal parity is measured against the independently tagged Q420 recipe,
+    # not against the original RGBA source (which is legitimately gbr/pc).
+    qmeta = c05.probe_video(runner, q_lossless)
+    q_sig_ok, q_sig_problems = c05.validate_signal(qmeta)
+    q_conflicts = c05.signal_conflicts(qmeta, cmeta)
+    source_conflicts = c05.signal_conflicts(gmeta, cmeta)
+    parity_ok = q_sig_ok and not q_conflicts
+    checks.append(
+        c05.make_check(
+            "signal-metadata-parity",
+            group="signal",
+            kind=kind,
+            expect="pass",
+            status="pass" if parity_ok else "fail",
+            metrics={
+                "reference": qmeta,
+                "candidate": cmeta,
+                "source": gmeta,
+                "q420Problems": q_sig_problems,
+                "conflicts": q_conflicts,
+                "sourceConflicts": source_conflicts,
+                "sourceConflictsExpected": bool(
+                    source_conflicts
+                    and (gmeta.get("pixFmt") != "yuv420p"
+                         or c05._matrix_key(gmeta.get("matrix")) == "gbr")
+                ),
+            },
+            notes="candidate signalling is compared with the independently "
+            "tagged Q420 recipe; the RGBA source gbr/pc tags are recorded "
+            "separately and are not a delivery parity oracle",
+        )
+    )
     q_by_idx = {idx: q_decoded[k] for k, idx in enumerate(order)}
     snapshot({"decodedFrames": len(order)})
 
@@ -577,6 +700,12 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
     d_by_idx = {}
     for idx, frame in c05.iter_frames(runner, candidate, "yuv420p", width, height, indices):
         d_by_idx[idx] = frame
+    # Measure the delivery's actual decoded RGBA alpha. The reference R is
+    # opaque after black-compositing, so alpha MAE is |D_alpha - 255|. Never
+    # reuse the original (possibly translucent) reference alpha here.
+    d_alpha_by_idx = {}
+    for idx, frame in c05.iter_frames(runner, candidate, "rgba", width, height, indices):
+        d_alpha_by_idx[idx] = frame["RGBA"][..., 3].copy()
     if sorted(d_by_idx.keys()) != order:
         checks.append(
             c05.make_check(
@@ -650,7 +779,7 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
             ref_frames[idx],
             matrix=matrix,
             range_=range_,
-            alpha=ref_alpha[idx],
+            alpha=d_alpha_by_idx.get(idx),
         )
         win = c05.window_metrics(m["_dy"], m["_drgb"])
         pub = c05.public_metrics(m)
@@ -747,8 +876,12 @@ def run_fixture(golden, candidate, kind, indices_text, result_label,
                      if f["alphaOpaqueFraction"] is not None),
                     default=None,
                 ),
+                "alphaSource": "decoded candidate RGBA",
+                "referenceCompositeAlpha": 255,
+                "candidateAlphaDecodedFrames": len(d_alpha_by_idx),
             },
-            notes="alpha MAE measured from decoded RGBA (|A-255|), not assumed",
+            notes="alpha MAE measured from the delivery's actual decoded RGBA "
+            "alpha (|D_alpha-255|), not from the original translucent reference",
         )
     )
     win_ok = (
@@ -984,6 +1117,9 @@ def main(argv=None):
     p_fix.add_argument("--frames", default="0,1,15,30,45,59",
                        help="comma frame indices or 'all'; production always decodes all")
     p_fix.add_argument("--label", default=None, help="free-form label for the receipt")
+    p_fix.add_argument("--reference-hashes", default=None,
+                       help="explicit independent JSON reference frame hash "
+                            "sequence (required for production)")
     p_fix.add_argument("--roi-manifest", default=None,
                        help="predeclared semantic ROI manifest (required for production)")
     p_fix.add_argument("--audio-source", default=None,
@@ -1012,6 +1148,7 @@ def main(argv=None):
                 audio_sample_rate=args.audio_sample_rate,
                 pressure=args.pressure,
                 result_path=args.result,
+                reference_hashes=args.reference_hashes,
             )
         except ValueError as exc:
             parser.error(str(exc))

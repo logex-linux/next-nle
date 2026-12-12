@@ -34,6 +34,7 @@ Thresholds are frozen. Do not tune them per fixture.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -352,6 +353,74 @@ def parse_rational(text):
             return float(text)
         except (TypeError, ValueError):
             return None
+
+
+def _normalise_frame_hash(value):
+    """Return a bare lowercase SHA-256 hex digest, or ``None`` if malformed."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lower()
+    if text.startswith("sha256:"):
+        text = text[7:]
+    if len(text) != 64 or any(c not in "0123456789abcdef" for c in text):
+        return None
+    return text
+
+
+def _find_reference_hash_list(data):
+    if isinstance(data, list):
+        return data, "list"
+    if isinstance(data, dict):
+        for key in ("referenceFrameHashes", "frameHashes", "reference_hashes"):
+            if isinstance(data.get(key), list):
+                return data[key], key
+        for key in ("result", "response", "receipt", "export", "data"):
+            if key in data and isinstance(data[key], (dict, list)):
+                found = _find_reference_hash_list(data[key])
+                if found is not None:
+                    return found
+    return None
+
+
+def load_reference_hashes(path):
+    """Load an explicit, independent per-frame reference hash sequence.
+
+    Accepted shapes are a JSON list of SHA-256 strings, or a JSON object with
+    a ``referenceFrameHashes``/``frameHashes`` list (including a nested native
+    export result). Hashes may carry a ``sha256:`` prefix. The file is an
+    external oracle; it must not be the golden/candidate media itself.
+
+    Returns ``(hashes, problems, source)``.
+    """
+    if not path:
+        return [], ["no reference-hashes file supplied"], {}
+    try:
+        with open(path, "rb") as fh:
+            raw_bytes = fh.read()
+        data = json.loads(raw_bytes.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return [], ["cannot read reference-hashes JSON: %s" % exc], {"path": path}
+    found = _find_reference_hash_list(data)
+    if found is None:
+        return [], [
+            "reference-hashes JSON has no referenceFrameHashes/frameHashes list"
+        ], {"path": path}
+    raw_hashes, key = found
+    hashes = []
+    problems = []
+    for index, value in enumerate(raw_hashes):
+        digest = _normalise_frame_hash(value)
+        if digest is None:
+            problems.append("reference hash %d is not a SHA-256 digest: %r" % (index, value))
+        else:
+            hashes.append(digest)
+    source = {
+        "path": path,
+        "key": key,
+        "sha256": "sha256:" + hashlib.sha256(raw_bytes).hexdigest(),
+        "count": len(hashes),
+    }
+    return hashes, problems, source
 
 
 def probe_frame_times(runner, path):
@@ -774,9 +843,11 @@ def load_roi_manifest(path, width, height, frame_count=None):
 def frame_metrics(q, d, r_rgb, matrix="bt709", range_="tv", alpha=None):
     """Paired Q420-vs-D420 residual plus absolute D_RGB-vs-R diagnostics.
 
-    ``alpha`` must be the reference frame's decoded 8-bit alpha plane. Alpha
-    MAE is measured as ``mean(|A - 255|)`` because the delivery is opaque; an
-    unmeasured alpha (``None``) fails the alpha gate instead of assuming pass.
+    ``alpha`` must be the delivery's actual decoded 8-bit alpha plane. Alpha
+    MAE is measured as ``mean(|A - 255|)`` because the delivery is opaque after
+    black-compositing the reference; an unmeasured alpha (``None``) fails the
+    alpha gate instead of assuming pass. Never pass the original translucent
+    reference RGBA alpha here: ``R`` is opaque by construction.
     """
     q_rgb = planes_to_rgb(q, matrix=matrix, range_=range_, subsampled=True)
     d_rgb = planes_to_rgb(d, matrix=matrix, range_=range_, subsampled=True)
@@ -1151,7 +1222,15 @@ def make_q420(runner, rgb_frames, width, height, fps=60):
     return frames
 
 
-def encode_lossless_yuv420(runner, planes, width, height, fps, path):
+def encode_lossless_yuv420(runner, planes, width, height, fps, path,
+                           tag_signal=False):
+    """Store raw 4:2:0 planes losslessly as FFV1.
+
+    ``tag_signal`` attaches the independent reference recipe tags
+    (BT.709 matrix/primaries, sRGB transfer, limited range, left chroma). The
+    tags do not alter the raw planes; they make Q420 a signal-metadata oracle
+    that is independent of the original RGBA source container.
+    """
     raw = b"".join(
         b"".join(
             [
@@ -1177,13 +1256,20 @@ def encode_lossless_yuv420(runner, planes, width, height, fps, path):
         str(fps),
         "-i",
         "-",
-        "-c:v",
-        "ffv1",
-        "-pix_fmt",
-        "yuv420p",
-        path,
     ]
-    runner.check(argv, stdin=raw, label="lossless:q420-ffv1")
+    if tag_signal:
+        argv.extend([
+            "-vf",
+            "setparams=color_primaries=bt709:color_trc=iec61966-2-1:"
+            "colorspace=bt709:range=tv:chroma_location=left",
+            "-color_range",
+            "tv",
+        ])
+    argv.extend(["-c:v", "ffv1", "-pix_fmt", "yuv420p", path])
+    runner.check(
+        argv, stdin=raw,
+        label="lossless:q420-ffv1" + ("-tagged" if tag_signal else ""),
+    )
     return path
 
 
