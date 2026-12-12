@@ -237,7 +237,13 @@ function exportGridTime(clip: MgClip, startMicros: string, timeMicros: string, p
 /** A fresh `exports/*.mkv` locator: valid, project-relative and never reused. */
 function exportLocator(clip: MgClip, revision: number): string {
   const slug = clip.id.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 48) || 'clip';
-  const suffix = (globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`).slice(0, 8);
+  // Fail closed: no entropy source, no export. The native frame hash already
+  // needs a secure context (`crypto.subtle`), so `randomUUID` is available in
+  // every environment that can reach this path — a silent fallback would risk
+  // reusing a locator and overwriting an existing export.
+  const uuid = globalThis.crypto?.randomUUID?.();
+  if (!uuid) throw new NativeQcError('blocked', 'CRYPTO_UNAVAILABLE', '当前环境缺少 crypto.randomUUID，无法生成唯一的导出路径');
+  const suffix = uuid.replace(/-/g, '').slice(0, 8);
   const locator = `exports/${slug}-r${revision}-${suffix}.mkv`;
   if (!EXPORT_LOCATOR.test(locator) || !SAFE_LOCATOR.test(locator)) throw new NativeQcError('fail', 'VALIDATION_FAILED', `导出路径非法：${locator}`);
   return locator;
@@ -291,7 +297,14 @@ async function waitForJob(jobId: string, report: (text: string) => void): Promis
   } catch {
     // No event channel in this environment: polling alone still decides.
   }
-  const deadline = Date.now() + JOB_TIMEOUT_MS;
+  // The deadline is a timer, not a sampled clock: it is monotonic by
+  // construction and cannot be moved by a wall-clock jump. It only decides when
+  // to give up; `job_status` stays the sole authority on the job's state.
+  let timedOut = false;
+  const deadlineTimer = setTimeout(() => {
+    timedOut = true;
+    wake?.();
+  }, JOB_TIMEOUT_MS);
   try {
     for (;;) {
       let status: JobProgress;
@@ -305,7 +318,7 @@ async function waitForJob(jobId: string, report: (text: string) => void): Promis
       if (!isRecord(status)) throw new NativeQcError('blocked', 'JOB_UNAVAILABLE', 'job_status 未返回对象');
       report(describeJob(status));
       if (isTerminal(status)) return status;
-      if (Date.now() > deadline) throw new NativeQcError('blocked', 'JOB_TIMEOUT', 'FFV1 导出超时，未取得可核对的输出');
+      if (timedOut) throw new NativeQcError('blocked', 'JOB_TIMEOUT', 'FFV1 导出超时，未取得可核对的输出');
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, JOB_POLL_MS);
         wake = () => {
@@ -316,6 +329,7 @@ async function waitForJob(jobId: string, report: (text: string) => void): Promis
       wake = null;
     }
   } finally {
+    clearTimeout(deadlineTimer);
     unlisten?.();
   }
 }
