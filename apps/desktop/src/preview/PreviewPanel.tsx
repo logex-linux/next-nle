@@ -7,6 +7,7 @@ import { app, persistUi, playhead, useStore } from '../state/store';
 import { frameAt, frameStart, snapToFrame, timecode } from '../timeline/geometry';
 import { compose, previewVariant, projectDuration } from './composition';
 import { MotionFrame } from './MotionFrame';
+import { NativeProgramFrame, type NativeProgramStatus } from './NativeProgramFrame';
 import { TransitionStrip } from './TransitionStrip';
 
 /** Advance the playhead from rAF timestamps (no wall-clock reads in the app). */
@@ -95,12 +96,16 @@ export function PreviewPanel() {
   const view = useStore(app, (s) => s.view);
   const selection = useStore(app, (s) => s.selection);
   const qcHighlight = useStore(app, (s) => s.qcHighlight);
+  /** True only inside the Tauri shell with the native bridge (never `?bridge=mock`). */
+  const native = useStore(app, (s) => s.native);
   const micros = useStore(playhead, (p) => p.micros);
   const playing = useStore(playhead, (p) => p.playing);
   const stageRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 640, h: 360 });
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [nativeStatus, setNativeStatus] = useState<NativeProgramStatus | null>(null);
   const onError = useCallback((m: string | null) => setRenderError(m), []);
+  const onNativeStatus = useCallback((s: NativeProgramStatus) => setNativeStatus(s), []);
   const { project, error: variantError } = useMemo(() => (rawProject ? previewVariant(rawProject, variantId) : { project: null, error: null }), [rawProject, variantId]);
   usePlayback(rawProject);
 
@@ -137,6 +142,16 @@ export function PreviewPanel() {
         {variantError && <span className="viewer-warn">{variantError}</span>}
         {renderError && <span className="viewer-warn" title={renderError}>MG render error</span>}
         <span className="viewer-spacer" />
+        {native ? (
+          <span className="viewer-meta tnum" data-preview-source="native" title={nativeStatus?.message ?? '原生 pin 渲染（无 SVG 代理）'}>
+            原生 · {nativeStatus?.phase === 'ready' ? `pin r${nativeStatus.revision}` : nativeStatus?.phase === 'error' ? (nativeStatus.code ?? 'error') : 'pin…'}
+            {nativeStatus?.snapshotHash ? ` · ${nativeStatus.snapshotHash.slice(0, 12)}` : ''}
+          </span>
+        ) : (
+          <span className="viewer-meta" data-preview-source="browser" title="独立浏览器预览：SVG 代理与共享 MG 渲染，不经过原生 pin">
+            浏览器预览（代理）
+          </span>
+        )}
         <IconButton icon="safe" label="Safe area" active={view.safeArea} onClick={() => app.set((s) => ({ ...s, view: { ...s.view, safeArea: !s.view.safeArea } }))} />
         <IconButton icon="grid" label="Thirds grid" active={view.grid} onClick={() => app.set((s) => ({ ...s, view: { ...s.view, grid: !s.view.grid } }))} />
         <IconButton
@@ -150,19 +165,26 @@ export function PreviewPanel() {
         />
       </div>
       <div ref={stageRef} className="viewer-stage">
-        <div className="frame" style={{ width: fw, height: fh }}>
-          {comp.footage ? (
-            <ProxyPlate name={comp.footage.clip.name} sourceMicros={comp.footage.sourceMicros} subject={comp.subject} width={cw} height={ch} />
+        <div className="frame" style={{ width: fw, height: fh }} data-preview-source={native ? 'native' : 'browser'}>
+          {native ? (
+            /* Native: the pinned RGBA frame is the whole picture. No SVG proxy plate, no MG layers, no DOM caption. */
+            <NativeProgramFrame projectId={project.id} revision={project.revision} canvasId={comp.canvas.id} variantId={variantId} timeMicros={frameMicros} onStatus={onNativeStatus} />
           ) : (
-            <div className="frame-black" />
-          )}
-          {comp.mg.map((layer) => (
-            <MotionFrame key={layer.clip.id} request={layer.request} className={layer.clip.id === selection ? 'is-selected' : undefined} onError={onError} />
-          ))}
-          {comp.subtitle && comp.subtitle.text && (
-            <div className="caption" style={{ bottom: `${(comp.canvas.safeArea.bottom * 100).toFixed(2)}%`, fontSize: captionSize, maxWidth: `${(1 - comp.canvas.safeArea.left - comp.canvas.safeArea.right) * 100}%` }}>
-              <span>{comp.subtitle.text}</span>
-            </div>
+            <>
+              {comp.footage ? (
+                <ProxyPlate name={comp.footage.clip.name} sourceMicros={comp.footage.sourceMicros} subject={comp.subject} width={cw} height={ch} />
+              ) : (
+                <div className="frame-black" />
+              )}
+              {comp.mg.map((layer) => (
+                <MotionFrame key={layer.clip.id} request={layer.request} className={layer.clip.id === selection ? 'is-selected' : undefined} onError={onError} />
+              ))}
+              {comp.subtitle && comp.subtitle.text && (
+                <div className="caption" style={{ bottom: `${(comp.canvas.safeArea.bottom * 100).toFixed(2)}%`, fontSize: captionSize, maxWidth: `${(1 - comp.canvas.safeArea.left - comp.canvas.safeArea.right) * 100}%` }}>
+                  <span>{comp.subtitle.text}</span>
+                </div>
+              )}
+            </>
           )}
           {view.safeArea && (
             <div className="guide-safe" style={{ left: `${(safe.x / cw) * 100}%`, top: `${(safe.y / ch) * 100}%`, width: `${(safe.width / cw) * 100}%`, height: `${(safe.height / ch) * 100}%` }} />
@@ -188,7 +210,7 @@ export function PreviewPanel() {
           )}
         </div>
       </div>
-      {view.transition && <TransitionStrip />}
+      {view.transition && !native && <TransitionStrip />}
       <Transport project={project} micros={micros} duration={duration} playing={playing} />
     </section>
   );

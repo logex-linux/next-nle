@@ -15,6 +15,7 @@ import { timecode } from '../timeline/geometry';
 import { mgRequest } from '../preview/composition';
 import { MotionFrame } from '../preview/MotionFrame';
 import { runDirectorAudit, type DirectorAudit, type DirectorFinding, type Orientation } from './audit';
+import { NativeQc } from './NativeQc';
 
 const CATEGORY_LABEL: Record<string, string> = {
   safe_area: '安全区',
@@ -27,7 +28,7 @@ const CATEGORY_LABEL: Record<string, string> = {
 
 const THUMB_FRAMES = 3;
 
-export function DirectorQcPanel({ project, clip }: { project: Project; clip: MgClip }) {
+function DirectorQcPanelInner({ project, clip }: { project: Project; clip: MgClip }) {
   const aspect = useStore(app, (s) => s.aspect) as Orientation;
   const micros = useStore(playhead, (p) => p.micros);
   const pending = useStore(app, (s) => s.pendingCommands);
@@ -155,4 +156,15 @@ export function DirectorQcPanel({ project, clip }: { project: Project; clip: MgC
       </div>
     </section>
   );
+}
+
+/**
+ * Entry point. In the native shell the verdict can only come from the pinned
+ * native snapshot, so the SVG audit is replaced by `NativeQc`; there is no
+ * fallback to it. The original panel is still rendered for the browser
+ * preview, where no native proof can exist.
+ */
+export function DirectorQcPanel({ project, clip }: { project: Project; clip: MgClip }) {
+  const native = useStore(app, (s) => s.native);
+  return native ? <NativeQc project={project} clip={clip} /> : <DirectorQcPanelInner project={project} clip={clip} />;
 }
