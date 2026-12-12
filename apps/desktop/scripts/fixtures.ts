@@ -472,6 +472,16 @@ function buildProject(fx: OrientationFixture, geometry: SubjectGeometry, totalSe
     const def = getLibraryShot(shotId)!.definition;
     const seconds = Number(def.renderHints.defaultDurationMicros) / 1e6;
     const request = sampleRequest(shotId, fx.orientation, LOCALE, { fps: FPS, seed: 700, handoff });
+    const props = sampleProps(shotId, LOCALE);
+    // The authored callout annotates this fixture's real pre-declared subject box
+    // — `subjectGeometry(fx).box`, the exact normalized box drawn into the plate
+    // and declared as prebenchmark `subjectBox` — instead of the library sample
+    // box. The ROI itself is untouched; only the shot's `target` prop changes.
+    if (shotId === 'aroll-smart-callout') props.target = geometry.box;
+    // One props object for both the stored native clip and the request that
+    // produces the handoff chain, so the provider renderer (which rebuilds its
+    // request from the stored clip) renders exactly the authored params.
+    request.props = props;
     mgTrack.clips.push({
       type: 'mg',
       id: uid(0x55555555),
@@ -480,7 +490,7 @@ function buildProject(fx: OrientationFixture, geometry: SubjectGeometry, totalSe
       durationMicros: micros(seconds),
       shotId,
       seed: request.seed,
-      props: sampleProps(shotId, LOCALE),
+      props,
       handoff: request.handoff,
     } satisfies MgClip);
     handoff = shotHandoffOut(request);
