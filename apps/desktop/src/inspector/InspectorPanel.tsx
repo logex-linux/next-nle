@@ -25,6 +25,7 @@ import {
 } from './clip-model';
 import { ControlField } from './ControlField';
 import { HandoffDebugger } from './HandoffDebugger';
+import { NativeMgIngest } from './NativeMgIngest';
 import { DirectorQcPanel } from '../qc/DirectorQcPanel';
 import { fieldsFor } from './schema-controls';
 
@@ -290,6 +291,7 @@ function MgSections({ project, clip }: { project: Project; clip: MgClip }) {
       </Section>
 
       <DirectorQcPanel project={project} clip={clip} />
+      <NativeMgIngest project={project} clip={clip} />
     </>
   );
 }
