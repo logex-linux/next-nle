@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { MOCK_INBOX, MockBridge } from '../src/bridge/mock-bridge';
+import { NO_CAPABILITIES, type EditorBridge, type ProxyReceipt } from '../src/bridge/types';
 import { buildDemoProject } from '../src/mock/demo-project';
 import { kindForLocator, newTask, planReconnect, playbackCompatibility, runImport, validateLocator, verifyAssets, type AssetTask } from '../src/state/asset-pipeline';
 import { ids } from './helpers/native-double';
@@ -96,6 +97,71 @@ describe('asset import pipeline', () => {
     h.stop();
     assert.equal(again.stage, 'failed');
     assert.equal(again.error?.code, 'VALIDATION_FAILED');
+  });
+});
+
+/** Minimal native-shaped bridge: the receipt is whatever the test hands back. */
+function nativeReceiptBridge(receipt: unknown): EditorBridge {
+  const project = buildDemoProject();
+  const probe = MOCK_INBOX['media/inbox/screen-capture.mkv']!.probe;
+  const asset = { id: '12345678-0000-4000-8000-000000000001', kind: 'footage' as const, relativePath: 'media/inbox/screen-capture.mkv', contentHash: `sha256:${'1'.repeat(64)}`, probe };
+  const status = {
+    kind: 'tauri' as const,
+    state: 'connected' as const,
+    contractVersion: '1.1.0',
+    serverVersion: 'tauri-native',
+    revision: 1,
+    message: null,
+    capabilities: { ...NO_CAPABILITIES, mediaImport: true, proxyPrepare: true },
+    applied: 1,
+  };
+  return {
+    kind: 'tauri',
+    connect: async () => status,
+    status: () => status,
+    subscribe: () => () => {},
+    getProject: async () => project,
+    apply: async () => ({ ok: true, revision: 1, project }),
+    probeMedia: async (locator: string) => ({ relativePath: locator, contentHash: asset.contentHash, probe, probeBackend: 'ffprobe' }),
+    importAsset: async () => ({ asset, probeBackend: 'ffprobe', revision: 1, project }),
+    prepareProxy: async () => receipt as ProxyReceipt,
+  };
+}
+
+describe('asset import pipeline · proxy receipt (C06)', () => {
+  const run = (receipt: unknown) => {
+    const newId = ids();
+    return runImport(newTask(newId(), 'media/inbox/screen-capture.mkv'), { bridge: nativeReceiptBridge(receipt), newId, revision: () => 0, update: () => {} });
+  };
+
+  it('reports the actual project-relative artifact and only then becomes ready', async () => {
+    const task = await run({ relativePath: '.proxies/abc123.mp4', contentHash: `sha256:${'2'.repeat(64)}`, encoder: 'h264_videotoolbox', fallbacks: [] });
+    assert.equal(task.stage, 'ready');
+    assert.deepEqual(task.proxy, { relativePath: '.proxies/abc123.mp4', contentHash: `sha256:${'2'.repeat(64)}`, encoder: 'h264_videotoolbox' });
+    assert.equal(task.message.includes('.proxies/abc123.mp4'), true);
+  });
+
+  it('is never ready without a valid project-relative receipt', async () => {
+    for (const receipt of [
+      { relativePath: '/tmp/evil.mp4', contentHash: `sha256:${'2'.repeat(64)}`, encoder: 'x', fallbacks: [] },
+      { relativePath: '../escape.mp4', contentHash: `sha256:${'2'.repeat(64)}`, encoder: 'x', fallbacks: [] },
+      { relativePath: 'media/inbox/screen-capture.mkv', contentHash: `sha256:${'2'.repeat(64)}`, encoder: 'x', fallbacks: [] },
+      { relativePath: '.proxies/abc.mp4', encoder: 'x', fallbacks: [] },
+      {},
+    ]) {
+      const task = await run(receipt);
+      assert.equal(task.stage, 'needs-proxy', JSON.stringify(receipt));
+      assert.equal(task.proxy, undefined);
+      assert.equal(task.error?.code, 'PROXY_RECEIPT_INVALID');
+    }
+  });
+
+  it('keeps the mock receipt compatible', async () => {
+    const h = harness();
+    const task = await h.run('media/inbox/screen-capture.mkv');
+    h.stop();
+    assert.equal(task.stage, 'ready');
+    assert.match(task.proxy?.relativePath ?? '', /^\.proxies\//);
   });
 });
 

@@ -24,6 +24,7 @@ import type {
   Job,
   MediaProbeReceipt,
   ProxyProgress,
+  ProxyReceipt,
 } from './types';
 
 type Probe = MediaProbeReceipt['probe'];
@@ -325,14 +326,14 @@ export class MockBridge implements EditorBridge {
   }
 
   /** Simulated two-phase proxy (transcode → proxy) advanced by `tick`. */
-  prepareProxy(locator: string, onProgress: (p: ProxyProgress) => void): Promise<{ relativePath: string }> {
+  prepareProxy(locator: string, onProgress: (p: ProxyProgress) => void): Promise<ProxyReceipt> {
     if (!this.volume[locator]) return Promise.reject({ code: 'IO_ERROR', message: 'No such file or directory (os error 2)', data: {} });
     return new Promise((resolve) => {
       this.proxies.push({ locator, step: 0, onProgress, resolve });
     });
   }
 
-  private proxies: Array<{ locator: string; step: number; onProgress: (p: ProxyProgress) => void; resolve: (v: { relativePath: string }) => void }> = [];
+  private proxies: Array<{ locator: string; step: number; onProgress: (p: ProxyProgress) => void; resolve: (v: ProxyReceipt) => void }> = [];
 
   status(): BridgeStatus {
     return {
@@ -344,6 +345,8 @@ export class MockBridge implements EditorBridge {
       message: 'In-process mock backend (contract semantics, no media I/O)',
       capabilities: { mediaImport: true, proxyPrepare: true, jobs: true, renderFrame: false, motionCapture: false, qualityAudit: false, projectFiles: false },
       applied: this.applied,
+      // The mock has no native event stream; the receipt is a native-only concept.
+      lastRevision: null,
     };
   }
 
@@ -477,7 +480,8 @@ export class MockBridge implements EditorBridge {
       proxy.onProgress({ phase, progress: Math.min(1, proxy.step / STEPS) });
       if (proxy.step >= STEPS) {
         this.proxies.shift();
-        proxy.resolve({ relativePath: `.proxies/${proxy.locator.replace(/\.[^.]+$/, '')}.proxy.mov` });
+        const relativePath = `.proxies/${proxy.locator.replace(/\.[^.]+$/, '')}.proxy.mov`;
+        proxy.resolve({ relativePath, contentHash: hashOf(relativePath), encoder: 'mock-simulated', fallbacks: [] });
       }
     }
     const active = this.jobList.find((j) => j.state === 'running') ?? this.jobList.find((j) => j.state === 'queued');

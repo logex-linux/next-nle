@@ -800,15 +800,14 @@ impl Ffmpeg {
         let input = root.resolve(locator)?;
         let hash = hash_file(&input)?;
         let available = self.encoders()?;
-        let key = crate::digest(&serde_json::to_vec(
-            &json!({"version":1,"sourceHash":hash,"width":max_width,"encoders":available}),
-        )?);
+        let key = proxy_cache_key(&hash, max_width, &available)?;
         let namespace = if max_width.is_some() {
             ".proxies"
         } else {
             ".transcoded"
         };
-        let output = root.output(&format!("{namespace}/{key}.mp4"))?;
+        let relative = format!("{namespace}/{key}.mp4");
+        let output = root.output(&relative)?;
         let manifest = root.output(&format!("{namespace}/{key}.json"))?;
         if output.exists() && manifest.exists() {
             return Ok(serde_json::from_slice(&std::fs::read(manifest)?)?);
@@ -880,7 +879,7 @@ impl Ffmpeg {
                     } else {
                         std::fs::rename(&staged, &output)?;
                     }
-                    let result = json!({"relativePath":format!("{namespace}/{key}.mp4"),"contentHash":hash_file(&output)?,"encoder":encoder,"fallbacks":attempts});
+                    let result = json!({"relativePath":relative,"contentHash":hash_file(&output)?,"encoder":encoder,"fallbacks":attempts});
                     cache::atomic_write(&manifest, &serde_json::to_vec(&result)?)?;
                     return Ok(result);
                 }
@@ -897,4 +896,17 @@ impl Ffmpeg {
             serde_json::to_string(&attempts)?,
         ))
     }
+}
+
+/// Stable proxy cache identity. Keep this serialization unchanged: historical
+/// benchmark receipts are keyed by the source bytes, requested width and the
+/// encoder capability list, never by the source locator.
+pub fn proxy_cache_key(
+    source_hash: &str,
+    max_width: Option<u32>,
+    encoders: &[String],
+) -> Result<String> {
+    Ok(crate::digest(&serde_json::to_vec(
+        &json!({"version":1,"sourceHash":source_hash,"width":max_width,"encoders":encoders}),
+    )?))
 }

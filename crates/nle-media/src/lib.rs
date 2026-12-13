@@ -19,9 +19,13 @@ pub mod mg;
 pub mod quality;
 pub mod render;
 pub mod stream;
-pub use ffmpeg::{Ffmpeg, MediaConfig};
+pub use ffmpeg::{proxy_cache_key, Ffmpeg, MediaConfig};
 pub use render::{Frame, RenderEngine, RenderSnapshot};
 pub const MEDIA_CONTRACT_VERSION: &str = "1.0.0";
+/// Existing provider-ingest budget for one `media.cache.ingest` copy. This is
+/// not a proxy budget: the native proxy path bounds its immutable staging copy
+/// by the admitted source length instead of applying a new product cap.
+pub const INGEST_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MediaError {
@@ -82,19 +86,20 @@ pub(crate) fn canonical_json(value: &serde_json::Value) -> Result<Vec<u8>> {
     }
     Ok(serde_json::to_vec(&sort(value))?)
 }
-pub fn hash_file(path: &Path) -> Result<String> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
+pub fn hash_reader(mut reader: impl Read) -> Result<String> {
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 65536];
     loop {
-        let count = file.read(&mut buffer)?;
+        let count = reader.read(&mut buffer)?;
         if count == 0 {
             break;
         }
         hash.update(&buffer[..count]);
     }
     Ok(format!("sha256:{}", hex(&hash.finalize())))
+}
+pub fn hash_file(path: &Path) -> Result<String> {
+    hash_reader(std::fs::File::open(path)?)
 }
 #[derive(Debug, Clone)]
 pub struct ProjectRoot(PathBuf);

@@ -16,7 +16,9 @@ import { app, playhead, useStore } from '../state/store';
 import { compose, previewVariant } from '../preview/composition';
 import { snapToFrame } from '../timeline/geometry';
 import type { Orientation } from './audit';
-import { runNativeQc } from './native-audit';
+import { runNativeQc, type NativeQcEvidence } from './native-audit';
+import { buildReceipt, RECEIPT_LABEL } from './receipt';
+import { freezeRevisionLog, type RevisionEntry } from './revision-log';
 
 /** Verdict returned by `runNativeQc` (declared here so this panel does not depend on the helper's type exports). */
 interface NativeQcResult {
@@ -24,6 +26,7 @@ interface NativeQcResult {
   snapshotHash: string;
   rgbaHash: string;
   jobId: string;
+  evidence?: NativeQcEvidence;
 }
 
 type Phase = 'idle' | 'running' | 'done' | 'error';
@@ -85,6 +88,11 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
   const [jobPhase, setJobPhase] = useState<string>('');
   const [result, setResult] = useState<NativeQcResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Diagnostic `仅轮询 job_status`: that run subscribes to no progress event at all. */
+  const [pollOnly, setPollOnly] = useState(false);
+  const [evidence, setEvidence] = useState<NativeQcEvidence | null>(null);
+  /** Revision events frozen at the moment the run completed, filtered to this project. */
+  const [frozenRevisions, setFrozenRevisions] = useState<readonly RevisionEntry[]>([]);
   /** Identity the verdict belongs to; a newer identity is blocked again. */
   const [resultKey, setResultKey] = useState<string | null>(null);
   const runId = useRef(0);
@@ -131,6 +139,8 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
     setJobPhase('提交');
     setError(null);
     setResult(null);
+    setEvidence(null);
+    setFrozenRevisions([]);
     try {
       const verdict = await runNativeQc({
         project,
@@ -139,17 +149,21 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
         variantId,
         timeMicros: formatI64Micros(BigInt(timeMicros)),
         subjectBox: { x: box.x, y: box.y, width: box.width, height: box.height },
+        pollOnly,
         onProgress: (p: string) => {
           if (runId.current === id) setJobPhase(p);
         },
       });
       if (runId.current !== id) return;
+      setEvidence(verdict.evidence ?? null);
+      setFrozenRevisions(freezeRevisionLog(project.id));
       setResult(verdict);
       setResultKey(key);
       setJobPhase('完成');
       setPhase('done');
     } catch (e) {
       if (runId.current !== id) return;
+      setEvidence(null);
       setError((e as Error)?.message ?? String(e));
       setJobPhase('失败');
       setPhase('error');
@@ -233,9 +247,52 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
           </div>
         )}
 
+        <label className="qc-metric" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <input
+            type="checkbox"
+            checked={pollOnly}
+            disabled={phase === 'running'}
+            onChange={(e) => setPollOnly(e.target.checked)}
+            aria-describedby="qc-poll-only-note"
+          />
+          <span>仅轮询 job_status（诊断）</span>
+        </label>
+        <div id="qc-poll-only-note" className="insp-note">
+          <span>该次运行不订阅 nle://job-progress，只以 job_status 为准，且不回退到事件。</span>
+        </div>
+
         <Button variant="primary" icon="play" disabled={!canRun} onClick={() => void start()} title="对当前原生 pin 帧运行质检">
           {phase === 'running' ? '运行中…' : settled ? '重新运行' : '开始原生质检'}
         </Button>
+
+        {settled && evidence && (
+          <div className="qc-metrics" data-qc-evidence={evidence.status}>
+            <span className="qc-metric">
+              job_status <b className="tnum">{evidence.jobStatusPolls}</b> 次
+            </span>
+            <span className="qc-metric">
+              进度事件 <b className="tnum">{evidence.progressEvents}</b> 条
+            </span>
+            <span className="qc-metric">
+              终态 <b className="tnum">{evidence.jobTerminalState || '未到达'}</b>（{evidence.jobTerminalSource}）
+            </span>
+          </div>
+        )}
+
+        <label className="qc-metric" htmlFor="qc-native-receipt">
+          {RECEIPT_LABEL}
+        </label>
+        <textarea
+          id="qc-native-receipt"
+          className="tnum"
+          readOnly
+          rows={8}
+          aria-label={RECEIPT_LABEL}
+          data-qc-receipt="native"
+          value={settled && evidence ? buildReceipt(evidence, frozenRevisions) : ''}
+          placeholder="运行一次原生质检后，此处显示只读回执。"
+          style={{ width: '100%', minWidth: 0, fontSize: 11, lineHeight: 1.35, resize: 'vertical' }}
+        />
 
         {settled && (
           <div className="qc-metrics" data-qc-native-result={result.status}>

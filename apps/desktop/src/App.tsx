@@ -15,6 +15,7 @@ import { Notices } from './shell/Notices';
 import { Splitter } from './shell/Splitter';
 import { StatusBar } from './shell/StatusBar';
 import { TopBar } from './shell/TopBar';
+import { subscribeRevisionLog } from './qc/revision-log';
 
 function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -37,6 +38,22 @@ export default function App() {
   useEffect(() => {
     const timer = setInterval(() => tickJobs(), 150);
     return () => clearInterval(timer);
+  }, []);
+
+  // Separate, read-only app listener on the real `nle://revision` channel: it
+  // only keeps the newest public fields for the acceptance receipt and never
+  // touches the bridge's own subscription or the session.
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    void subscribeRevisionLog().then((off) => {
+      if (cancelled) off();
+      else stop = off;
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
   }, []);
 
   useEffect(() => {

@@ -1271,3 +1271,447 @@ mod pinned_ffv1_e2e {
         assert!(session.resolve_pin(&token).is_ok());
     }
 }
+
+/// Native-only `media_proxy_prepare` boundary: the approved envelope, the
+/// active-session guard and the exact-case confined source admission all run
+/// before the public Full-tier RPC.
+mod proxy_command {
+    use super::{fixture, Scratch};
+    use crate::backend::ManagedBackend;
+    use crate::commands::{
+        admit_proxy_receipt, parse_input, proxy_response, required_session_id, ProxyInput,
+    };
+    use serde_json::json;
+
+    fn input(value: serde_json::Value) -> ProxyInput {
+        parse_input(value).unwrap()
+    }
+
+    #[test]
+    fn proxy_envelope_is_strict_camel_case_and_rejects_null_or_coerced_width() {
+        let omitted = input(json!({"locator":"media/source.mkv"}));
+        assert!(omitted.max_width.is_none());
+        let sized = input(json!({"locator":"media/source.mkv","maxWidth":320}));
+        assert_eq!(sized.max_width, Some(320));
+        for invalid in [
+            json!({"locator":"media/source.mkv","unexpected":true}),
+            json!({"maxWidth":320}),
+            json!({"locator":"media/source.mkv","maxWidth":null}),
+            json!({"locator":"media/source.mkv","maxWidth":"320"}),
+            json!({"locator":"media/source.mkv","maxWidth":-1}),
+            json!({"locator":"media/source.mkv","maxWidth":1.5}),
+            json!({"locator":"media/source.mkv","maxWidth":4294967296u64}),
+            json!({"locator":7}),
+        ] {
+            let error = parse_input::<ProxyInput>(invalid.clone()).unwrap_err();
+            assert_eq!(error.code, "VALIDATION_FAILED", "{invalid}");
+        }
+        // Snake case is not the approved wire spelling.
+        assert_eq!(
+            parse_input::<ProxyInput>(json!({"locator":"media/source.mkv","max_width":320}))
+                .unwrap_err()
+                .code,
+            "VALIDATION_FAILED"
+        );
+    }
+
+    #[test]
+    fn proxy_requires_a_session_id_and_rejects_unknown_or_stale_activation_before_work() {
+        let missing = required_session_id(None).unwrap_err();
+        assert_eq!(missing.code, "VALIDATION_FAILED");
+        assert_eq!(missing.data["path"], "/expectedSessionId");
+        assert_eq!(
+            required_session_id(Some("active".into())).unwrap(),
+            "active"
+        );
+
+        let scratch = Scratch::new();
+        let backend = ManagedBackend::default();
+        backend
+            .activate(scratch.root(), Some(fixture()), None, None)
+            .unwrap();
+        let current = backend.session().unwrap().session_id().to_owned();
+        let unknown = backend
+            .with_active_session("not-the-active-activation", |session| {
+                proxy_response(session, input(json!({"locator":"media/source.mkv"})))
+            })
+            .unwrap_err();
+        assert_eq!(unknown.code, "SESSION_CONFLICT");
+        assert!(!scratch.0.join(".proxies").exists());
+
+        // Same project, same revision, fresh activation: the old id is stale.
+        backend
+            .with_session(|session| session.save("project.json", 3, None))
+            .unwrap();
+        backend
+            .activate(scratch.root(), Some(fixture()), None, None)
+            .unwrap();
+        assert_ne!(backend.session().unwrap().session_id(), current);
+        let stale = backend
+            .with_active_session(&current, |session| {
+                proxy_response(session, input(json!({"locator":"media/source.mkv"})))
+            })
+            .unwrap_err();
+        assert_eq!(stale.code, "SESSION_CONFLICT");
+        assert!(!scratch.0.join(".proxies").exists());
+    }
+
+    #[test]
+    fn proxy_locator_is_exact_case_symlink_free_confined_and_width_bounded() {
+        let scratch = Scratch::new();
+        let backend = ManagedBackend::default();
+        backend
+            .activate(scratch.root(), Some(fixture()), None, None)
+            .unwrap();
+        let session = backend.session().unwrap();
+        std::fs::create_dir_all(scratch.0.join("media")).unwrap();
+        std::fs::write(scratch.0.join("media/source.mkv"), b"not media").unwrap();
+        std::os::unix::fs::symlink(
+            scratch.0.join("media/source.mkv"),
+            scratch.0.join("media/link.mkv"),
+        )
+        .unwrap();
+        let reject = |locator: &str| {
+            proxy_response(session.as_ref(), input(json!({"locator":locator}))).unwrap_err()
+        };
+        // Case aliases, links, directories and missing components never reach
+        // the RPC; only the exact on-disk spelling is admitted.
+        assert_eq!(reject("Media/source.mkv").code, "INVALID_PATH");
+        assert_eq!(reject("media/Link.mkv").code, "INVALID_PATH");
+        assert_eq!(reject("media/link.mkv").code, "INVALID_PATH");
+        assert_eq!(reject("media").code, "INVALID_PATH");
+        assert_eq!(reject("missing/source.mkv").code, "INVALID_PATH");
+        assert_eq!(reject("../source.mkv").code, "VALIDATION_FAILED");
+        assert_eq!(reject("/abs/source.mkv").code, "VALIDATION_FAILED");
+        assert_eq!(reject("media\\source.mkv").code, "VALIDATION_FAILED");
+        // The Full schema still bounds the optional width before provider work.
+        for width in [1, 8193] {
+            let error = proxy_response(
+                session.as_ref(),
+                input(json!({"locator":"media/source.mkv","maxWidth":width})),
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "VALIDATION_FAILED", "maxWidth {width}");
+        }
+        assert!(!scratch.0.join(".proxies").exists());
+    }
+
+    #[test]
+    fn proxy_receipt_must_name_the_exact_content_width_key_artifact_and_manifest() {
+        let scratch = Scratch::new();
+        let root = nle_media::ProjectRoot::new(&scratch.0).unwrap();
+        let key = "a".repeat(64);
+        let relative = format!(".proxies/{key}.mp4");
+        let output = root.output(&relative).unwrap();
+        std::fs::write(&output, b"generated-proxy").unwrap();
+        let manifest = root.output(&format!(".proxies/{key}.json")).unwrap();
+        let receipt = json!({
+            "relativePath": relative,
+            "contentHash": nle_media::hash_file(&output).unwrap(),
+            "encoder": "libx264",
+            "fallbacks": [],
+        });
+        std::fs::write(&manifest, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        admit_proxy_receipt(&root, Some(32), &key, &receipt).unwrap();
+
+        // A receipt that names another key's artifact is rejected before use.
+        let mut redirected = receipt.clone();
+        redirected["relativePath"] = format!(".proxies/{}.mp4", "b".repeat(64)).into();
+        assert_eq!(
+            admit_proxy_receipt(&root, Some(32), &key, &redirected)
+                .unwrap_err()
+                .code,
+            "INVALID_PATH"
+        );
+        // A receipt whose hash does not match the artifact is rejected.
+        let mut wrong_hash = receipt.clone();
+        wrong_hash["contentHash"] = format!("sha256:{}", "0".repeat(64)).into();
+        assert_eq!(
+            admit_proxy_receipt(&root, Some(32), &key, &wrong_hash)
+                .unwrap_err()
+                .code,
+            "CACHE_CORRUPT"
+        );
+        // Extra fields are not the exact four-field receipt.
+        let mut extra = receipt.clone();
+        extra["unexpected"] = true.into();
+        assert_eq!(
+            admit_proxy_receipt(&root, Some(32), &key, &extra)
+                .unwrap_err()
+                .code,
+            "INVALID_RESPONSE"
+        );
+
+        // The keyed manifest must itself parse to the returned receipt.
+        std::fs::write(&manifest, b"{").unwrap();
+        assert_eq!(
+            admit_proxy_receipt(&root, Some(32), &key, &receipt)
+                .unwrap_err()
+                .code,
+            "CACHE_CORRUPT"
+        );
+        // A redirected manifest (valid JSON for another key) is rejected.
+        std::fs::write(
+            &manifest,
+            serde_json::to_vec(&json!({
+                "relativePath": format!(".proxies/{}.mp4", "c".repeat(64)),
+                "contentHash": nle_media::hash_file(&output).unwrap(),
+                "encoder": "libx264",
+                "fallbacks": [],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            admit_proxy_receipt(&root, Some(32), &key, &receipt)
+                .unwrap_err()
+                .code,
+            "CACHE_CORRUPT"
+        );
+        // A symlinked manifest is never followed, even to valid JSON.
+        let manifest_target = root.output(".proxies/manifest-target.json").unwrap();
+        std::fs::write(&manifest_target, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        std::fs::remove_file(&manifest).unwrap();
+        std::os::unix::fs::symlink(&manifest_target, &manifest).unwrap();
+        assert_eq!(
+            admit_proxy_receipt(&root, Some(32), &key, &receipt)
+                .unwrap_err()
+                .code,
+            "INVALID_PATH"
+        );
+
+        // A symlinked artifact is never followed either.
+        std::fs::remove_file(&manifest).unwrap();
+        std::fs::write(&manifest, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        let target = root.output(".proxies/target.mp4").unwrap();
+        std::fs::write(&target, b"generated-proxy").unwrap();
+        std::fs::remove_file(&output).unwrap();
+        std::os::unix::fs::symlink(&target, &output).unwrap();
+        assert_eq!(
+            admit_proxy_receipt(&root, Some(32), &key, &receipt)
+                .unwrap_err()
+                .code,
+            "INVALID_PATH"
+        );
+    }
+}
+
+/// Native `project_save` accepts an optional session envelope. When present it
+/// must name the active activation and is checked under the same guard before
+/// the save runs; when omitted the historical unguarded save is kept.
+mod save_command {
+    use super::{fixture, Scratch};
+    use crate::backend::ManagedBackend;
+    use crate::commands::{parse_input, save_response, SaveInput};
+    use serde_json::json;
+
+    fn save(locator: &str, revision: u64) -> SaveInput {
+        parse_input(json!({"locator": locator, "expectedRevision": revision})).unwrap()
+    }
+
+    #[test]
+    fn project_save_optional_session_envelope_is_guarded_before_saving() {
+        let scratch = Scratch::new();
+        let backend = ManagedBackend::default();
+        backend
+            .activate(scratch.root(), Some(fixture()), None, None)
+            .unwrap();
+        let first = backend.session().unwrap().session_id().to_owned();
+
+        // Omitted envelope keeps the legacy unguarded save semantics.
+        let legacy = save_response(&backend, save("project.json", 3), None).unwrap();
+        assert!(legacy["contentHash"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:"));
+
+        // A present, matching session id saves through the active-session guard.
+        let guarded =
+            save_response(&backend, save("guarded.json", 3), Some(first.clone())).unwrap();
+        assert!(guarded["contentHash"].is_string());
+        assert!(scratch.0.join("guarded.json").is_file());
+
+        // An unknown/stale id is rejected before any file is written.
+        let stale =
+            save_response(&backend, save("stale.json", 3), Some("not-active".into())).unwrap_err();
+        assert_eq!(stale.code, "SESSION_CONFLICT");
+        assert!(!scratch.0.join("stale.json").exists());
+
+        // Same project, same revision, fresh activation: the old id is stale.
+        backend
+            .with_session(|session| session.save("guarded.json", 3, None))
+            .unwrap();
+        backend
+            .activate(scratch.root(), Some(fixture()), None, None)
+            .unwrap();
+        assert_ne!(backend.session().unwrap().session_id(), first);
+        let stale = save_response(&backend, save("stale.json", 3), Some(first)).unwrap_err();
+        assert_eq!(stale.code, "SESSION_CONFLICT");
+        assert!(!scratch.0.join("stale.json").exists());
+    }
+}
+/// Real FFV1 -> H.264 proxy: gated on `external-tools` because it drives the
+/// actual encoder, and uses `NLE_FFMPEG`/`NLE_FFPROBE` exactly like the app.
+#[cfg(feature = "external-tools")]
+mod proxy_ffv1_e2e {
+    use super::{tiny_project, Scratch};
+    use crate::backend::ManagedBackend;
+    use crate::commands::{parse_input, proxy_response};
+    use nle_media::{Ffmpeg, MediaConfig, ProjectRoot};
+    use serde_json::{json, Value};
+
+    fn tools() -> Ffmpeg {
+        Ffmpeg::discover(MediaConfig {
+            ffmpeg: std::env::var_os("NLE_FFMPEG").map(Into::into),
+            ffprobe: std::env::var_os("NLE_FFPROBE").map(Into::into),
+            ..MediaConfig::default()
+        })
+        .unwrap()
+    }
+
+    fn write_ffv1_source(
+        ffmpeg: &Ffmpeg,
+        root: &ProjectRoot,
+        locator: &str,
+    ) -> (std::path::PathBuf, String) {
+        let source = root.output(locator).unwrap();
+        ffmpeg
+            .run(
+                &[
+                    "-n".into(),
+                    "-f".into(),
+                    "lavfi".into(),
+                    "-i".into(),
+                    "testsrc2=size=64x36:rate=30".into(),
+                    "-t".into(),
+                    "0.2".into(),
+                    "-c:v".into(),
+                    "ffv1".into(),
+                    source.as_os_str().to_owned(),
+                ],
+                None,
+                1024,
+            )
+            .unwrap();
+        let content_hash = nle_media::hash_file(&source).unwrap();
+        (source, content_hash)
+    }
+
+    fn project_with_asset(locator: &str, content_hash: &str) -> Value {
+        let mut project = tiny_project();
+        project["timebase"]["fps"] = json!({"numerator": 30, "denominator": 1});
+        project["assets"] = json!([{
+            "id": "33333333-3333-4333-8333-333333333335",
+            "kind": "footage",
+            "relativePath": locator,
+            "contentHash": content_hash,
+        }]);
+        project
+    }
+
+    fn video_stream(probe: &Value) -> &Value {
+        probe["streams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|stream| stream["kind"] == "video")
+            .unwrap()
+    }
+
+    fn prepare(backend: &ManagedBackend, locator: &str, max_width: u32) -> Value {
+        let session = backend.session().unwrap();
+        backend
+            .with_active_session(session.session_id(), |session| {
+                proxy_response(
+                    session,
+                    parse_input(json!({"locator": locator, "maxWidth": max_width})).unwrap(),
+                )
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn incompatible_ffv1_source_becomes_a_confined_h264_mp4_proxy_without_touching_source_or_revision(
+    ) {
+        let scratch = Scratch::new();
+        let root = ProjectRoot::new(&scratch.0).unwrap();
+        let ffmpeg = tools();
+        let locator = "media/interview.mkv";
+        let (source, source_hash) = write_ffv1_source(&ffmpeg, &root, locator);
+        let source_bytes = std::fs::read(&source).unwrap();
+        let source_probe = ffmpeg.probe(&root, locator).unwrap();
+        assert_eq!(video_stream(&source_probe)["codec"], "ffv1");
+        assert_eq!(video_stream(&source_probe)["width"], 64);
+
+        let backend = ManagedBackend::default();
+        backend
+            .activate(
+                scratch.root(),
+                Some(project_with_asset(locator, &source_hash)),
+                None,
+                None,
+            )
+            .unwrap();
+        let session = backend.session().unwrap();
+        let before = session.service.project_snapshot(None).unwrap();
+        let revision = before["revision"].clone();
+        assert_eq!(revision, 3);
+
+        let receipt = prepare(&backend, locator, 32);
+
+        // The receipt is the exact four-field Full RPC result, unchanged.
+        let mut keys: Vec<&str> = receipt
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["contentHash", "encoder", "fallbacks", "relativePath"]
+        );
+        let relative = receipt["relativePath"].as_str().unwrap();
+        assert!(relative.starts_with(".proxies/"), "{receipt}");
+        assert!(relative.ends_with(".mp4"), "{receipt}");
+        assert!(
+            ["h264_videotoolbox", "libx264", "libopenh264"]
+                .contains(&receipt["encoder"].as_str().unwrap()),
+            "{receipt}"
+        );
+        assert!(receipt["fallbacks"].is_array(), "{receipt}");
+
+        // The generated artifact is inside the project and matches its receipt.
+        let proxy = root.resolve(relative).unwrap();
+        assert!(proxy.is_file());
+        assert_eq!(
+            receipt["contentHash"],
+            nle_media::hash_file(&proxy).unwrap()
+        );
+        let proxy_probe = ffmpeg.probe(&root, relative).unwrap();
+        assert!(
+            proxy_probe["container"].as_str().unwrap().contains("mp4"),
+            "{proxy_probe}"
+        );
+        let stream = video_stream(&proxy_probe);
+        assert_eq!(stream["codec"], "h264", "{proxy_probe}");
+        assert_eq!(stream["width"], 32);
+        assert_eq!(stream["height"], 18);
+
+        // The original source identity and the project revision are untouched.
+        assert_eq!(nle_media::hash_file(&source).unwrap(), source_hash);
+        assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
+        let after = session.service.project_snapshot(None).unwrap();
+        assert_eq!(after["revision"], revision);
+        assert_eq!(after["assets"], before["assets"]);
+        assert_eq!(after["assets"][0]["relativePath"], locator);
+        assert_eq!(after["assets"][0]["contentHash"], source_hash);
+
+        // Repeating the derived prepare is idempotent and still revision-free.
+        assert_eq!(prepare(&backend, locator, 32), receipt);
+        assert_eq!(
+            session.service.project_snapshot(None).unwrap()["revision"],
+            revision
+        );
+    }
+}

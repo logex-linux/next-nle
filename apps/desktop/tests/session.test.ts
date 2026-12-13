@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { MOCK_INBOX } from '../src/bridge/mock-bridge';
 import { buildDemoProject } from '../src/mock/demo-project';
-import { createProjectAt, dispatch, getBridge, importLocators, retryConflict, saveProject, startExport, startSession } from '../src/state/session';
+import { createProjectAt, dispatch, getBridge, importLocators, openProjectAt, retryConflict, saveProject, startExport, startSession } from '../src/state/session';
 import { app } from '../src/state/store';
 import { nativeDouble, settle } from './helpers/native-double';
 
@@ -17,12 +17,12 @@ describe('session · native boot', () => {
 
   it('consumes the injected project and never falls back to the mock', async () => {
     const native = nativeDouble({ open: buildDemoProject() });
-    await startSession('', shell({ __NLE_PROJECT__: { projectRoot: '/Users/me/launch', locator: 'project.json' } }), native);
+    await startSession('', shell({ __NLE_PROJECT__: { projectRoot: '/Users/test/Movies/launch', locator: 'project.json' } }), native);
     const s = app.get();
     assert.equal(s.native, true);
     assert.equal(s.status?.kind, 'tauri');
     assert.equal(s.project?.id, buildDemoProject().id);
-    assert.deepEqual(s.projectTarget, { projectRoot: '/Users/me/launch', locator: 'project.json' });
+    assert.deepEqual(s.projectTarget, { projectRoot: '/Users/test/Movies/launch', locator: 'project.json' });
     assert.equal(s.file?.locator, 'project.json');
   });
 
@@ -151,5 +151,73 @@ describe('session · assets and exports', () => {
     assert.equal(job.state, 'failed');
     assert.equal(job.error?.code, 'RESOURCE_LIMIT');
     assert.equal(getBridge().kind, 'tauri');
+  });
+});
+
+describe('session · saved-file identity (C06)', () => {
+  beforeEach(reset);
+
+  it('opens another project, reconnects and saves it without touching the startup file', async () => {
+    const a = buildDemoProject();
+    const b = { ...buildDemoProject(), id: 'bbbbbbbb-0000-4000-8000-00000000000b', name: 'B 工程' };
+    const native = nativeDouble({ open: a, root: '/A', openLocator: 'a.json', projectFiles: { 'b.json': b } });
+    await startSession('', shell({ __NLE_PROJECT__: { projectRoot: '/A', locator: 'a.json' } }), native);
+    const aBefore = structuredClone(native.disk['a.json']);
+    const aHash = native.diskHash('a.json');
+
+    assert.equal(await openProjectAt({ projectRoot: '/B', locator: 'b.json' }), true);
+    assert.deepEqual(app.get().file, { projectRoot: '/B', locator: 'b.json', savedRevision: 0, contentHash: native.diskHash('b.json') });
+    await dispatch({ type: 'timeline.update_clip', clipId: firstCaption().id, patch: { op: 'replace', path: '/text', value: 'B 的修改' } });
+    assert.equal(await saveProject(), true);
+    assert.equal(app.get().file?.locator, 'b.json');
+    assert.equal(app.get().file?.savedRevision, 1);
+    assert.deepEqual(native.disk['a.json'], aBefore);
+    assert.equal(native.diskHash('a.json'), aHash);
+    assert.equal(native.disk['b.json']!.revision, 1);
+    assert.deepEqual(
+      native.calls.filter((c) => c.command === 'project_save').map((c) => c.input.locator),
+      ['b.json'],
+    );
+  });
+
+  it('creates a project in another root, reconnects and saves it', async () => {
+    const native = nativeDouble({ open: buildDemoProject(), root: '/A', openLocator: 'a.json' });
+    await startSession('', shell({ __NLE_PROJECT__: { projectRoot: '/A', locator: 'a.json' } }), native);
+    const aBefore = structuredClone(native.disk['a.json']);
+    assert.equal(await createProjectAt({ projectRoot: '/B', locator: 'b.json' }, 'B 工程'), true);
+    await dispatch({ type: 'checkpoints.upsert', checkpoint: { id: 'dddddddd-0000-4000-8000-00000000000d', name: '标记', timeMicros: '0' } });
+    assert.equal(await saveProject(), true);
+    assert.equal(app.get().file?.locator, 'b.json');
+    assert.equal(app.get().file?.savedRevision, 1);
+    assert.deepEqual(native.disk['a.json'], aBefore);
+  });
+});
+
+describe('session · proxy preparation (C06)', () => {
+  beforeEach(reset);
+
+  it('builds a real project-relative proxy and leaves the asset identity untouched', async () => {
+    const native = nativeDouble({ open: buildDemoProject(), files: MOCK_INBOX });
+    await startSession('', shell({ __NLE_PROJECT__: { projectRoot: '/Users/test/Movies/launch', locator: 'project.json' } }), native);
+    const [task] = await importLocators(['media/inbox/screen-capture.mkv']);
+    assert.equal(task!.stage, 'ready');
+    assert.match(task!.proxy?.relativePath ?? '', /^\.proxies\//);
+    assert.equal(task!.message.includes(task!.proxy!.relativePath), true);
+    assert.deepEqual(native.proxies.map((p) => [p.locator, p.maxWidth]), [['media/inbox/screen-capture.mkv', 960]]);
+    const asset = app.get().project!.assets.at(-1)!;
+    assert.equal(asset.relativePath, 'media/inbox/screen-capture.mkv');
+    assert.equal(app.get().project!.revision, 1, 'only the import advanced the revision');
+    assert.equal(native.calls.some((c) => c.command === 'dispatch'), false);
+  });
+
+  it('shows the proxy failure instead of a silent fallback', async () => {
+    const native = nativeDouble({ open: buildDemoProject(), files: MOCK_INBOX, unregistered: ['media_proxy_prepare'] });
+    await startSession('', shell({ __NLE_PROJECT__: { projectRoot: '/Users/test/Movies/launch', locator: 'project.json' } }), native);
+    const [task] = await importLocators(['media/inbox/screen-capture.mkv']);
+    assert.equal(task!.stage, 'needs-proxy');
+    assert.equal(task!.proxy, undefined);
+    assert.match(task!.error?.code ?? '', /COMMAND_NOT_FOUND|UNSUPPORTED/);
+    assert.equal(getBridge().kind, 'tauri');
+    assert.equal(app.get().status?.capabilities.proxyPrepare, false);
   });
 });

@@ -5,9 +5,16 @@
  * identical against the mock and the native shell and fully unit-testable.
  */
 import type { Project } from '@next-nle/contracts';
-import { SAFE_LOCATOR, type AssetKind, type EditorBridge, type MediaProbeReceipt } from '../bridge/types';
+import { checkProxyReceipt, SAFE_LOCATOR, type AssetKind, type EditorBridge, type MediaProbeReceipt } from '../bridge/types';
 
 export type AssetStage = 'queued' | 'probing' | 'importing' | 'transcoding' | 'proxying' | 'ready' | 'needs-proxy' | 'missing' | 'failed';
+
+/** Derived compatibility artifact actually written by the backend. */
+export interface TaskProxy {
+  relativePath: string;
+  contentHash: string;
+  encoder: string;
+}
 
 export interface AssetTask {
   id: string;
@@ -17,6 +24,8 @@ export interface AssetTask {
   progress: number;
   message: string;
   assetId?: string;
+  /** Present only after a valid proxy receipt; the source asset identity is never rewritten. */
+  proxy?: TaskProxy;
   error?: { code: string; message: string };
 }
 
@@ -132,10 +141,13 @@ export async function runImport(task: AssetTask, deps: ImportDeps): Promise<Asse
   }
   const kind = kindFromProbe(receipt.probe, current.kind);
   const degraded = receipt.probeBackend !== 'ffprobe' && receipt.probeBackend !== 'mock';
+  const sourceRoot = bridge.fileInfo?.()?.projectRoot ?? null;
+  let importedProject: Project;
   try {
     set({ kind, stage: 'importing', progress: 0.4, message: degraded ? `入库中（探测降级：${receipt.probeBackend}）` : STAGE_LABEL.importing });
     const assetId = deps.newId();
     const imported = await bridge.importAsset({ locator: current.locator, assetId, kind, commandId: deps.newId(), expectedRevision: deps.revision() });
+    importedProject = imported.project;
     deps.committed?.(imported.project);
     set({ assetId: imported.asset.id, progress: 0.6 });
   } catch (e) {
@@ -147,13 +159,18 @@ export async function runImport(task: AssetTask, deps: ImportDeps): Promise<Asse
   if (!bridge.prepareProxy || !bridge.status().capabilities.proxyPrepare) {
     return set({ stage: 'needs-proxy', progress: 1, message: `${compat.reason}；后端未开放代理构建，预览使用占位帧` });
   }
+  // The proxy must be prepared in the session/file context the source was imported into.
+  const source = { projectId: importedProject.id, ...(sourceRoot ? { projectRoot: sourceRoot } : {}) };
   try {
     set({ stage: 'transcoding', progress: 0.65, message: compat.reason });
-    await bridge.prepareProxy(current.locator, (p) => set({ stage: p.phase, progress: 0.6 + 0.4 * Math.max(0, Math.min(1, p.progress)), message: STAGE_LABEL[p.phase] }));
-    return set({ stage: 'ready', progress: 1, message: '就绪 · 代理已生成' });
+    const raw = await bridge.prepareProxy(current.locator, (p) => set({ stage: p.phase, progress: 0.6 + 0.4 * Math.max(0, Math.min(1, p.progress)), message: STAGE_LABEL[p.phase] }), source);
+    const checked = checkProxyReceipt(raw, current.locator);
+    if (!checked.ok) throw { code: 'PROXY_RECEIPT_INVALID', message: checked.reason };
+    const proxy: TaskProxy = { relativePath: checked.receipt.relativePath, contentHash: checked.receipt.contentHash, encoder: checked.receipt.encoder };
+    return set({ stage: 'ready', progress: 1, proxy, message: `就绪 · 代理已生成 ${proxy.relativePath}（${proxy.encoder}）` });
   } catch (e) {
     const err = failure(e);
-    return set({ stage: 'needs-proxy', progress: 1, message: `代理失败 ${err.code}: ${err.message}`, error: err });
+    return set({ stage: 'needs-proxy', progress: 1, proxy: undefined, message: `代理失败 ${err.code}: ${err.message}`, error: err });
   }
 }
 

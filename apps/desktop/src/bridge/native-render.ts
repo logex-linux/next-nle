@@ -63,6 +63,8 @@ export interface DecodedPinnedFrame {
   rgbaHash: string;
   snapshotHash: string;
   pipeline: string;
+  /** SHA-256 of the opaque token the native receipt echoed; the token itself is never returned. */
+  tokenDigest: string;
   /** width × height × 4 bytes, straight sRGB RGBA8, row-major. */
   rgba: Uint8Array;
 }
@@ -173,7 +175,7 @@ function hashBody(v: string): string {
  * SHA-256 of the bytes that were actually decoded. There is no fallback: an
  * environment without `crypto.subtle` cannot prove the pixel hash, so it fails.
  */
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) fail('VALIDATION_FAILED', '当前环境缺少 crypto.subtle，无法校验帧像素 SHA-256');
   const view = new Uint8Array(bytes.byteLength);
@@ -182,6 +184,14 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+}
+
+/**
+ * SHA-256 of an opaque native token (UTF-8 bytes). Only this digest may be
+ * compared, logged or shown: the token itself never leaves memory.
+ */
+export async function tokenDigestOf(token: string): Promise<string> {
+  return sha256Hex(new TextEncoder().encode(token));
 }
 
 /** Decodes base64 to the exact bytes it encodes; no padding or re-encoding. */
@@ -272,8 +282,12 @@ export async function renderPinnedFrame(pin: RenderPin, timeMicros: string): Pro
     const alphaMode = str(raw.alphaMode, 'alphaMode').toLowerCase();
 
     if (snapshotToken !== pin.snapshotToken) {
-      fail('SNAPSHOT_MISMATCH', '帧回执未回显当前 snapshotToken', { expected: pin.snapshotHash, actual: snapshotToken });
+      // Digest only: a rejection must never carry either token.
+      const expectedTokenDigest = await tokenDigestOf(pin.snapshotToken);
+      const actualTokenDigest = await tokenDigestOf(snapshotToken);
+      fail('SNAPSHOT_MISMATCH', '帧回执未回显当前 pin 的 snapshotToken（仅比较摘要）', { expectedTokenDigest, actualTokenDigest });
     }
+    const tokenDigest = await tokenDigestOf(snapshotToken);
     if (colorSpace !== 'srgb') {
       fail('SNAPSHOT_MISMATCH', '帧回执色彩空间不是 sRGB', { expected: 'srgb', actual: colorSpace });
     }
@@ -303,7 +317,7 @@ export async function renderPinnedFrame(pin: RenderPin, timeMicros: string): Pro
     if (!claimedHash || claimedHash !== actualHash) {
       fail('SNAPSHOT_MISMATCH', '帧像素的实际 SHA-256 与回执 rgbaHash 不一致', { expected: rgbaHash, actual: actualHash });
     }
-    return { pin, revision, timeMicros: echoedTime, width, height, rgbaHash, snapshotHash, pipeline, rgba };
+    return { pin, revision, timeMicros: echoedTime, width, height, rgbaHash, snapshotHash, pipeline, tokenDigest, rgba };
   } catch (e) {
     return wrap(e);
   }
@@ -332,6 +346,37 @@ interface ProgramFrameState {
   pin: RenderPin;
   timeMicros: string;
   rgbaHash: string;
+  canvas: ProgramCanvasEvidence | null;
+}
+
+/** Proof that these exact bytes are on the canvas backing store right now. */
+export interface ProgramCanvasEvidence {
+  /** SHA-256 (bare lower-case hex) of the `getImageData` bytes of the painted frame. */
+  canvasDigest: string;
+  /** True when those bytes hash to the native frame's pixel hash for this paint. */
+  canvasMatchesNative: boolean;
+  width: number;
+  height: number;
+  /**
+   * True when every alpha byte of the native frame is 255. A non-opaque frame
+   * read back through a premultiplied canvas store is lossy, so a mismatch is
+   * unprovable rather than contradictory; `undefined` means "not reported".
+   */
+  nativeOpaque?: boolean | null;
+}
+
+/** The registry record QC runs on: one pin, one time, one painted frame. */
+export interface ProgramFrameRecord {
+  pin: RenderPin;
+  timeMicros: string;
+  rgbaHash: string;
+  /** `null` when the Program never proved the canvas backing bytes. */
+  canvasDigest: string | null;
+  canvasMatchesNative: boolean | null;
+  /** `null` when the Program did not report the native frame's opacity. */
+  nativeOpaque: boolean | null;
+  width: number | null;
+  height: number | null;
 }
 
 /** Identity a consumer must repeat exactly to obtain the painted pin. */
@@ -362,8 +407,13 @@ function copyPin(pin: RenderPin): RenderPin {
  * Called by the Program canvas right after `putImageData` succeeded: the entry
  * then describes bytes that are on screen. Anything malformed is not recorded,
  * so a later `getProgramPin` returns `null` instead of an unproven pin.
+ *
+ * `canvas` is the proof that the canvas backing bytes were hashed for this
+ * exact paint; when it is supplied it must be well formed, otherwise nothing is
+ * recorded. Omitting it keeps the older three-argument call working (the
+ * record then carries no canvas evidence and QC blocks on it).
  */
-export function recordProgramFrame(pin: RenderPin, timeMicros: string, rgbaHash: string): void {
+export function recordProgramFrame(pin: RenderPin, timeMicros: string, rgbaHash: string, canvas?: ProgramCanvasEvidence | null): void {
   if (!isRecord(pin)) return;
   if (typeof pin.snapshotToken !== 'string' || pin.snapshotToken.length === 0) return;
   if (typeof pin.snapshotHash !== 'string' || pin.snapshotHash.length === 0) return;
@@ -373,7 +423,16 @@ export function recordProgramFrame(pin: RenderPin, timeMicros: string, rgbaHash:
   if (pin.variantId !== null && (typeof pin.variantId !== 'string' || pin.variantId.length === 0)) return;
   if (typeof timeMicros !== 'string' || timeMicros.length === 0) return;
   if (typeof rgbaHash !== 'string' || rgbaHash.length === 0) return;
-  programFrame = { pin: copyPin(pin), timeMicros, rgbaHash };
+  let evidence: ProgramCanvasEvidence | null = null;
+  if (canvas !== undefined && canvas !== null) {
+    if (!isRecord(canvas)) return;
+    if (typeof canvas.canvasDigest !== 'string' || hashBody(canvas.canvasDigest) === '') return;
+    if (typeof canvas.canvasMatchesNative !== 'boolean') return;
+    if (!Number.isInteger(canvas.width) || !Number.isInteger(canvas.height) || canvas.width <= 0 || canvas.height <= 0) return;
+    if (canvas.nativeOpaque !== undefined && typeof canvas.nativeOpaque !== 'boolean') return;
+    evidence = { canvasDigest: hashBody(canvas.canvasDigest), canvasMatchesNative: canvas.canvasMatchesNative, width: canvas.width, height: canvas.height, nativeOpaque: typeof canvas.nativeOpaque === 'boolean' ? canvas.nativeOpaque : null };
+  }
+  programFrame = { pin: copyPin(pin), timeMicros, rgbaHash, canvas: evidence };
 }
 
 /**
@@ -394,6 +453,17 @@ export function clearProgramFrame(pin?: RenderPin): void {
  * yields `null`; there is no fallback pin and no coercion of the base variant.
  */
 export function getProgramPin(query: ProgramPinQuery): RenderPin | null {
+  const record = getProgramFrameRecord(query);
+  return record ? record.pin : null;
+}
+
+/**
+ * The same registry entry `getProgramPin` answers with, plus the evidence the
+ * Program collected for that paint (native receipt hash and, when it was
+ * proven, the SHA-256 of the canvas backing bytes). QC runs on this record, so
+ * frame, canvas and pin evidence can never come from different paints.
+ */
+export function getProgramFrameRecord(query: ProgramPinQuery): ProgramFrameRecord | null {
   const state = programFrame;
   if (!state) return null;
   if (!isRecord(query)) return null;
@@ -404,5 +474,14 @@ export function getProgramPin(query: ProgramPinQuery): RenderPin | null {
   if (state.pin.revision !== query.revision) return null;
   if (state.pin.canvasId !== query.canvasId) return null;
   if (state.pin.variantId !== query.variantId) return null;
-  return copyPin(state.pin);
+  return {
+    pin: copyPin(state.pin),
+    timeMicros: state.timeMicros,
+    rgbaHash: state.rgbaHash,
+    canvasDigest: state.canvas?.canvasDigest ?? null,
+    canvasMatchesNative: state.canvas?.canvasMatchesNative ?? null,
+    nativeOpaque: state.canvas?.nativeOpaque ?? null,
+    width: state.canvas?.width ?? null,
+    height: state.canvas?.height ?? null,
+  };
 }

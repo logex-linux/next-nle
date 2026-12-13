@@ -37,6 +37,22 @@ export interface BridgeStatus {
   capabilities: BridgeCapabilities;
   /** Count of commands applied through this bridge in the session. */
   applied: number;
+  /** Identity of the last `nle://revision` event received (no token, no command input). */
+  lastRevision?: RevisionEventReceipt | null;
+}
+
+/**
+ * Read-only receipt of one `nle://revision` event: the identity the backend
+ * actually emitted. It carries no snapshot token and no command input, and it
+ * is recorded before the bridge filters stale or already-answered events.
+ */
+export interface RevisionEventReceipt {
+  projectId: string;
+  revision: number;
+  commandId: string | null;
+  reason: string | null;
+  /** `local` when the event answers a command this bridge is applying; otherwise another writer. */
+  origin: 'local' | 'external';
 }
 
 export type ApplyResult = { ok: true; revision: number; project: Project } | { ok: false; error: CommandError };
@@ -69,6 +85,21 @@ export interface AssetImportReceipt {
 export interface ProxyProgress {
   phase: 'transcoding' | 'proxying';
   progress: number;
+}
+
+/** `media_proxy_prepare` receipt: the derived artifact the backend actually wrote. */
+export interface ProxyReceipt {
+  /** Project-relative POSIX path of the generated artifact (never the source itself). */
+  relativePath: string;
+  contentHash: string;
+  encoder: string;
+  fallbacks: unknown[];
+}
+
+/** Session / file context a proxy request must still match when it is prepared. */
+export interface ProxySourceContext {
+  projectId?: string;
+  projectRoot?: string;
 }
 
 export interface FrameReceipt {
@@ -150,7 +181,12 @@ export interface EditorBridge {
 
   probeMedia?(locator: string): Promise<MediaProbeReceipt>;
   importAsset?(request: AssetImportRequest): Promise<AssetImportReceipt>;
-  prepareProxy?(locator: string, onProgress: (p: ProxyProgress) => void): Promise<{ relativePath: string }>;
+  /**
+   * Prepares a derived proxy for `locator`. `source` names the session/file
+   * context the source was imported into; a context that no longer matches the
+   * active session is an error, never a silent re-target.
+   */
+  prepareProxy?(locator: string, onProgress: (p: ProxyProgress) => void, source?: ProxySourceContext): Promise<ProxyReceipt>;
   renderFrame?(timeMicros: string, options?: { canvasId?: string; variantId?: string }): Promise<FrameReceipt>;
 
   jobs?(): Job[];
@@ -179,3 +215,22 @@ export const NO_CAPABILITIES: BridgeCapabilities = {
 
 /** Project-relative POSIX locator, same rule as the contract's `relativePath`. */
 export const SAFE_LOCATOR = /^(?!\/)(?!.*[A-Za-z]:)(?!.*\\)(?!.*(?:^|\/)\.\.(?:\/|$))(?!.*\/\/)(?!.*[\u0000-\u001f]).+$/;
+
+export const SHA256_HASH = /^sha256:[a-f0-9]{64}$/;
+
+/**
+ * Validates a `media_proxy_prepare` receipt. A proxy is a derived artifact: it
+ * has to be a project-relative POSIX path inside the project, it may never be
+ * the source file itself, and the four receipt fields have to be present. An
+ * invalid receipt is an error — the caller must not report the task as ready.
+ */
+export function checkProxyReceipt(raw: unknown, source: string): { ok: true; receipt: ProxyReceipt } | { ok: false; reason: string } {
+  if (!raw || typeof raw !== 'object') return { ok: false, reason: '代理回执不是对象' };
+  const r = raw as Record<string, unknown>;
+  if (typeof r.relativePath !== 'string' || !SAFE_LOCATOR.test(r.relativePath)) return { ok: false, reason: `代理回执 relativePath 不是工程内相对路径：${String(r.relativePath)}` };
+  if (r.relativePath === source) return { ok: false, reason: '代理回执指向源文件本身，源素材身份不得被改写' };
+  if (typeof r.contentHash !== 'string' || !SHA256_HASH.test(r.contentHash)) return { ok: false, reason: '代理回执 contentHash 不是 sha256' };
+  if (typeof r.encoder !== 'string' || !r.encoder) return { ok: false, reason: '代理回执缺少 encoder' };
+  if (!Array.isArray(r.fallbacks)) return { ok: false, reason: '代理回执缺少 fallbacks' };
+  return { ok: true, receipt: { relativePath: r.relativePath, contentHash: r.contentHash, encoder: r.encoder, fallbacks: r.fallbacks } };
+}

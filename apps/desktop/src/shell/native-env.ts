@@ -79,12 +79,33 @@ interface NativeWindow {
   __TAURI_INTERNALS__?: unknown;
 }
 
+/** The exact injected string, but only when it is bounded and free of control characters. */
+export type RawInjection = { ok: true; text: string } | { ok: false; reason: string };
+
+const RAW_MAX = 64;
+
+/**
+ * Validated view of a raw injected string for read-only receipts. The exact
+ * text is exposed only when it is a non-empty string of at most `RAW_MAX`
+ * characters without control characters; anything else is reported as rejected
+ * and its bytes are never copied into the DOM.
+ */
+export function rawInjection(raw: unknown): RawInjection | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'string') return { ok: false, reason: '不是字符串' };
+  if (raw.length === 0 || raw.length > RAW_MAX) return { ok: false, reason: `长度 ${raw.length} 不在 1..${RAW_MAX}` };
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return { ok: false, reason: '含控制字符' };
+  return { ok: true, text: raw };
+}
+
 export function readNativeEnv(win: unknown = typeof window === 'undefined' ? undefined : window) {
   const w = (win ?? {}) as NativeWindow;
   return {
     isNative: w.__TAURI_INTERNALS__ !== undefined,
     project: parseProjectInjection(w.__NLE_PROJECT__),
     titlebar: parseTitlebar(w.__NLE_TITLEBAR__),
+    /** Exact raw `__NLE_TITLEBAR__` string when it validates, otherwise why it was refused. */
+    titlebarRaw: rawInjection(w.__NLE_TITLEBAR__),
   };
 }
 

@@ -24,6 +24,7 @@ fn main() {
             commands::redo,
             commands::media_probe,
             commands::media_import_probe,
+            commands::media_proxy_prepare,
             commands::render_frame,
             commands::start_exports,
             commands::job_status,

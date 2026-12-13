@@ -3,15 +3,12 @@ use nle_core::{
     schema::{contract, Contract, Validator},
     EditError, Editor,
 };
-use nle_media::{MediaConfig, ProjectRoot, RenderEngine};
+use nle_media::{MediaConfig, ProjectRoot, RenderEngine, INGEST_MAX_BYTES};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
-/// Upper bound for one provider ingest copy. Both raw and video providers are
-/// copied under this budget before decode.
-const INGEST_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// Directly decodable local video containers. Anything else (playlists,
 /// subfile/protocol references, stills or unknown extensions) is refused.
 const INGEST_VIDEO_EXTENSIONS: [&str; 5] = ["mp4", "mov", "m4v", "mkv", "webm"];

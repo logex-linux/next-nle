@@ -14,7 +14,7 @@ const KIND_ORDER: Record<string, number> = { footage: 0, image: 1, audio: 2, fon
 
 function TaskRow({ task }: { task: AssetTask }) {
   const active = ACTIVE_STAGES.has(task.stage);
-  const tone = task.stage === 'failed' || task.stage === 'missing' ? 'danger' : task.stage === 'ready' ? 'success' : 'accent';
+  const tone = task.error || task.stage === 'failed' || task.stage === 'missing' ? 'danger' : task.stage === 'ready' ? 'success' : 'accent';
   return (
     <div className={`asset-task is-${task.stage}`} data-stage={task.stage}>
       <div className="job-line">
@@ -27,6 +27,16 @@ function TaskRow({ task }: { task: AssetTask }) {
       <span className="job-detail" title={task.message}>
         {task.message}
       </span>
+      {task.proxy && (
+        <span className="job-detail" title={`代理产物 ${task.proxy.relativePath} · ${task.proxy.contentHash}`} style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+          代理产物 {task.proxy.relativePath} · {task.proxy.encoder}
+        </span>
+      )}
+      {task.error && (
+        <span className="job-detail" role="alert" style={{ color: 'var(--danger)', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+          {task.error.code}: {task.error.message}
+        </span>
+      )}
     </div>
   );
 }

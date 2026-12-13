@@ -93,6 +93,15 @@ interface FrameIdentity {
   rgbaHash: string;
   snapshotHash: string;
   pipeline: string;
+  /** SHA-256 of the canvas backing bytes read back for this paint; null when unproven. */
+  canvasDigest: string | null;
+  canvasMatchesNative: boolean | null;
+}
+
+/** Bare lower-case hex body of a `sha256:`-prefixed or bare digest; `''` when unusable. */
+function digestBody(v: string): string {
+  const body = v.toLowerCase().replace(/^sha-?256:/, '');
+  return /^[0-9a-f]{64}$/.test(body) ? body : '';
 }
 
 /** Frame failures that mean the pin itself can no longer be used. */
@@ -151,26 +160,74 @@ export function NativeProgramFrame({ projectId, revision, canvasId, variantId, t
   /** One automatic re-pin per identity, so a dead pin recovers without looping. */
   const repinRef = useRef<{ identity: string; used: boolean } | null>(null);
 
+  /** Bumped by every paint and every clear, so a proof knows its paint is still the newest one. */
+  const paintSeqRef = useRef(0);
+
   const clearCanvas = useCallback(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    paintSeqRef.current += 1;
   }, []);
 
   /** Puts the receipt's own bytes on the canvas; the bitmap size follows the pinned canvas. */
-  const commit = useCallback((decoded: DecodedPinnedFrame) => {
+  const commit = useCallback((decoded: DecodedPinnedFrame): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; seq: number } | null => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx) return false;
+    if (!canvas || !ctx) return null;
     // Resizing resets the bitmap, so it only happens when the pinned canvas really changed.
     if (canvas.width !== decoded.width) canvas.width = decoded.width;
     if (canvas.height !== decoded.height) canvas.height = decoded.height;
     // Straight sRGB RGBA8 in, straight alpha out: putImageData does not premultiply.
     const pixels = new Uint8ClampedArray(decoded.rgba.buffer as ArrayBuffer, decoded.rgba.byteOffset, decoded.rgba.length);
     ctx.putImageData(new ImageData(pixels, decoded.width, decoded.height), 0, 0);
-    setFrame({ timeMicros: decoded.timeMicros, revision: decoded.revision, width: decoded.width, height: decoded.height, rgbaHash: decoded.rgbaHash, snapshotHash: decoded.snapshotHash, pipeline: decoded.pipeline });
-    return true;
+    paintSeqRef.current += 1;
+    return { canvas, ctx, seq: paintSeqRef.current };
   }, []);
+
+  /** True when every alpha byte is 255, i.e. no premultiplied roundtrip can lose information. */
+function isOpaque(rgba: Uint8Array): boolean {
+  for (let i = 3; i < rgba.length; i += 4) if (rgba[i] !== 255) return false;
+  return true;
+}
+
+/**
+   * Evidence for the paint that just happened: SHA-256 of the canvas backing
+   * bytes read back with exactly one `getImageData`, hashed exactly once.
+   * Freshness is not re-read from the canvas — it is the paint sequence plus the
+   * current pin / generation / canvas identity, re-checked when the hash returns,
+   * so a repaint, a clear or a newer pin can never be recorded as this frame.
+   * Returns `'stale'` when the paint no longer belongs to the current pin, and
+   * `null` when the backing bytes cannot be read at all (nothing is then
+   * claimed). A non-opaque native frame whose read-back bytes differ is
+   * reported as `canvasMatchesNative: false` with `nativeOpaque: false`: the
+   * premultiplied roundtrip makes that mismatch unprovable, not contradictory.
+   */
+  const provePaint = useCallback(
+    async (
+      native: NativeRenderModule,
+      painted: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; seq: number },
+      decoded: DecodedPinnedFrame,
+      pin: RenderPin,
+      generation: number,
+    ): Promise<{ canvasDigest: string; canvasMatchesNative: boolean; nativeOpaque: boolean } | 'stale' | null> => {
+      let bytes: Uint8Array;
+      try {
+        const image = painted.ctx.getImageData(0, 0, painted.canvas.width, painted.canvas.height);
+        if (image.data.length !== decoded.width * decoded.height * 4) return null;
+        bytes = new Uint8Array(image.data.buffer, image.data.byteOffset, image.data.byteLength);
+      } catch {
+        return null;
+      }
+      const digest = await native.sha256Hex(bytes);
+      const stillOurs =
+        mountedRef.current && generation === generationRef.current && pinRef.current === pin && paintSeqRef.current === painted.seq && canvasRef.current === painted.canvas && painted.canvas.width === decoded.width && painted.canvas.height === decoded.height;
+      if (!stillOurs) return 'stale';
+      const nativeBody = digestBody(decoded.rgbaHash);
+      return { canvasDigest: digest, canvasMatchesNative: nativeBody !== '' && nativeBody === digest, nativeOpaque: isOpaque(decoded.rgba) };
+    },
+    [],
+  );
 
   /** Drains `wantedRef` one frame at a time, so playback never piles up IPC calls. */
   const pump = useCallback(async () => {
@@ -190,9 +247,25 @@ export function NativeProgramFrame({ projectId, revision, canvasId, variantId, t
           if (decoded.timeMicros !== job.timeMicros || !native.matchesPinnedIdentity(job.pin, { revision: decoded.revision, snapshotHash: decoded.snapshotHash })) {
             throw new native.NativeRenderError('SNAPSHOT_MISMATCH', '帧回执与当前 pin 不一致', { expected: job.timeMicros, actual: decoded.timeMicros });
           }
-          // The registry only learns about a frame whose bytes really reached the canvas.
-          if (commit(decoded)) native.recordProgramFrame(job.pin, decoded.timeMicros, decoded.rgbaHash);
-          else native.clearProgramFrame(job.pin);
+          // The registry only learns about a frame whose bytes really reached the canvas
+          // and whose backing bytes were hashed for that exact paint.
+          // The registry must not keep the previous paint while this paint is still
+          // being proven: clear it synchronously, before the bytes reach the canvas.
+          native.clearProgramFrame(job.pin);
+          const painted = commit(decoded);
+          if (!painted) {
+            native.clearProgramFrame(job.pin);
+            continue;
+          }
+          const proof = await provePaint(native, painted, decoded, job.pin, generation);
+          if (proof === 'stale') continue;
+          if (proof === null) {
+            native.clearProgramFrame(job.pin);
+            setFrame({ timeMicros: decoded.timeMicros, revision: decoded.revision, width: decoded.width, height: decoded.height, rgbaHash: decoded.rgbaHash, snapshotHash: decoded.snapshotHash, pipeline: decoded.pipeline, canvasDigest: null, canvasMatchesNative: null });
+            continue;
+          }
+          native.recordProgramFrame(job.pin, decoded.timeMicros, decoded.rgbaHash, { canvasDigest: proof.canvasDigest, canvasMatchesNative: proof.canvasMatchesNative, nativeOpaque: proof.nativeOpaque, width: decoded.width, height: decoded.height });
+          setFrame({ timeMicros: decoded.timeMicros, revision: decoded.revision, width: decoded.width, height: decoded.height, rgbaHash: decoded.rgbaHash, snapshotHash: decoded.snapshotHash, pipeline: decoded.pipeline, canvasDigest: proof.canvasDigest, canvasMatchesNative: proof.canvasMatchesNative });
         } catch (e) {
           if (!mountedRef.current || generation !== generationRef.current || pinRef.current !== job.pin) continue;
           const { code, message } = describeError(e);
@@ -211,7 +284,7 @@ export function NativeProgramFrame({ projectId, revision, canvasId, variantId, t
     } finally {
       runningRef.current = false;
     }
-  }, [clearCanvas, commit]);
+  }, [clearCanvas, commit, provePaint]);
 
   const request = useCallback(
     (next: RenderPin, micros: string) => {
@@ -342,6 +415,8 @@ export function NativeProgramFrame({ projectId, revision, canvasId, variantId, t
       data-frame-width={frame ? String(frame.width) : ''}
       data-frame-height={frame ? String(frame.height) : ''}
       data-frame-pipeline={frame?.pipeline ?? ''}
+      data-frame-canvas-digest={frame?.canvasDigest ?? ''}
+      data-frame-canvas-matches-native={frame?.canvasMatchesNative === null || frame?.canvasMatchesNative === undefined ? '' : String(frame.canvasMatchesNative)}
       style={{ position: 'absolute', inset: 0 }}
     >
       <canvas

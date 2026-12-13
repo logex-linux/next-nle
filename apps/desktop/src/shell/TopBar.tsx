@@ -51,6 +51,8 @@ export function TopBar() {
   }
 
   const dirty = !!file && !!project && file.savedRevision !== project.revision;
+  /** Read-only receipt of the last `nle://revision` event (identity only — no token, no command input). */
+  const receipt = status?.lastRevision ?? null;
   const setAspect = (v: Aspect) => {
     app.set((s) => ({ ...s, aspect: v }));
     persistUi();
@@ -89,6 +91,15 @@ export function TopBar() {
         {file && (
           <IconButton icon="save" label={file.locator ? `保存 ${file.locator}` : '保存'} shortcut="⌘S" disabled={!dirty || pending > 0} onClick={() => void saveProject()} />
         )}
+        {receipt && (
+          <span
+            className="rev-chip"
+            data-revision-receipt={receipt.origin}
+            title={`nle://revision · 工程 ${receipt.projectId} · r${receipt.revision} · ${receipt.reason ?? '—'} · ${receipt.commandId ?? '无 commandId'} · ${receipt.origin === 'local' ? '本地命令' : '外部写入'}`}
+          >
+            nle://revision r{receipt.revision} · {receipt.origin === 'local' ? '本地' : '外部'}
+          </span>
+        )}
       </div>
 
       <div className="topbar-center" data-tauri-drag-region>
@@ -125,6 +136,12 @@ export function TopBar() {
         />
         <span className="topbar-sep" />
         <StatusLamp tone={tone} label={lamp} />
+        {/* A connected session can still be degraded (e.g. FFmpeg missing): say so instead of failing silently. */}
+        {status?.state === 'connected' && status.message && (
+          <span className="rev-chip" role="status" data-degraded="tool" title={status.message}>
+            <Icon name="warning" size={12} /> {status.message}
+          </span>
+        )}
         <IconButton
           icon={theme === 'light' ? 'moon' : 'sun'}
           label={theme === 'light' ? '切换到深色' : '切换到浅色'}

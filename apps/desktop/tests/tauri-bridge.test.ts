@@ -1,12 +1,19 @@
 /** TauriNativeBridge against the strict native double (SYNC-A02 + M2). */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import type { Project } from '@next-nle/contracts';
 import { MOCK_INBOX } from '../src/bridge/mock-bridge';
 import { TauriNativeBridge, toCommandError } from '../src/bridge/tauri-bridge';
 import { buildDemoProject } from '../src/mock/demo-project';
 import { ids, nativeDouble, settle } from './helpers/native-double';
 
 const preset = (orientation: '16:9' | '9:16' | '1:1' = '16:9') => ({ id: `p-${orientation.replace(':', 'x')}`, label: `P ${orientation}`, orientation, codec: 'x', width: 1920, height: 1080 });
+const captionEdit = (project: Project, value: string) => {
+  const clip = project.tracks.find((t) => t.kind === 'subtitle')!.clips[0]!;
+  return { type: 'timeline.update_clip' as const, clipId: clip.id, patch: { op: 'replace' as const, path: '/text', value } };
+};
+const projectB = (): Project => ({ ...buildDemoProject(), id: 'bbbbbbbb-0000-4000-8000-00000000000b', name: 'B 工程' });
+const PROXY_SOURCE = 'media/inbox/screen-capture.mkv';
 
 describe('tauri native bridge · session attach', () => {
   it('attaches to the session the shell opened at startup without calling open/create', async () => {
@@ -15,7 +22,8 @@ describe('tauri native bridge · session attach', () => {
     const status = await bridge.connect();
     assert.equal(status.state, 'connected');
     assert.equal(status.contractVersion, '1.1.0');
-    assert.deepEqual(native.calls.map((c) => c.command), ['get_snapshot']);
+    assert.deepEqual(native.calls.map((c) => c.command), ['get_snapshot', 'get_snapshot']);
+    assert.deepEqual(native.calls[1]!.input, { includeSessionId: true }, 'the activation id is read through the approved opt-in');
     assert.deepEqual(bridge.fileInfo(), { projectRoot: '/Users/test/Movies/launch', locator: 'project.json', savedRevision: 0, contentHash: null });
     assert.equal(native.listenerCount('nle://revision'), 1);
     assert.equal(native.listenerCount('nle://job-progress'), 1);
@@ -26,9 +34,9 @@ describe('tauri native bridge · session attach', () => {
     const bridge = new TauriNativeBridge({ invoke: native.invoke, listen: native.listen, newId: ids(), target: { projectRoot: '/Volumes/Edit/launch', locator: 'cut.json' } });
     const status = await bridge.connect();
     assert.equal(status.state, 'connected');
-    assert.deepEqual(native.calls.map((c) => c.command), ['get_snapshot', 'project_open', 'get_snapshot']);
+    assert.deepEqual(native.calls.map((c) => c.command), ['get_snapshot', 'project_open', 'get_snapshot', 'get_snapshot']);
     assert.deepEqual(native.calls[1]!.input, { projectRoot: '/Volumes/Edit/launch', locator: 'cut.json' });
-    assert.equal(bridge.fileInfo()?.contentHash, `sha256:${'a'.repeat(64)}`);
+    assert.equal(bridge.fileInfo()?.contentHash, native.diskHash('cut.json'));
   });
 
   it('stays offline with the reason when nothing is injected — it never creates a demo project', async () => {
@@ -109,10 +117,10 @@ describe('tauri native bridge · project files', () => {
     const bridge = new TauriNativeBridge({ invoke: native.invoke, listen: native.listen, newId: ids(), target: { projectRoot: '/p', locator: 'cut.json' } });
     await bridge.connect();
     const info = await bridge.saveProject();
-    assert.deepEqual(native.calls.at(-1)!.input, { locator: 'cut.json', expectedRevision: 0, expectedContentHash: `sha256:${'a'.repeat(64)}` });
+    assert.deepEqual(native.calls.at(-1)!.input, { locator: 'cut.json', expectedRevision: 0, expectedContentHash: native.diskHash('cut.json') });
     assert.equal(info.savedRevision, 0);
     // Another program rewrote the file: the remembered hash no longer matches.
-    (bridge as unknown as { file: { contentHash: string } }).file.contentHash = `sha256:${'f'.repeat(64)}`;
+    native.externalWrite('cut.json');
     await assert.rejects(bridge.saveProject(), (e: { code: string }) => e.code === 'SOURCE_CHANGED');
   });
 
@@ -164,6 +172,154 @@ describe('tauri native bridge · media and frames', () => {
     await bridge.connect();
     await assert.rejects(bridge.renderFrame('0'));
     assert.equal(bridge.status().capabilities.renderFrame, false);
+  });
+});
+
+describe('tauri native bridge · saved-file identity (C06)', () => {
+  it('keeps the opened file after repeated connects and saves it without touching the startup file', async () => {
+    const native = nativeDouble({ open: buildDemoProject(), root: '/A', openLocator: 'a.json', projectFiles: { 'b.json': projectB() } });
+    const newId = ids();
+    const bridge = new TauriNativeBridge({ invoke: native.invoke, listen: native.listen, newId, target: { projectRoot: '/A', locator: 'a.json' } });
+    await bridge.connect();
+    const aBefore = structuredClone(native.disk['a.json']);
+    const aHash = native.diskHash('a.json');
+
+    await bridge.openProject({ projectRoot: '/B', locator: 'b.json' });
+    await bridge.connect();
+    await bridge.connect();
+    const bHash = native.diskHash('b.json');
+    assert.deepEqual(bridge.fileInfo(), { projectRoot: '/B', locator: 'b.json', savedRevision: 0, contentHash: bHash });
+
+    const edit = await bridge.apply({ commandId: newId(), expectedRevision: 0, body: captionEdit(await bridge.getProject(), 'B 的修改') });
+    assert.equal(edit.ok, true);
+    const info = await bridge.saveProject();
+    assert.deepEqual([info.projectRoot, info.locator, info.savedRevision], ['/B', 'b.json', 1]);
+    assert.deepEqual(
+      native.calls.filter((c) => c.command === 'project_save').map((c) => c.input),
+      [{ locator: 'b.json', expectedRevision: 1, expectedContentHash: bHash }],
+      'the save pairs B locator with B hash only',
+    );
+    assert.deepEqual(native.disk['a.json'], aBefore, 'the startup file is untouched');
+    assert.equal(native.diskHash('a.json'), aHash);
+    assert.equal(native.disk['b.json']!.revision, 1);
+  });
+
+  it('creates a project in another root, reconnects and saves it without touching the startup file', async () => {
+    const native = nativeDouble({ open: buildDemoProject(), root: '/A', openLocator: 'a.json' });
+    const newId = ids();
+    const bridge = new TauriNativeBridge({ invoke: native.invoke, listen: native.listen, newId, target: { projectRoot: '/A', locator: 'a.json' } });
+    await bridge.connect();
+    const aBefore = structuredClone(native.disk['a.json']);
+
+    await bridge.createProject({ projectRoot: '/B', locator: 'b.json' }, projectB());
+    await bridge.connect();
+    assert.deepEqual(bridge.fileInfo(), { projectRoot: '/B', locator: 'b.json', savedRevision: 0, contentHash: native.diskHash('b.json') });
+
+    await bridge.apply({ commandId: newId(), expectedRevision: 0, body: captionEdit(await bridge.getProject(), '新建后修改') });
+    const info = await bridge.saveProject();
+    assert.deepEqual([info.projectRoot, info.locator, info.savedRevision], ['/B', 'b.json', 1]);
+    assert.deepEqual(native.disk['a.json'], aBefore);
+    assert.equal(native.disk['b.json']!.revision, 1);
+  });
+
+  it('still refuses a save whose file changed on disk, keeping the recorded identity', async () => {
+    const native = nativeDouble({ open: buildDemoProject(), root: '/A', openLocator: 'a.json', projectFiles: { 'b.json': projectB() } });
+    const newId = ids();
+    const bridge = new TauriNativeBridge({ invoke: native.invoke, listen: native.listen, newId, target: { projectRoot: '/A', locator: 'a.json' } });
+    await bridge.connect();
+    await bridge.openProject({ projectRoot: '/B', locator: 'b.json' });
+    await bridge.connect();
+    await bridge.saveProject();
+    const recorded = structuredClone(bridge.fileInfo());
+    native.externalWrite('b.json');
+    await assert.rejects(bridge.saveProject(), (e: { code: string }) => e.code === 'SOURCE_CHANGED');
+    assert.deepEqual(bridge.fileInfo(), recorded);
+  });
+
+  it('never pairs the injected startup locator with a session in another root', async () => {
+    const native = nativeDouble({ open: projectB(), root: '/C' });
+    const bridge = new TauriNativeBridge({ invoke: native.invoke, listen: native.listen, newId: ids(), target: { projectRoot: '/A', locator: 'a.json' } });
+    await bridge.connect();
+    assert.deepEqual(bridge.fileInfo(), { projectRoot: '/C', locator: null, savedRevision: null, contentHash: null });
+    await assert.rejects(bridge.saveProject(), (e: { code: string }) => e.code === 'VALIDATION_FAILED');
+    assert.equal(native.calls.some((c) => c.command === 'project_save'), false);
+  });
+});
+
+describe('tauri native bridge · proxy preparation (C06)', () => {
+  const proxyBridge = (options: Parameters<typeof nativeDouble>[0] = {}) => {
+    const native = nativeDouble({ open: buildDemoProject(), files: MOCK_INBOX, ...options });
+    const bridge = new TauriNativeBridge({ invoke: native.invoke, listen: native.listen, newId: ids(), target: { projectRoot: '/Users/test/Movies/launch', locator: 'project.json' } });
+    return { native, bridge };
+  };
+
+  it('reads the activation id, prepares a width-limited proxy and leaves the project untouched', async () => {
+    const { native, bridge } = proxyBridge();
+    await bridge.connect();
+    assert.equal(bridge.status().capabilities.proxyPrepare, true);
+    const before = await bridge.getProject();
+    const phases: string[] = [];
+    const receipt = await bridge.prepareProxy!(PROXY_SOURCE, (p) => phases.push(p.phase));
+    const call = native.calls.at(-1)!;
+    assert.equal(call.command, 'media_proxy_prepare');
+    assert.deepEqual(call.input, { locator: PROXY_SOURCE, maxWidth: 960 });
+    assert.equal(call.envelope.expectedSessionId, native.sessionId());
+    assert.deepEqual(Object.keys(receipt).sort(), ['contentHash', 'encoder', 'fallbacks', 'relativePath']);
+    assert.match(receipt.relativePath, /^\.proxies\//);
+    assert.ok(native.calls.some((c) => c.command === 'get_snapshot' && c.input.includeSessionId === true));
+    const after = await bridge.getProject();
+    assert.equal(after.revision, before.revision, 'a proxy is a derived artifact, not a project change');
+    assert.deepEqual(after.assets, before.assets, 'no asset identity rewrite');
+    assert.equal(native.calls.some((c) => c.command === 'dispatch'), false);
+    assert.deepEqual(phases, ['transcoding', 'proxying']);
+  });
+
+  it('turns the capability off and surfaces the failure when the shell does not register the command', async () => {
+    const { bridge } = proxyBridge({ unregistered: ['media_proxy_prepare'] });
+    await bridge.connect();
+    await assert.rejects(bridge.prepareProxy!(PROXY_SOURCE, () => {}), (e: { code: string }) => e.code === 'COMMAND_NOT_FOUND');
+    assert.equal(bridge.status().capabilities.proxyPrepare, false, 'no silent fallback');
+  });
+
+  it('refuses a receipt that is not a project-relative derived artifact', async () => {
+    const { bridge } = proxyBridge({ proxy: { receipt: { relativePath: '/tmp/evil.mp4', contentHash: `sha256:${'c'.repeat(64)}`, encoder: 'libx264', fallbacks: [] } } });
+    await bridge.connect();
+    await assert.rejects(bridge.prepareProxy!(PROXY_SOURCE, () => {}), (e: { code: string }) => e.code === 'PROXY_RECEIPT_INVALID');
+  });
+
+  it('refuses to prepare a proxy for a source bound to another session context', async () => {
+    const { native, bridge } = proxyBridge();
+    await bridge.connect();
+    const foreign = { projectId: 'cccccccc-0000-4000-8000-00000000000c' };
+    await assert.rejects(bridge.prepareProxy!(PROXY_SOURCE, () => {}, foreign), (e: { code: string }) => e.code === 'SESSION_CONFLICT');
+    assert.equal(native.calls.some((c) => c.command === 'media_proxy_prepare'), false);
+  });
+
+  it('native double refuses a foreign activation envelope and a missing source', async () => {
+    const { native } = proxyBridge();
+    await assert.rejects(native.invoke('media_proxy_prepare', { expectedSessionId: 'session-999', input: { locator: PROXY_SOURCE, maxWidth: 960 } }), (e: { code: string }) => e.code === 'SESSION_CONFLICT');
+    await assert.rejects(native.invoke('media_proxy_prepare', { input: { locator: PROXY_SOURCE, maxWidth: 960 } }), (e: { code: string }) => e.code === 'VALIDATION_FAILED');
+    await assert.rejects(native.invoke('media_proxy_prepare', { expectedSessionId: native.sessionId(), input: { locator: 'media/inbox/nope.mkv', maxWidth: 960 } }), (e: { code: string }) => e.code === 'IO_ERROR');
+  });
+});
+
+describe('tauri native bridge · nle://revision receipt', () => {
+  it('records the last event identity, including own commands, without tokens or inputs', async () => {
+    const native = nativeDouble({ open: buildDemoProject() });
+    const newId = ids();
+    const bridge = new TauriNativeBridge({ invoke: native.invoke, listen: native.listen, newId });
+    await bridge.connect();
+    assert.equal(bridge.status().lastRevision, null);
+    const own = newId();
+    await bridge.apply({ commandId: own, expectedRevision: 0, body: captionEdit(await bridge.getProject(), '本地修改') });
+    await settle();
+    assert.deepEqual(bridge.status().lastRevision, { projectId: buildDemoProject().id, revision: 1, commandId: own, reason: 'dispatch', origin: 'local' });
+    native.external({ type: 'timeline.remove_clip', clipId: buildDemoProject().tracks.find((t) => t.kind === 'subtitle')!.clips[1]!.id });
+    await settle();
+    const last = bridge.status().lastRevision!;
+    assert.equal(last.origin, 'external');
+    assert.equal(last.revision, 2);
+    assert.deepEqual(Object.keys(last).sort(), ['commandId', 'origin', 'projectId', 'reason', 'revision']);
   });
 });
 
@@ -229,5 +385,222 @@ describe('tauri native bridge · exports', () => {
     await bridge.refreshJobs();
     assert.deepEqual(bridge.jobs()[0]!.error, { code: 'ENCODER_FAILED', message: 'ffmpeg exited 1' });
     assert.equal(bridge.jobs()[0]!.state, 'failed');
+  });
+});
+
+describe('tauri native bridge · concurrent same-root open (C06 P1)', () => {
+  /**
+   * Ordered double: every call executes natively at once, but a chosen
+   * response is withheld until the test releases it. This pins the interleaving
+   * where the second activation has already replaced the session while the
+   * first open is still waiting for its own snapshot.
+   */
+  const ordered = (options: Parameters<typeof nativeDouble>[0]) => {
+    const native = nativeDouble(options);
+    const hold = new Set<string>();
+    const held: Array<() => void> = [];
+    const invoke = ((command: string, args: { input: Record<string, unknown> }) => {
+      const result = native.invoke(command, args as never);
+      if (!hold.has(command)) return result;
+      hold.delete(command);
+      return new Promise((resolve, reject) => held.push(() => void result.then(resolve, reject)));
+    }) as typeof native.invoke;
+    return {
+      native,
+      invoke,
+      listen: native.listen,
+      holdNext: (command: string) => hold.add(command),
+      release: async () => {
+        const next = held.shift();
+        next?.();
+        await settle();
+      },
+    };
+  };
+
+  const projectC = (): Project => ({ ...buildDemoProject(), id: 'cccccccc-0000-4000-8000-00000000000c', name: 'C 工程' });
+
+  it('never binds the B receipt to the C snapshot, so an implicit save cannot overwrite B', async () => {
+    const d = ordered({ open: buildDemoProject(), root: '/R', openLocator: 'a.json', projectFiles: { 'b.json': projectB(), 'c.json': projectC() } });
+    const bridge = new TauriNativeBridge({ invoke: d.invoke, listen: d.listen, newId: ids(), target: { projectRoot: '/R', locator: 'a.json' } });
+    await bridge.connect();
+    const bBefore = structuredClone(d.native.disk['b.json']);
+
+    // B activates natively, but its receipt is withheld; C then replaces the session.
+    d.holdNext('project_open');
+    const openB = bridge.openProject({ projectRoot: '/R', locator: 'b.json' });
+    await settle();
+    const openC = bridge.openProject({ projectRoot: '/R', locator: 'c.json' });
+    await settle();
+    assert.deepEqual(bridge.fileInfo(), { projectRoot: '/R', locator: 'c.json', savedRevision: 0, contentHash: d.native.diskHash('c.json') });
+    await d.release(); // B's receipt now arrives against the C session
+    await openB;
+
+    assert.equal(d.native.project()!.id, projectC().id, 'the native session is C');
+    assert.deepEqual(bridge.fileInfo(), { projectRoot: '/R', locator: 'c.json', savedRevision: 0, contentHash: d.native.diskHash('c.json') }, "B's receipt is never bound to the C session");
+    const info = await bridge.saveProject();
+    assert.equal(info.locator, 'c.json');
+    assert.deepEqual(
+      d.native.calls.filter((c) => c.command === 'project_save').map((c) => c.input.locator),
+      ['c.json'],
+      'the save pairs C locator with C hash only',
+    );
+    assert.deepEqual(d.native.disk['b.json'], bBefore, 'B is never overwritten by C');
+    await openC;
+  });
+
+  it('never records a receipt that does not name its own project', async () => {
+    const native = nativeDouble({ open: buildDemoProject(), root: '/R', openLocator: 'a.json', projectFiles: { 'b.json': projectB() } });
+    const invoke = ((command: string, args: { input: Record<string, unknown> }) => {
+      if (command !== 'project_open') return native.invoke(command, args as never);
+      return native.invoke(command, args as never).then((receipt) => {
+        const { projectId: _dropped, ...rest } = receipt as Record<string, unknown>;
+        return { ...rest, project: { ...(rest.project as Project), id: 'dddddddd-0000-4000-8000-00000000000d' } };
+      });
+    }) as typeof native.invoke;
+    const bridge = new TauriNativeBridge({ invoke, listen: native.listen, newId: ids(), target: { projectRoot: '/R', locator: 'a.json' } });
+    await bridge.connect();
+    await bridge.openProject({ projectRoot: '/R', locator: 'b.json' });
+    assert.deepEqual(bridge.fileInfo(), { projectRoot: '/R', locator: null, savedRevision: null, contentHash: null });
+    await assert.rejects(bridge.saveProject(), (e: { code: string }) => e.code === 'VALIDATION_FAILED');
+    assert.equal(native.calls.some((c) => c.command === 'project_save'), false);
+  });
+
+  it('refuses to switch projects while a save is in flight, and to save while a switch is in flight', async () => {
+    const d = ordered({ open: buildDemoProject(), root: '/R', openLocator: 'a.json', projectFiles: { 'b.json': projectB() } });
+    const bridge = new TauriNativeBridge({ invoke: d.invoke, listen: d.listen, newId: ids(), target: { projectRoot: '/R', locator: 'a.json' } });
+    await bridge.connect();
+    d.holdNext('project_save');
+    const saving = bridge.saveProject();
+    await settle();
+    await assert.rejects(bridge.openProject({ projectRoot: '/R', locator: 'b.json' }), (e: { code: string }) => e.code === 'SESSION_CONFLICT');
+    await d.release();
+    assert.equal((await saving).locator, 'a.json');
+
+    d.holdNext('project_open');
+    const opening = bridge.openProject({ projectRoot: '/R', locator: 'b.json' });
+    await settle();
+    await assert.rejects(bridge.saveProject(), (e: { code: string }) => e.code === 'SESSION_CONFLICT');
+    await d.release();
+    await opening;
+    assert.equal(bridge.fileInfo()?.locator, 'b.json');
+  });
+});
+
+describe('tauri native bridge · missing external tool', () => {
+  it('makes a missing FFmpeg visible and degrades the capability that needed it', async () => {
+    const native = nativeDouble({ open: buildDemoProject(), files: MOCK_INBOX });
+    const invoke = ((command: string, args: { input: Record<string, unknown> }) =>
+      command === 'media_probe' ? Promise.reject({ code: 'TOOL_NOT_FOUND', message: 'ffprobe not found', data: { tool: 'ffprobe' } }) : native.invoke(command, args as never)) as typeof native.invoke;
+    const bridge = new TauriNativeBridge({ invoke, listen: native.listen, newId: ids(), target: { projectRoot: '/p', locator: 'project.json' } });
+    await bridge.connect();
+    await assert.rejects(bridge.probeMedia('media/inbox/room-tone.wav'), (e: { code: string }) => e.code === 'TOOL_NOT_FOUND');
+    assert.equal(bridge.status().capabilities.mediaImport, false);
+    assert.match(bridge.status().message ?? '', /FFmpeg/);
+    assert.equal(bridge.status().state, 'connected');
+  });
+});
+
+describe('tauri native bridge · project_save session envelope', () => {
+  it('saves against the known active session, and the double refuses a stale one', async () => {
+    const native = nativeDouble({ open: buildDemoProject(), root: '/A', openLocator: 'a.json' });
+    const bridge = new TauriNativeBridge({ invoke: native.invoke, listen: native.listen, newId: ids(), target: { projectRoot: '/A', locator: 'a.json' } });
+    await bridge.connect();
+    const info = await bridge.saveProject();
+    assert.equal(info.locator, 'a.json');
+    const save = native.calls.find((c) => c.command === 'project_save')!;
+    assert.equal(save.envelope.expectedSessionId, native.sessionId(), 'the save names the session it was issued against');
+
+    // The native side refuses a save that names a session which is no longer active.
+    await assert.rejects(
+      native.invoke('project_save', { expectedSessionId: 'session-999', input: { locator: 'other.json', expectedRevision: 0 } }),
+      (e: { code: string }) => e.code === 'SESSION_CONFLICT',
+    );
+    assert.equal(native.disk['other.json'], undefined, 'nothing was written for a foreign session');
+    await assert.rejects(
+      native.invoke('project_save', { expectedSessionId: 42 as unknown as string, input: { locator: 'other.json', expectedRevision: 0 } }),
+      (e: { code: string }) => e.code === 'VALIDATION_FAILED',
+    );
+    // The legacy call without the envelope still saves.
+    const legacy = await native.invoke('project_save', { input: { locator: 'other.json', expectedRevision: 0 } });
+    assert.equal((legacy as { relativePath: string }).relativePath, 'other.json');
+  });
+
+  it('names the freshly activated session on the initial save of a created project', async () => {
+    const native = nativeDouble({ open: buildDemoProject(), root: '/A', openLocator: 'a.json' });
+    const bridge = new TauriNativeBridge({ invoke: native.invoke, listen: native.listen, newId: ids(), target: { projectRoot: '/A', locator: 'a.json' } });
+    await bridge.connect();
+    const startupSession = native.sessionId();
+    await bridge.createProject({ projectRoot: '/B', locator: 'b.json' }, projectB());
+    const save = native.calls.find((c) => c.command === 'project_save')!;
+    assert.equal(save.envelope.expectedSessionId, native.sessionId());
+    assert.notEqual(save.envelope.expectedSessionId, startupSession, 'the startup session id is never reused for the new activation');
+    assert.ok(native.disk['b.json']);
+  });
+
+  it('keeps the legacy call when the shell does not expose a session id', async () => {
+    const native = nativeDouble({ open: buildDemoProject(), root: '/A', openLocator: 'a.json' });
+    const invoke = ((command: string, args: { input: Record<string, unknown> }) =>
+      native.invoke(command, args as never).then((raw) => {
+        if (command !== 'get_snapshot') return raw;
+        const { sessionId: _dropped, ...rest } = raw as Record<string, unknown>;
+        return rest;
+      })) as typeof native.invoke;
+    const bridge = new TauriNativeBridge({ invoke, listen: native.listen, newId: ids(), target: { projectRoot: '/A', locator: 'a.json' } });
+    await bridge.connect();
+    const info = await bridge.saveProject();
+    assert.equal(info.locator, 'a.json');
+    const save = native.calls.find((c) => c.command === 'project_save')!;
+    assert.deepEqual(save.envelope, {}, 'no envelope field when the session id is unknown');
+  });
+});
+
+describe('tauri native bridge · create vs. replacing session (C06 P1)', () => {
+  const projectC = (): Project => ({ ...buildDemoProject(), id: 'cccccccc-0000-4000-8000-00000000000c', name: 'C 工程' });
+
+  /**
+   * Ordered double: the opposite root/project replaces the session after
+   * `adopt(snapshot B)` and before create's own fresh session read answers.
+   */
+  const switchBeforeFreshRead = (options: Parameters<typeof nativeDouble>[0]) => {
+    const native = nativeDouble(options);
+    let armed = false;
+    let optIn = 0;
+    const invoke = ((command: string, args: { input: Record<string, unknown> }) => {
+      if (armed && command === 'get_snapshot' && args.input?.includeSessionId === true && ++optIn === 2) {
+        // adopt(B) has already run; C now takes the session before the fresh read is answered.
+        void native.invoke('project_open', { input: { projectRoot: '/C', locator: 'c.json' } } as never);
+      }
+      return native.invoke(command, args as never);
+    }) as typeof native.invoke;
+    return { native, invoke, listen: native.listen, arm: () => (armed = true) };
+  };
+
+  it('never pairs a foreign session id with the created locator, so nothing is overwritten', async () => {
+    const d = switchBeforeFreshRead({ open: buildDemoProject(), root: '/A', openLocator: 'a.json', projectFiles: { 'c.json': projectC() }, replaceUnsaved: true });
+    const bridge = new TauriNativeBridge({ invoke: d.invoke, listen: d.listen, newId: ids(), target: { projectRoot: '/A', locator: 'a.json' } });
+    await bridge.connect();
+    const aBefore = structuredClone(d.native.disk['a.json']);
+    const cBefore = structuredClone(d.native.disk['c.json']);
+
+    d.arm();
+    await assert.rejects(bridge.createProject({ projectRoot: '/B', locator: 'b.json' }, projectB()), (e: { code: string }) => e.code === 'SESSION_CONFLICT');
+    await settle();
+
+    assert.equal(d.native.project()!.id, projectC().id, 'the native session is C');
+    assert.equal(d.native.calls.some((c) => c.command === 'project_save'), false, 'no save was issued against the replaced session');
+    assert.equal(d.native.disk['b.json'], undefined, 'B is never written into C');
+    assert.deepEqual(d.native.disk['c.json'], cBefore);
+    assert.deepEqual(d.native.disk['a.json'], aBefore);
+  });
+
+  it('still names the created activation when no other session intervenes', async () => {
+    const native = nativeDouble({ open: buildDemoProject(), root: '/A', openLocator: 'a.json' });
+    const bridge = new TauriNativeBridge({ invoke: native.invoke, listen: native.listen, newId: ids(), target: { projectRoot: '/A', locator: 'a.json' } });
+    await bridge.connect();
+    await bridge.createProject({ projectRoot: '/B', locator: 'b.json' }, projectB());
+    const save = native.calls.find((c) => c.command === 'project_save')!;
+    assert.equal(save.envelope.expectedSessionId, native.sessionId());
+    assert.ok(native.disk['b.json']);
   });
 });

@@ -1,5 +1,5 @@
 /** Open / create a native project (boot screen and the top-bar switcher). */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '../design-system/components';
 import { Icon } from '../design-system/Icon';
 import { SAFE_LOCATOR } from '../bridge/types';
@@ -20,16 +20,27 @@ export function ProjectDialog({ onDone, compact }: { onDone?: () => void; compac
   const [locator, setLocator] = useState(file?.locator ?? target?.locator ?? 'project.json');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState<'open' | 'create' | null>(null);
+  /**
+   * Synchronous duplicate guard: `busy` is React state and only disables the
+   * controls on the next render, so an Enter + click in the same tick would
+   * otherwise submit two concurrent activations.
+   */
+  const submitting = useRef(false);
   const error = validateTarget(root, locator);
   const overwritesOpen = !!file && file.projectRoot === root.trim() && file.locator === locator.trim();
 
   const run = async (mode: 'open' | 'create') => {
-    if (error) return;
+    if (error || submitting.current) return;
+    submitting.current = true;
     setBusy(mode);
     const t = { projectRoot: root.trim(), locator: locator.trim() };
-    const ok = mode === 'open' ? await openProjectAt(t) : await createProjectAt(t, name);
-    setBusy(null);
-    if (ok) onDone?.();
+    try {
+      const ok = mode === 'open' ? await openProjectAt(t) : await createProjectAt(t, name);
+      if (ok) onDone?.();
+    } finally {
+      submitting.current = false;
+      setBusy(null);
+    }
   };
 
   return (
