@@ -263,7 +263,7 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 **Status** `blocked`. The `8ae8912` code candidate passed the 18 local gates, hosted macOS CI, all eight C05 delivery comparisons and native Full service product QC in three orientations. Full-timeline product FFV1 parity is 51/51. Pressure FFV1 is 60/60. The legacy benchmark still reports exit 1 and the previous a02/A06 receipts retain their original exits.
 
-The final unsigned arm64 bundle is built and fingerprinted. StepCode window control still denies `local.next-nle.desktop`. Complete the real WKWebView click-through and collect the workbench same-pin evidence, then start the independent `sol` review. The integration and release tag remain pending.
+The 2026-12-13 real WKWebView run reused the fingerprinted unsigned arm64 bundle. Native Program switching and Director QC ran in the packaged app. Two exit blockers remain. Opening or creating a different project leaves Save targeting the startup locator, where the checksum guard refuses the write. Importing an FFV1 source that requires a proxy reports that the native bridge cannot build one. See `SYNC-20261213-C06-WKWEBVIEW` for raw receipts and the remaining verification. The independent `sol` review, integration and release tag remain pending.
 
 ### Agent A
 
