@@ -6,6 +6,7 @@
  * services or native project-file operations.
  */
 import type { CommandError, EditorCommand, Project } from '@next-nle/contracts';
+import type { RenderPin } from './native-render';
 
 export type BridgeKind = 'mock' | 'tauri';
 export type ConnectionState = 'connecting' | 'connected' | 'syncing' | 'offline' | 'error';
@@ -51,6 +52,7 @@ export interface RevisionEventReceipt {
   revision: number;
   commandId: string | null;
   reason: string | null;
+  event: unknown;
   /** `local` when the event answers a command this bridge is applying; otherwise another writer. */
   origin: 'local' | 'external';
 }
@@ -98,8 +100,10 @@ export interface ProxyReceipt {
 
 /** Session / file context a proxy request must still match when it is prepared. */
 export interface ProxySourceContext {
+  sessionId?: string | null;
   projectId?: string;
   projectRoot?: string;
+  expectedSourceHash?: string;
 }
 
 export interface FrameReceipt {
@@ -137,6 +141,11 @@ export interface Job {
 }
 
 export type ExportProfile = 'ffv1' | 'h264' | 'hevc';
+
+export interface ExportOptions {
+  profile?: ExportProfile;
+  program?: { pin: RenderPin; durationMicros: number };
+}
 
 export interface ExportPreset {
   id: string;
@@ -190,13 +199,15 @@ export interface EditorBridge {
   renderFrame?(timeMicros: string, options?: { canvasId?: string; variantId?: string }): Promise<FrameReceipt>;
 
   jobs?(): Job[];
-  startExport?(preset: ExportPreset, options?: { profile?: ExportProfile }): Job;
+  startExport?(preset: ExportPreset, options?: ExportOptions): Job;
   cancelJob?(id: string): void;
   /** Re-query active jobs when progress events may have been missed. */
   refreshJobs?(): Promise<void>;
   /** Advance simulated work by n display frames (mock only; real jobs report progress). */
   tick?(frames: number): void;
 
+  /** Opaque identity of the native activation currently observed by the bridge. */
+  sessionIdentity?(): string | null;
   fileInfo?(): ProjectFileInfo | null;
   saveProject?(locator?: string): Promise<ProjectFileInfo>;
   openProject?(target: Required<ProjectTarget>): Promise<Project>;

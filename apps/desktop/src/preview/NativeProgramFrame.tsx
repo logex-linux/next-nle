@@ -19,16 +19,17 @@
  * active session. Nothing is reused across a bind or a reopen of the same
  * project/revision.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { formatI64Micros } from '@next-nle/contracts';
 import type { DecodedPinnedFrame, RenderPin } from '../bridge/native-render';
+import { app, useStore } from '../state/store';
 
 type NativeRenderModule = typeof import('../bridge/native-render');
 
 let nativeModule: Promise<NativeRenderModule> | null = null;
-/** Lazy, so a standalone browser session never pulls the Tauri IPC module. */
+let loadedNativeRender: NativeRenderModule | null = null;
 function loadNativeRender(): Promise<NativeRenderModule> {
-  nativeModule ??= import('../bridge/native-render');
+  nativeModule ??= import('../bridge/native-render').then((native) => (loadedNativeRender = native));
   return nativeModule;
 }
 
@@ -142,6 +143,7 @@ function bindAppliesTo(detail: unknown, current: { projectId: string; revision: 
 }
 
 export function NativeProgramFrame({ projectId, revision, canvasId, variantId, timeMicros, onStatus }: NativeProgramFrameProps) {
+  const project = useStore(app, (s) => s.project);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [pin, setPin] = useState<RenderPin | null>(null);
   const [frame, setFrame] = useState<FrameIdentity | null>(null);
@@ -163,7 +165,8 @@ export function NativeProgramFrame({ projectId, revision, canvasId, variantId, t
   /** Bumped by every paint and every clear, so a proof knows its paint is still the newest one. */
   const paintSeqRef = useRef(0);
 
-  const clearCanvas = useCallback(() => {
+  const clearCanvas = useCallback((owner: RenderPin | null) => {
+    if (owner) loadedNativeRender?.clearProgramFrame(owner);
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -253,14 +256,10 @@ function isOpaque(rgba: Uint8Array): boolean {
           // being proven: clear it synchronously, before the bytes reach the canvas.
           native.clearProgramFrame(job.pin);
           const painted = commit(decoded);
-          if (!painted) {
-            native.clearProgramFrame(job.pin);
-            continue;
-          }
+          if (!painted) continue;
           const proof = await provePaint(native, painted, decoded, job.pin, generation);
-          if (proof === 'stale') continue;
+          if (proof === 'stale' || !mountedRef.current || generation !== generationRef.current || pinRef.current !== job.pin) continue;
           if (proof === null) {
-            native.clearProgramFrame(job.pin);
             setFrame({ timeMicros: decoded.timeMicros, revision: decoded.revision, width: decoded.width, height: decoded.height, rgbaHash: decoded.rgbaHash, snapshotHash: decoded.snapshotHash, pipeline: decoded.pipeline, canvasDigest: null, canvasMatchesNative: null });
             continue;
           }
@@ -272,8 +271,7 @@ function isOpaque(rgba: Uint8Array): boolean {
           pinRef.current = null;
           setPin(null);
           setFrame(null);
-          clearCanvas();
-          void loadNativeRender().then((m) => m.clearProgramFrame(job.pin));
+          clearCanvas(job.pin);
           setStatus({ phase: 'error', code, message, revision: job.pin.revision, snapshotHash: job.pin.snapshotHash, canvasId: job.pin.canvasId, variantId: job.pin.variantId });
           if (PIN_FATAL.has(code) && repinRef.current && !repinRef.current.used) {
             repinRef.current.used = true;
@@ -288,35 +286,35 @@ function isOpaque(rgba: Uint8Array): boolean {
 
   const request = useCallback(
     (next: RenderPin, micros: string) => {
+      if (pinRef.current !== next) return;
       wantedRef.current = { pin: next, timeMicros: micros };
       generationRef.current += 1;
+      loadedNativeRender?.clearProgramFrame(next);
       void pump();
     },
     [pump],
   );
 
   // Pin lifecycle: one pin per (project, revision, canvas, variant), re-pinned from scratch on every bind.
-  useEffect(() => {
+  useLayoutEffect(() => {
     let cancelled = false;
     const identity = identityOf({ projectId, revision, canvasId, variantId });
     if (repinRef.current?.identity !== identity) repinRef.current = { identity, used: false };
     const previousPin = pinRef.current;
     pinRef.current = null;
     wantedRef.current = null;
-    generationRef.current += 1;
+    const generation = ++generationRef.current;
+    const superseded = () => cancelled || generation !== generationRef.current;
     setPin(null);
     setFrame(null);
-    clearCanvas();
+    clearCanvas(previousPin);
     setStatus({ phase: 'pinning', code: null, message: null, revision: null, snapshotHash: null, canvasId, variantId });
     void (async () => {
       try {
         const native = await loadNativeRender();
-        if (cancelled) return;
-        // The previous pin is no longer on screen, so nothing may reuse it — not even
-        // for the same project/revision after a bind or a reopen.
-        native.clearProgramFrame(previousPin ?? undefined);
+        if (superseded()) return;
         const context = await native.getRenderContext(variantId ?? undefined);
-        if (cancelled) return;
+        if (superseded()) return;
         // The UI must not pin a revision it is not showing; `nle://revision` brings the next one.
         if (context.projectId !== projectId || context.revision !== revision) {
           throw new native.NativeRenderError('REVISION_CONFLICT', `原生会话 r${context.revision} 与界面 r${revision} 不一致，等待 nle://revision 同步`, {
@@ -325,18 +323,12 @@ function isOpaque(rgba: Uint8Array): boolean {
           });
         }
         const pinned = await native.pinNativeRender(context, canvasId, variantId ?? undefined);
-        if (cancelled) return;
-        if (pinned.projectId !== projectId || pinned.revision !== revision || pinned.canvasId !== canvasId || (variantId !== null && pinned.variantId !== variantId)) {
-          throw new native.NativeRenderError('SNAPSHOT_MISMATCH', 'renderPin 与请求的工程/修订/画布/变体不一致', {
-            expected: { projectId, revision, canvasId, variantId },
-            actual: { projectId: pinned.projectId, revision: pinned.revision, canvasId: pinned.canvasId, variantId: pinned.variantId },
-          });
-        }
+        if (superseded()) return;
         pinRef.current = pinned;
         setPin(pinned);
         setStatus({ phase: 'ready', code: null, message: null, revision: pinned.revision, snapshotHash: pinned.snapshotHash, canvasId: pinned.canvasId, variantId: pinned.variantId });
       } catch (e) {
-        if (cancelled) return;
+        if (superseded()) return;
         const { code, message } = describeError(e);
         pinRef.current = null;
         setPin(null);
@@ -346,15 +338,23 @@ function isOpaque(rgba: Uint8Array): boolean {
     return () => {
       cancelled = true;
     };
-  }, [projectId, revision, canvasId, variantId, attempt, bindEpoch, clearCanvas]);
+  }, [project, projectId, revision, canvasId, variantId, attempt, bindEpoch, clearCanvas]);
 
-  // Frame lifecycle: every playhead frame asks for the newest time; older ones are dropped.
-  useEffect(() => {
-    if (!pin || !Number.isFinite(timeMicros)) return;
-    request(pin, formatI64Micros(BigInt(Math.max(0, Math.round(timeMicros)))));
-  }, [pin, timeMicros, request]);
+  // Supersede the previous frame request before an older receipt can publish.
+  useLayoutEffect(() => {
+    if (!pin) return;
+    if (!Number.isSafeInteger(timeMicros) || timeMicros < 0) {
+      if (pinRef.current !== pin) return;
+      wantedRef.current = null;
+      generationRef.current += 1;
+      clearCanvas(pin);
+      setFrame(null);
+      return;
+    }
+    request(pin, formatI64Micros(BigInt(timeMicros)));
+  }, [pin, timeMicros, request, clearCanvas]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -362,7 +362,7 @@ function isOpaque(rgba: Uint8Array): boolean {
       wantedRef.current = null;
       pinRef.current = null;
       generationRef.current += 1;
-      void loadNativeRender().then((m) => m.clearProgramFrame(last ?? undefined));
+      if (last) loadedNativeRender?.clearProgramFrame(last);
     };
   }, []);
 
@@ -383,15 +383,16 @@ function isOpaque(rgba: Uint8Array): boolean {
       pinRef.current = null;
       wantedRef.current = null;
       generationRef.current += 1;
+      clearCanvas(stale);
       setPin(null);
-      void loadNativeRender().then((m) => m.clearProgramFrame(stale ?? undefined));
+      setFrame(null);
       setBindEpoch((n) => n + 1);
     };
     window.addEventListener(NATIVE_MG_BOUND_EVENT, onBound);
     return () => {
       window.removeEventListener(NATIVE_MG_BOUND_EVENT, onBound);
     };
-  }, [projectId, revision, canvasId, variantId]);
+  }, [projectId, revision, canvasId, variantId, clearCanvas]);
 
   useEffect(() => {
     onStatus?.(status);

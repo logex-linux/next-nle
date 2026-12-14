@@ -1272,16 +1272,16 @@ mod pinned_ffv1_e2e {
     }
 }
 
-/// Native-only `media_proxy_prepare` boundary: the approved envelope, the
-/// active-session guard and the exact-case confined source admission all run
-/// before the public Full-tier RPC.
+/// Native-only `media_proxy_prepare` boundary: strict input, active-session
+/// guard and exact-case confined source admission.
 mod proxy_command {
     use super::{fixture, Scratch};
     use crate::backend::ManagedBackend;
     use crate::commands::{
-        admit_proxy_receipt, parse_input, proxy_response, required_session_id, ProxyInput,
+        optional_envelope_arg, parse_input, proxy_response, required_session_id, ProxyInput,
     };
     use serde_json::json;
+    use tauri::ipc::InvokeBody;
 
     fn input(value: serde_json::Value) -> ProxyInput {
         parse_input(value).unwrap()
@@ -1289,10 +1289,26 @@ mod proxy_command {
 
     #[test]
     fn proxy_envelope_is_strict_camel_case_and_rejects_null_or_coerced_width() {
-        let omitted = input(json!({"locator":"media/source.mkv"}));
+        let params = json!({"locator":"media/source.mkv"});
+        let omitted = input(params.clone());
         assert!(omitted.max_width.is_none());
         let sized = input(json!({"locator":"media/source.mkv","maxWidth":320}));
         assert_eq!(sized.max_width, Some(320));
+
+        let read_hash =
+            |body| optional_envelope_arg::<String>(&InvokeBody::Json(body), "expectedSourceHash");
+        assert_eq!(read_hash(json!({"input":params})).unwrap(), None);
+        let hash = format!("sha256:{}", "a".repeat(64));
+        assert_eq!(
+            read_hash(json!({"input":params,"expectedSourceHash":hash})).unwrap(),
+            Some(hash.clone())
+        );
+        for invalid in [json!(null), json!(7)] {
+            let error =
+                read_hash(json!({"input":params,"expectedSourceHash":invalid})).unwrap_err();
+            assert_eq!(error.code, "VALIDATION_FAILED", "{invalid}");
+            assert_eq!(error.data["path"], "/expectedSourceHash");
+        }
         for invalid in [
             json!({"locator":"media/source.mkv","unexpected":true}),
             json!({"maxWidth":320}),
@@ -1302,6 +1318,8 @@ mod proxy_command {
             json!({"locator":"media/source.mkv","maxWidth":1.5}),
             json!({"locator":"media/source.mkv","maxWidth":4294967296u64}),
             json!({"locator":7}),
+            json!({"locator":"media/source.mkv","expectedSourceHash":hash}),
+            json!({"locator":"media/source.mkv","expected_source_hash":"sha256:00"}),
         ] {
             let error = parse_input::<ProxyInput>(invalid.clone()).unwrap_err();
             assert_eq!(error.code, "VALIDATION_FAILED", "{invalid}");
@@ -1333,7 +1351,7 @@ mod proxy_command {
         let current = backend.session().unwrap().session_id().to_owned();
         let unknown = backend
             .with_active_session("not-the-active-activation", |session| {
-                proxy_response(session, input(json!({"locator":"media/source.mkv"})))
+                proxy_response(session, input(json!({"locator":"media/source.mkv"})), None)
             })
             .unwrap_err();
         assert_eq!(unknown.code, "SESSION_CONFLICT");
@@ -1349,7 +1367,7 @@ mod proxy_command {
         assert_ne!(backend.session().unwrap().session_id(), current);
         let stale = backend
             .with_active_session(&current, |session| {
-                proxy_response(session, input(json!({"locator":"media/source.mkv"})))
+                proxy_response(session, input(json!({"locator":"media/source.mkv"})), None)
             })
             .unwrap_err();
         assert_eq!(stale.code, "SESSION_CONFLICT");
@@ -1372,7 +1390,7 @@ mod proxy_command {
         )
         .unwrap();
         let reject = |locator: &str| {
-            proxy_response(session.as_ref(), input(json!({"locator":locator}))).unwrap_err()
+            proxy_response(session.as_ref(), input(json!({"locator":locator})), None).unwrap_err()
         };
         // Case aliases, links, directories and missing components never reach
         // the RPC; only the exact on-disk spelling is admitted.
@@ -1385,10 +1403,11 @@ mod proxy_command {
         assert_eq!(reject("/abs/source.mkv").code, "VALIDATION_FAILED");
         assert_eq!(reject("media\\source.mkv").code, "VALIDATION_FAILED");
         // The Full schema still bounds the optional width before provider work.
-        for width in [1, 8193] {
+        for width in [0, 1, 8193] {
             let error = proxy_response(
                 session.as_ref(),
                 input(json!({"locator":"media/source.mkv","maxWidth":width})),
+                None,
             )
             .unwrap_err();
             assert_eq!(error.code, "VALIDATION_FAILED", "maxWidth {width}");
@@ -1397,102 +1416,43 @@ mod proxy_command {
     }
 
     #[test]
-    fn proxy_receipt_must_name_the_exact_content_width_key_artifact_and_manifest() {
+    fn proxy_expected_source_hash_mismatch_is_rejected_before_any_artifact_is_published() {
         let scratch = Scratch::new();
-        let root = nle_media::ProjectRoot::new(&scratch.0).unwrap();
-        let key = "a".repeat(64);
-        let relative = format!(".proxies/{key}.mp4");
-        let output = root.output(&relative).unwrap();
-        std::fs::write(&output, b"generated-proxy").unwrap();
-        let manifest = root.output(&format!(".proxies/{key}.json")).unwrap();
-        let receipt = json!({
-            "relativePath": relative,
-            "contentHash": nle_media::hash_file(&output).unwrap(),
-            "encoder": "libx264",
-            "fallbacks": [],
-        });
-        std::fs::write(&manifest, serde_json::to_vec(&receipt).unwrap()).unwrap();
-        admit_proxy_receipt(&root, Some(32), &key, &receipt).unwrap();
-
-        // A receipt that names another key's artifact is rejected before use.
-        let mut redirected = receipt.clone();
-        redirected["relativePath"] = format!(".proxies/{}.mp4", "b".repeat(64)).into();
-        assert_eq!(
-            admit_proxy_receipt(&root, Some(32), &key, &redirected)
-                .unwrap_err()
-                .code,
-            "INVALID_PATH"
-        );
-        // A receipt whose hash does not match the artifact is rejected.
-        let mut wrong_hash = receipt.clone();
-        wrong_hash["contentHash"] = format!("sha256:{}", "0".repeat(64)).into();
-        assert_eq!(
-            admit_proxy_receipt(&root, Some(32), &key, &wrong_hash)
-                .unwrap_err()
-                .code,
-            "CACHE_CORRUPT"
-        );
-        // Extra fields are not the exact four-field receipt.
-        let mut extra = receipt.clone();
-        extra["unexpected"] = true.into();
-        assert_eq!(
-            admit_proxy_receipt(&root, Some(32), &key, &extra)
-                .unwrap_err()
-                .code,
-            "INVALID_RESPONSE"
-        );
-
-        // The keyed manifest must itself parse to the returned receipt.
-        std::fs::write(&manifest, b"{").unwrap();
-        assert_eq!(
-            admit_proxy_receipt(&root, Some(32), &key, &receipt)
-                .unwrap_err()
-                .code,
-            "CACHE_CORRUPT"
-        );
-        // A redirected manifest (valid JSON for another key) is rejected.
-        std::fs::write(
-            &manifest,
-            serde_json::to_vec(&json!({
-                "relativePath": format!(".proxies/{}.mp4", "c".repeat(64)),
-                "contentHash": nle_media::hash_file(&output).unwrap(),
-                "encoder": "libx264",
-                "fallbacks": [],
-            }))
-            .unwrap(),
+        let backend = ManagedBackend::default();
+        backend
+            .activate(scratch.root(), Some(fixture()), None, None)
+            .unwrap();
+        let session = backend.session().unwrap();
+        std::fs::create_dir_all(scratch.0.join("media")).unwrap();
+        let source = scratch.0.join("media/source.mkv");
+        std::fs::write(&source, b"not media").unwrap();
+        let admitted = nle_media::hash_file(&source).unwrap();
+        // A caller-supplied original identity that is not the admitted source
+        // bytes is a stale-receipt race, not a cache miss.
+        let error = proxy_response(
+            session.as_ref(),
+            input(json!({"locator":"media/source.mkv"})),
+            Some(&format!("sha256:{}", "0".repeat(64))),
         )
-        .unwrap();
-        assert_eq!(
-            admit_proxy_receipt(&root, Some(32), &key, &receipt)
-                .unwrap_err()
-                .code,
-            "CACHE_CORRUPT"
-        );
-        // A symlinked manifest is never followed, even to valid JSON.
-        let manifest_target = root.output(".proxies/manifest-target.json").unwrap();
-        std::fs::write(&manifest_target, serde_json::to_vec(&receipt).unwrap()).unwrap();
-        std::fs::remove_file(&manifest).unwrap();
-        std::os::unix::fs::symlink(&manifest_target, &manifest).unwrap();
-        assert_eq!(
-            admit_proxy_receipt(&root, Some(32), &key, &receipt)
-                .unwrap_err()
-                .code,
-            "INVALID_PATH"
-        );
-
-        // A symlinked artifact is never followed either.
-        std::fs::remove_file(&manifest).unwrap();
-        std::fs::write(&manifest, serde_json::to_vec(&receipt).unwrap()).unwrap();
-        let target = root.output(".proxies/target.mp4").unwrap();
-        std::fs::write(&target, b"generated-proxy").unwrap();
-        std::fs::remove_file(&output).unwrap();
-        std::os::unix::fs::symlink(&target, &output).unwrap();
-        assert_eq!(
-            admit_proxy_receipt(&root, Some(32), &key, &receipt)
-                .unwrap_err()
-                .code,
-            "INVALID_PATH"
-        );
+        .unwrap_err();
+        assert_eq!(error.code, "SOURCE_CHANGED");
+        assert_eq!(error.retryable, false);
+        // Nothing was derived or published for the rejected identity.
+        assert!(!scratch.0.join(".proxies").exists());
+        assert!(!scratch.0.join(".transcoded").exists());
+        // A malformed identity is rejected before any source admission.
+        for malformed in ["", "sha256:", "sha256:xyz", &"a".repeat(64)] {
+            let error = proxy_response(
+                session.as_ref(),
+                input(json!({"locator":"media/source.mkv"})),
+                Some(malformed),
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "INVALID_HASH", "{malformed}");
+        }
+        // The source itself is untouched, so a later honest prepare still sees
+        // the original admitted bytes.
+        assert_eq!(nle_media::hash_file(&source).unwrap(), admitted);
     }
 }
 
@@ -1548,6 +1508,176 @@ mod save_command {
         let stale = save_response(&backend, save("stale.json", 3), Some(first)).unwrap_err();
         assert_eq!(stale.code, "SESSION_CONFLICT");
         assert!(!scratch.0.join("stale.json").exists());
+    }
+
+    #[test]
+    fn stale_activation_never_overwrites_bytes_at_the_same_root_uuid_and_revision() {
+        let scratch = Scratch::new();
+        let backend = ManagedBackend::default();
+        let created = backend
+            .activate(scratch.root(), Some(fixture()), None, None)
+            .unwrap();
+        let first = backend.session().unwrap().session_id().to_owned();
+        save_response(&backend, save("project.json", 3), Some(first.clone())).unwrap();
+        let saved_path = scratch.0.join("project.json");
+        let saved_bytes = std::fs::read(&saved_path).unwrap();
+        let saved_hash = nle_media::hash_file(&saved_path).unwrap();
+
+        // Same root, same project UUID, same revision: only the activation
+        // identity differs, which is exactly the race the receipt must catch.
+        let reopened = backend
+            .activate(scratch.root(), None, Some("project.json".into()), None)
+            .unwrap();
+        assert_eq!(reopened["projectId"], created["projectId"]);
+        assert_eq!(reopened["revision"], 3);
+        let current = backend.session().unwrap().session_id().to_owned();
+        assert_ne!(current, first);
+
+        // The old receipt is stale even though every other coordinate matches,
+        // and it must not touch the file that receipt was minted against.
+        let stale =
+            save_response(&backend, save("project.json", 3), Some(first.clone())).unwrap_err();
+        assert_eq!(stale.code, "SESSION_CONFLICT");
+        assert_eq!(std::fs::read(&saved_path).unwrap(), saved_bytes);
+        assert_eq!(nle_media::hash_file(&saved_path).unwrap(), saved_hash);
+
+        // The live activation still saves the same locator at the same revision.
+        save_response(&backend, save("project.json", 3), Some(current)).unwrap();
+        assert_eq!(nle_media::hash_file(&saved_path).unwrap(), saved_hash);
+    }
+}
+
+/// Opt-in activation identity: `project_create`/`project_open` echo the ID of
+/// the activation transaction that produced the receipt, and only when asked.
+mod activation_identity {
+    use super::{fixture, tiny_project, Scratch};
+    use crate::backend::ManagedBackend;
+    use crate::commands::{
+        attach_session_id, optional_envelope_arg, parse_input, CreateInput, OpenInput,
+    };
+    use serde_json::{json, Value};
+    use tauri::ipc::InvokeBody;
+
+    fn keys(value: &Value) -> Vec<&str> {
+        let mut keys: Vec<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    #[test]
+    fn create_and_open_envelopes_accept_only_the_additive_session_opt_in() {
+        let create = json!({"projectRoot":"/tmp/p","project":{}});
+        let open = json!({"projectRoot":"/tmp/p","locator":"p.json"});
+        parse_input::<CreateInput>(create.clone()).unwrap();
+        parse_input::<OpenInput>(open.clone()).unwrap();
+
+        let read_opt_in =
+            |body| optional_envelope_arg::<bool>(&InvokeBody::Json(body), "includeSessionId");
+        for input in [create, open] {
+            assert_eq!(read_opt_in(json!({"input":input})).unwrap(), None);
+            for value in [true, false] {
+                assert_eq!(
+                    read_opt_in(json!({"input":input,"includeSessionId":value})).unwrap(),
+                    Some(value)
+                );
+            }
+            for invalid in [json!(null), json!("true"), json!(1)] {
+                let error =
+                    read_opt_in(json!({"input":input,"includeSessionId":invalid})).unwrap_err();
+                assert_eq!(error.code, "VALIDATION_FAILED", "{invalid}");
+                assert_eq!(error.data["path"], "/includeSessionId");
+            }
+        }
+        for invalid in [
+            json!({"projectRoot":"/tmp/p","project":{},"includeSessionId":true}),
+            json!({"projectRoot":"/tmp/p","project":{},"include_session_id":true}),
+            json!({"projectRoot":"/tmp/p","project":{},"unknown":1}),
+        ] {
+            assert_eq!(
+                parse_input::<CreateInput>(invalid.clone())
+                    .unwrap_err()
+                    .code,
+                "VALIDATION_FAILED",
+                "{invalid}"
+            );
+        }
+        let invalid = json!({"projectRoot":"/tmp/p","locator":"p.json","includeSessionId":true});
+        assert_eq!(
+            parse_input::<OpenInput>(invalid).unwrap_err().code,
+            "VALIDATION_FAILED"
+        );
+    }
+
+    #[test]
+    fn omitted_opt_in_keeps_the_legacy_activation_receipt_shape() {
+        let scratch = Scratch::new();
+        let backend = ManagedBackend::default();
+        let (mut receipt, session) = backend
+            .activate_session(scratch.root(), Some(tiny_project()), None, None)
+            .unwrap();
+        let legacy = ["project", "projectId", "projectRoot", "revision", "saved"];
+        assert_eq!(keys(&receipt), legacy);
+        assert!(receipt.get("sessionId").is_none());
+        // Omitted, explicit false and a pre-opt-in caller all keep the shape.
+        attach_session_id(&mut receipt, &session, None);
+        assert_eq!(keys(&receipt), legacy);
+        attach_session_id(&mut receipt, &session, Some(false));
+        assert_eq!(keys(&receipt), legacy);
+        attach_session_id(&mut receipt, &session, Some(true));
+        assert_eq!(receipt["sessionId"], json!(session.session_id()));
+        assert_eq!(
+            keys(&receipt),
+            [
+                "project",
+                "projectId",
+                "projectRoot",
+                "revision",
+                "saved",
+                "sessionId"
+            ]
+        );
+    }
+
+    #[test]
+    fn activation_identity_comes_from_that_transaction_and_is_never_reread_later() {
+        let scratch = Scratch::new();
+        let backend = ManagedBackend::default();
+        let (mut created, first) = backend
+            .activate_session(scratch.root(), Some(fixture()), None, None)
+            .unwrap();
+        first.save("project.json", 3, None).unwrap();
+        // A later activation of the same project at the same revision.
+        let (mut opened, second) = backend
+            .activate_session(scratch.root(), None, Some("project.json".into()), None)
+            .unwrap();
+        assert_eq!(created["projectId"], opened["projectId"]);
+        assert_eq!(opened["revision"], 3);
+        assert_ne!(first.session_id(), second.session_id());
+        assert_eq!(backend.session().unwrap().session_id(), second.session_id());
+
+        // Attaching after the replacement still names each receipt's own
+        // activation, so no receipt can be re-labelled by a later session.
+        attach_session_id(&mut created, &first, Some(true));
+        attach_session_id(&mut opened, &second, Some(true));
+        assert_eq!(created["sessionId"], json!(first.session_id()));
+        assert_eq!(opened["sessionId"], json!(second.session_id()));
+        assert_ne!(created["sessionId"], opened["sessionId"]);
+        // The stale identity is still rejected by the save guard.
+        assert_eq!(
+            crate::commands::save_response(
+                &backend,
+                parse_input(json!({"locator":"project.json","expectedRevision":3})).unwrap(),
+                Some(first.session_id().to_owned()),
+            )
+            .unwrap_err()
+            .code,
+            "SESSION_CONFLICT"
+        );
     }
 }
 /// Real FFV1 -> H.264 proxy: gated on `external-tools` because it drives the
@@ -1619,15 +1749,23 @@ mod proxy_ffv1_e2e {
     }
 
     fn prepare(backend: &ManagedBackend, locator: &str, max_width: u32) -> Value {
+        attempt(
+            backend,
+            json!({"locator": locator, "maxWidth": max_width}),
+            None,
+        )
+        .unwrap()
+    }
+
+    fn attempt(
+        backend: &ManagedBackend,
+        input: Value,
+        expected_source_hash: Option<&str>,
+    ) -> crate::backend::Result<Value> {
         let session = backend.session().unwrap();
-        backend
-            .with_active_session(session.session_id(), |session| {
-                proxy_response(
-                    session,
-                    parse_input(json!({"locator": locator, "maxWidth": max_width})).unwrap(),
-                )
-            })
-            .unwrap()
+        backend.with_active_session(session.session_id(), |session| {
+            proxy_response(session, parse_input(input)?, expected_source_hash)
+        })
     }
 
     #[test]
@@ -1706,6 +1844,29 @@ mod proxy_ffv1_e2e {
         assert_eq!(after["assets"], before["assets"]);
         assert_eq!(after["assets"][0]["relativePath"], locator);
         assert_eq!(after["assets"][0]["contentHash"], source_hash);
+
+        // The shared confined preparation verifies both keyed cache files
+        // before reporting availability: the receipt names the exact keyed
+        // artifact and the keyed manifest parses back to that receipt.
+        let encoders = session.service.engine().unwrap().ffmpeg.encoders().unwrap();
+        let key = nle_media::proxy_cache_key(&source_hash, Some(32), &encoders).unwrap();
+        let manifest_path = root.resolve(&format!(".proxies/{key}.json")).unwrap();
+        let on_disk: Value =
+            serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+        assert_eq!(on_disk, receipt);
+        assert_eq!(relative, format!(".proxies/{key}.mp4"));
+
+        // The approved optional original-source identity accepts exactly the
+        // admitted bytes and stays idempotent.
+        assert_eq!(
+            attempt(
+                &backend,
+                json!({"locator": locator,"maxWidth": 32}),
+                Some(&source_hash),
+            )
+            .unwrap(),
+            receipt
+        );
 
         // Repeating the derived prepare is idempotent and still revision-free.
         assert_eq!(prepare(&backend, locator, 32), receipt);

@@ -10,15 +10,18 @@
  *  - in a plain browser: the in-process mock (`?project=stress` for the 196-clip
  *    timeline). `?bridge=mock` forces it inside the shell for UI debugging.
  */
-import type { CommandBody, Project } from '@next-nle/contracts';
+import { formatI64Micros, type CommandBody, type Project } from '@next-nle/contracts';
+import { getProgramPin } from '../bridge/native-render';
 import { command } from '../bridge/commands';
 import { MockBridge } from '../bridge/mock-bridge';
 import { TauriNativeBridge, nativeCode, type Invoke, type Listen } from '../bridge/tauri-bridge';
-import type { ApplyResult, EditorBridge, ExportPreset, ExportProfile, Job, ProjectTarget } from '../bridge/types';
+import type { ApplyResult, EditorBridge, ExportOptions, ExportPreset, ExportProfile, Job, ProjectTarget } from '../bridge/types';
 import { buildDemoProject, buildEmptyProject, buildStressProject } from '../mock/demo-project';
+import { canvasFor, nativeVariantAvailable, previewVariant, projectDuration } from '../preview/composition';
 import { readNativeEnv } from '../shell/native-env';
+import { snapToFrame } from '../timeline/geometry';
 import { ACTIVE_STAGES, newTask, planReconnect, runImport, verifyAssets, type AssetTask } from './asset-pipeline';
-import { app, notify, type Aspect } from './store';
+import { app, notify, playhead, type Aspect } from './store';
 import { isoNow } from './wall-clock';
 
 let bridge: EditorBridge | null = null;
@@ -39,6 +42,10 @@ function mockFor(params: URLSearchParams): MockBridge {
   return new MockBridge(params.get('project') === 'stress' ? buildStressProject() : buildDemoProject());
 }
 
+function currentVariant(project: Project, variantId: string | null): string | null {
+  return project.variants.some((variant) => variant.id === variantId && nativeVariantAvailable(variant, project.revision)) ? variantId : null;
+}
+
 function adopt(next: EditorBridge) {
   unsubscribe?.();
   bridge = next;
@@ -49,6 +56,7 @@ function adopt(next: EditorBridge) {
         return {
           ...s,
           project: e.project,
+          variantId: next.kind === 'tauri' ? currentVariant(e.project, s.variantId) : s.variantId,
           selection: selectionAlive ? s.selection : null,
           external: e.origin === 'external' ? { revision: e.project.revision } : s.external,
           conflict: e.origin === 'external' ? null : s.conflict,
@@ -66,11 +74,11 @@ async function load(next: EditorBridge): Promise<boolean> {
   const status = await next.connect();
   app.set((s) => ({ ...s, status, file: next.fileInfo?.() ?? null }));
   if (status.state !== 'connected') {
-    app.set((s) => ({ ...s, project: null, booting: false, bootIssue: status.message ?? status.state }));
+    app.set((s) => ({ ...s, project: null, variantId: next.kind === 'tauri' ? null : s.variantId, booting: false, bootIssue: status.message ?? status.state }));
     return false;
   }
   const project = await next.getProject();
-  app.set((s) => ({ ...s, project, jobs: next.jobs?.() ?? [], booting: false, bootIssue: null, conflict: null, external: null, assetHealth: {} }));
+  app.set((s) => ({ ...s, project, variantId: next.kind === 'tauri' ? null : s.variantId, jobs: next.jobs?.() ?? [], booting: false, bootIssue: null, conflict: null, external: null, assetHealth: {} }));
   return true;
 }
 
@@ -127,7 +135,7 @@ export async function dispatch(body: CommandBody): Promise<ApplyResult> {
   try {
     const result = await b.apply(command(project.revision, body));
     if (result.ok) {
-      app.set((s) => ({ ...s, project: result.project, conflict: null }));
+      app.set((s) => ({ ...s, project: result.project, variantId: b.kind === 'tauri' ? currentVariant(result.project, s.variantId) : s.variantId, conflict: null }));
     } else {
       const err = result.error;
       if (err.code === 'REVISION_CONFLICT') {
@@ -135,6 +143,7 @@ export async function dispatch(body: CommandBody): Promise<ApplyResult> {
         app.set((s) => ({
           ...s,
           project: fresh,
+          variantId: b.kind === 'tauri' ? currentVariant(fresh, s.variantId) : s.variantId,
           conflict: { expected: err.data.expectedRevision, actual: err.data.actualRevision ?? fresh.revision, body, label: describeBody(body) },
         }));
       } else {
@@ -282,7 +291,7 @@ export async function importLocators(locators: string[]): Promise<AssetTask[]> {
         revision: () => app.get().project?.revision ?? 0,
         newId,
         update: putTask,
-        committed: (project) => app.set((s) => ({ ...s, project })),
+        committed: (project) => app.set((s) => ({ ...s, project, variantId: b.kind === 'tauri' ? currentVariant(project, s.variantId) : s.variantId })),
       }),
     );
   }
@@ -333,7 +342,20 @@ export function startExport(aspect: Aspect = app.get().aspect, profile: ExportPr
     notify('info', '当前后端未开放导出');
     return null;
   }
-  const job = b.startExport(EXPORT_PRESETS[aspect], { profile });
+  const options: ExportOptions = { profile };
+  if (b.kind === 'tauri') {
+    const { variantId } = app.get();
+    const view = previewVariant(project, variantId, true);
+    const canvas = canvasFor(view.project, aspect);
+    const micros = snapToFrame(playhead.get().micros, view.project.timebase.fps);
+    const pin = !view.error && getProgramPin({ projectId: project.id, revision: project.revision, canvasId: canvas.id, variantId, timeMicros: formatI64Micros(BigInt(micros)) });
+    if (!pin) {
+      notify('error', '当前 Program 帧尚未就绪，无法导出');
+      return null;
+    }
+    options.program = { pin, durationMicros: projectDuration(view.project) };
+  }
+  const job = b.startExport(EXPORT_PRESETS[aspect], options);
   app.set((s) => ({ ...s, jobs: [job, ...s.jobs.filter((j) => j.id !== job.id)], leftTab: 'jobs' }));
   notify('info', `已提交导出：${EXPORT_PRESETS[aspect].label}`);
   return job;

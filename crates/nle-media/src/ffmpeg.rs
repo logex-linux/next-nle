@@ -12,6 +12,15 @@ use std::time::{Duration, Instant};
 #[path = "ffmpeg_limits_tests.rs"]
 mod limits_tests;
 
+struct WriterRequest<'a, F> {
+    executable: &'a Path,
+    args: &'a [OsString],
+    input: Option<F>,
+    max_output: usize,
+    file_limit: Option<u64>,
+    stdin_file: Option<std::fs::File>,
+}
+
 struct ChildGuard(std::process::Child);
 impl std::ops::Deref for ChildGuard {
     type Target = std::process::Child;
@@ -240,18 +249,56 @@ impl Ffmpeg {
         input: Option<Vec<u8>>,
         max_output: usize,
     ) -> Result<(Vec<u8>, String)> {
-        self.run_with_writer(
+        self.run_with_writer(WriterRequest {
             executable,
             args,
-            input.map(|bytes| {
+            input: input.map(|bytes| {
                 move |stdin: &mut std::process::ChildStdin| {
                     stdin.write_all(&bytes)?;
                     Ok(())
                 }
             }),
             max_output,
-            None,
-        )
+            file_limit: None,
+            stdin_file: None,
+        })
+    }
+    /// Run the decoder with a held, immutable file as its stdin descriptor.
+    ///
+    /// The descriptor is handed to the child as fd 0 and the caller addresses it
+    /// as the `fd:` protocol input, so no path is ever passed to FFmpeg and no
+    /// second file can be opened for this input.
+    fn run_held_stdin(
+        &self,
+        args: &[OsString],
+        file: std::fs::File,
+        max_output: usize,
+    ) -> Result<Vec<u8>> {
+        let mut options: Vec<OsString> = [
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-threads",
+            "2",
+            "-filter_threads",
+            "1",
+            "-filter_complex_threads",
+            "1",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        options.extend_from_slice(args);
+        self.run_with_writer(WriterRequest {
+            executable: &self.executable,
+            args: &options,
+            input: None::<fn(&mut std::process::ChildStdin) -> Result<()>>,
+            max_output,
+            file_limit: None,
+            stdin_file: Some(file),
+        })
+        .map(|(output, _)| output)
     }
     pub(crate) fn run_file(
         &self,
@@ -288,20 +335,28 @@ impl Ffmpeg {
         .map(OsString::from)
         .collect();
         options.extend_from_slice(args);
-        self.run_with_writer(&self.executable, &options, Some(producer), 1024, file_limit)
-            .map(|_| ())
+        self.run_with_writer(WriterRequest {
+            executable: &self.executable,
+            args: &options,
+            input: Some(producer),
+            max_output: 1024,
+            file_limit,
+            stdin_file: None,
+        })
+        .map(|_| ())
     }
-    fn run_with_writer<F>(
-        &self,
-        executable: &Path,
-        args: &[OsString],
-        input: Option<F>,
-        max_output: usize,
-        file_limit: Option<u64>,
-    ) -> Result<(Vec<u8>, String)>
+    fn run_with_writer<F>(&self, request: WriterRequest<'_, F>) -> Result<(Vec<u8>, String)>
     where
         F: FnOnce(&mut std::process::ChildStdin) -> Result<()> + Send,
     {
+        let WriterRequest {
+            executable,
+            args,
+            input,
+            max_output,
+            file_limit,
+            stdin_file,
+        } = request;
         std::thread::scope(|scope| {
             let start = Instant::now();
             let _permit = self.pool.acquire(self.timeout)?;
@@ -310,10 +365,10 @@ impl Ffmpeg {
                 .args(args)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
-                .stdin(if input.is_some() {
-                    Stdio::piped()
-                } else {
-                    Stdio::null()
+                .stdin(match (input.is_some(), stdin_file) {
+                    (true, _) => Stdio::piped(),
+                    (false, Some(file)) => Stdio::from(file),
+                    (false, None) => Stdio::null(),
                 });
             command.process_group(0);
             if let Some(limit) = file_limit {
@@ -812,25 +867,8 @@ impl Ffmpeg {
         if output.exists() && manifest.exists() {
             return Ok(serde_json::from_slice(&std::fs::read(manifest)?)?);
         }
-        let mut candidates = Vec::new();
-        if max_width.is_none() {
-            candidates.push("copy".to_owned());
-        }
-        let platform = ["h264_videotoolbox"];
-        candidates.extend(
-            platform
-                .into_iter()
-                .filter(|name| available.iter().any(|e| e == name))
-                .map(str::to_owned),
-        );
-        candidates.extend(
-            ["libx264", "libopenh264", "mpeg4"]
-                .into_iter()
-                .filter(|name| available.iter().any(|e| e == name))
-                .map(str::to_owned),
-        );
         let mut attempts = Vec::new();
-        for encoder in candidates {
+        for encoder in proxy_encoder_candidates(max_width, &available) {
             let staged = crate::temporary_sibling(&output)?;
             let mut args = vec![
                 "-n".into(),
@@ -839,34 +877,7 @@ impl Ffmpeg {
                 "-i".into(),
                 input.as_os_str().to_owned(),
             ];
-            if encoder == "copy" {
-                args.extend(["-map", "0", "-c", "copy"].iter().map(OsString::from));
-            } else {
-                args.extend(
-                    ["-map", "0:v:0", "-map", "0:a?", "-c:v"]
-                        .iter()
-                        .map(OsString::from),
-                );
-                args.push(encoder.clone().into());
-                if encoder.ends_with("videotoolbox") {
-                    args.extend(["-allow_sw", "1"].iter().map(OsString::from));
-                }
-                if encoder == "libx264" {
-                    args.extend(
-                        ["-preset", "veryfast", "-crf", "18"]
-                            .iter()
-                            .map(OsString::from),
-                    );
-                }
-                if let Some(width) = max_width {
-                    args.extend(["-vf".into(), format!("scale='min({width},iw)':-2").into()]);
-                }
-                args.extend(
-                    ["-pix_fmt", "yuv420p", "-c:a", "aac", "-threads", "2"]
-                        .iter()
-                        .map(OsString::from),
-                );
-            }
+            args.extend(proxy_encoder_args(&encoder, max_width));
             args.extend([
                 "-movflags".into(),
                 "+faststart".into(),
@@ -895,6 +906,266 @@ impl Ffmpeg {
             "NO_ENCODER",
             serde_json::to_string(&attempts)?,
         ))
+    }
+    /// Native-only confined proxy preparation.
+    ///
+    /// The source is admitted as one held, exact-case, symlink-free project file
+    /// and its bytes are copied into immutable project-private staging. The
+    /// checksum that keys the cache and that is compared against
+    /// `expected_source_hash` is computed over those same admitted bytes, never
+    /// over the mutable locator path. FFmpeg reads the staged descriptor as the
+    /// `fd:` protocol input with `-protocol_whitelist fd`, so the decode cannot
+    /// open a second file and cannot escape the project root; the output stays a
+    /// generated, confined MP4. Cache reuse requires a confined keyed receipt
+    /// whose recorded hash still matches the artifact, and a receipt is only
+    /// published after the encoded artifact has been decoded successfully.
+    pub fn prepare_confined(
+        &self,
+        root: &ProjectRoot,
+        locator: &str,
+        max_width: Option<u32>,
+        expected_source_hash: Option<&str>,
+    ) -> Result<Value> {
+        if max_width.is_some_and(|w| !(2..=8192).contains(&w)) {
+            return Err(MediaError::new(
+                "INVALID_SIZE",
+                "proxy width must be 2..8192",
+            ));
+        }
+        if let Some(expected) = expected_source_hash {
+            if !is_source_hash(expected) {
+                return Err(MediaError::new(
+                    "INVALID_HASH",
+                    "expectedSourceHash must be sha256:<64 lowercase hex>",
+                ));
+            }
+        }
+        // Admission happens once: the held descriptor is copied to immutable
+        // project-private staging and the digest covers exactly those bytes.
+        // The admitted descriptor length bounds the copy.
+        let provider = root.confine_input(locator, u64::MAX)?;
+        if let Some(expected) = expected_source_hash {
+            if provider.digest() != expected {
+                return Err(MediaError::new(
+                    "SOURCE_CHANGED",
+                    "admitted source bytes differ from the imported checksum",
+                ));
+            }
+        }
+        let available = self.encoders()?;
+        let key = proxy_cache_key(provider.digest(), max_width, &available)?;
+        let namespace = if max_width.is_some() {
+            ".proxies"
+        } else {
+            ".transcoded"
+        };
+        let relative = format!("{namespace}/{key}.mp4");
+        let output = root.output(&relative)?;
+        let manifest = root.output(&format!("{namespace}/{key}.json"))?;
+        // Serialize same-key work so concurrent callers either reuse one
+        // verified artifact or publish one artifact plus one receipt.
+        let _lock = cache::lock_entry(&manifest)?;
+        if let Some(receipt) = read_confined_proxy(&output, &manifest, &relative)? {
+            return Ok(receipt);
+        }
+        let mut attempts = Vec::new();
+        for encoder in proxy_encoder_candidates(max_width, &available) {
+            let staged = crate::temporary_sibling(&output)?;
+            let mut args = vec![
+                "-n".into(),
+                "-protocol_whitelist".into(),
+                "fd".into(),
+                "-fd".into(),
+                "0".into(),
+                "-i".into(),
+                "fd:".into(),
+            ];
+            args.extend(proxy_encoder_args(&encoder, max_width));
+            args.extend([
+                "-movflags".into(),
+                "+faststart".into(),
+                staged.as_os_str().to_owned(),
+            ]);
+            let encoded = std::fs::File::open(provider.path())
+                .map_err(MediaError::from)
+                .and_then(|descriptor| self.run_held_stdin(&args, descriptor, 1024))
+                .and_then(|_| self.decode_check(&staged));
+            match encoded {
+                Ok(()) => {
+                    let content_hash = hash_file(&staged)?;
+                    match cache::publish_new(&staged, &output) {
+                        Ok(()) => (),
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                            let existing = hash_file(&output)?;
+                            std::fs::remove_file(&staged)?;
+                            if existing != content_hash {
+                                return Err(MediaError::new(
+                                    "CACHE_CONFLICT",
+                                    "same proxy key already holds different bytes",
+                                ));
+                            }
+                        }
+                        Err(error) => {
+                            std::fs::remove_file(&staged)?;
+                            return Err(error.into());
+                        }
+                    }
+                    let result = json!({"relativePath":relative,"contentHash":content_hash,"encoder":encoder,"fallbacks":attempts});
+                    cache::atomic_write(&manifest, &serde_json::to_vec(&result)?)?;
+                    return Ok(result);
+                }
+                Err(e) => {
+                    if staged.exists() {
+                        std::fs::remove_file(&staged)?;
+                    }
+                    attempts.push(json!({"encoder":encoder,"error":e}));
+                }
+            }
+        }
+        Err(MediaError::new(
+            "NO_ENCODER",
+            serde_json::to_string(&attempts)?,
+        ))
+    }
+}
+
+/// Encoder attempts in the historical order: stream copy first (only when no
+/// width limit is requested), then hardware H.264, then software fallbacks that
+/// are actually present in this FFmpeg build.
+fn proxy_encoder_candidates(max_width: Option<u32>, available: &[String]) -> Vec<String> {
+    let mut candidates = Vec::new();
+    if max_width.is_none() {
+        candidates.push("copy".to_owned());
+    }
+    let platform = ["h264_videotoolbox"];
+    candidates.extend(
+        platform
+            .into_iter()
+            .filter(|name| available.iter().any(|e| e == name))
+            .map(str::to_owned),
+    );
+    candidates.extend(
+        ["libx264", "libopenh264", "mpeg4"]
+            .into_iter()
+            .filter(|name| available.iter().any(|e| e == name))
+            .map(str::to_owned),
+    );
+    candidates
+}
+fn proxy_encoder_args(encoder: &str, max_width: Option<u32>) -> Vec<OsString> {
+    if encoder == "copy" {
+        return ["-map", "0", "-c", "copy"]
+            .iter()
+            .map(OsString::from)
+            .collect();
+    }
+    let mut args: Vec<OsString> = ["-map", "0:v:0", "-map", "0:a?", "-c:v"]
+        .iter()
+        .map(OsString::from)
+        .collect();
+    args.push(encoder.into());
+    if encoder.ends_with("videotoolbox") {
+        args.extend(["-allow_sw", "1"].iter().map(OsString::from));
+    }
+    if encoder == "libx264" {
+        args.extend(
+            ["-preset", "veryfast", "-crf", "18"]
+                .iter()
+                .map(OsString::from),
+        );
+    }
+    if let Some(width) = max_width {
+        args.extend(["-vf".into(), format!("scale='min({width},iw)':-2").into()]);
+    }
+    args.extend(
+        ["-pix_fmt", "yuv420p", "-c:a", "aac", "-threads", "2"]
+            .iter()
+            .map(OsString::from),
+    );
+    args
+}
+
+fn is_source_hash(value: &str) -> bool {
+    value.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    })
+}
+
+/// A receipt may only be reused when both keyed cache files exist inside the
+/// project, the receipt is structurally valid and its recorded hash still names
+/// the artifact bytes. Existing content is never deleted on a failed check.
+fn read_confined_proxy(output: &Path, manifest: &Path, relative: &str) -> Result<Option<Value>> {
+    let artifact = output.try_exists()?;
+    let receipt = manifest.try_exists()?;
+    if !artifact && !receipt {
+        return Ok(None);
+    }
+    let corrupt = |message: &str| MediaError::new("INVALID_CACHE", message);
+    if !artifact {
+        return Err(corrupt(
+            "proxy receipt exists without its confined artifact",
+        ));
+    }
+    if !receipt {
+        return Err(corrupt("proxy artifact exists without a keyed receipt"));
+    }
+    let metadata = std::fs::symlink_metadata(output)?;
+    if !metadata.is_file() {
+        return Err(corrupt("proxy artifact must be a regular confined file"));
+    }
+    if metadata.len() == 0 {
+        return Err(corrupt("proxy artifact is empty"));
+    }
+    let bytes = std::fs::read(manifest)?;
+    if bytes.len() > 64 * 1024 {
+        return Err(corrupt("proxy receipt exceeds its budget"));
+    }
+    let value: Value =
+        serde_json::from_slice(&bytes).map_err(|_| corrupt("proxy receipt is not JSON"))?;
+    let content_hash = value["contentHash"]
+        .as_str()
+        .ok_or_else(|| corrupt("proxy receipt has no contentHash"))?;
+    if value["relativePath"].as_str() != Some(relative) {
+        return Err(corrupt("proxy receipt names a different artifact"));
+    }
+    if !is_source_hash(content_hash) {
+        return Err(corrupt("proxy receipt contentHash is malformed"));
+    }
+    if value["encoder"].as_str().map_or(true, str::is_empty) {
+        return Err(corrupt("proxy receipt has no encoder"));
+    }
+    if !value["fallbacks"].is_array() {
+        return Err(corrupt("proxy receipt has no fallback record"));
+    }
+    if hash_file(output)? != content_hash {
+        return Err(corrupt("proxy artifact bytes do not match its receipt"));
+    }
+    Ok(Some(value))
+}
+
+/// Bounded decode of a freshly encoded artifact. A non-decoding file must never
+/// be reported as an available proxy.
+impl Ffmpeg {
+    fn decode_check(&self, staged: &Path) -> Result<()> {
+        self.run(
+            &[
+                "-protocol_whitelist".into(),
+                "file,pipe".into(),
+                "-i".into(),
+                staged.as_os_str().to_owned(),
+                "-t".into(),
+                "1".into(),
+                "-f".into(),
+                "null".into(),
+                "-".into(),
+            ],
+            None,
+            1024,
+        )
+        .map(|_| ())
     }
 }
 

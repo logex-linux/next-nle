@@ -265,6 +265,10 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 The 2026-12-13 real WKWebView run reused the fingerprinted unsigned arm64 bundle. Native Program switching and Director QC ran in the packaged app. Two exit blockers remain. Opening or creating a different project leaves Save targeting the startup locator, where the checksum guard refuses the write. Importing an FFV1 source that requires a proxy reports that the native bridge cannot build one. See `SYNC-20261213-C06-WKWEBVIEW` for raw receipts and the remaining verification. The independent `sol` review, integration and release tag remain pending.
 
+### Agent C M2 independent review — 2026-12-13 (`SYNC-20261213-C06-REVIEW`)
+
+**Status:** `blocked`. Candidate `7e0f368` closed the sequential save and proxy issues and provided real packaged three-way frame parity and native polling evidence. Codex GPT-6.2 Sol verified these receipts and found nine P1 issues. Save must reject stale activations with identical project identities. Proxy reads and publication must be confined. The regular export must consume the Program pin. Project selection, QC identity, fractional frame timing, motion sample sufficiency and the remaining packaged scenarios require correction and fresh evidence.
+
 ### Agent A
 
 - Transparent MG cache keyed by render determinants.

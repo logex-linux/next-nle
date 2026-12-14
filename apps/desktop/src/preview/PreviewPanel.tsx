@@ -106,7 +106,7 @@ export function PreviewPanel() {
   const [nativeStatus, setNativeStatus] = useState<NativeProgramStatus | null>(null);
   const onError = useCallback((m: string | null) => setRenderError(m), []);
   const onNativeStatus = useCallback((s: NativeProgramStatus) => setNativeStatus(s), []);
-  const { project, error: variantError } = useMemo(() => (rawProject ? previewVariant(rawProject, variantId) : { project: null, error: null }), [rawProject, variantId]);
+  const { project, error: variantError } = useMemo(() => (rawProject ? previewVariant(rawProject, variantId, native) : { project: null, error: null }), [rawProject, variantId, native]);
   usePlayback(rawProject);
 
   useEffect(() => {
@@ -167,8 +167,7 @@ export function PreviewPanel() {
       <div ref={stageRef} className="viewer-stage">
         <div className="frame" style={{ width: fw, height: fh }} data-preview-source={native ? 'native' : 'browser'}>
           {native ? (
-            /* Native: the pinned RGBA frame is the whole picture. No SVG proxy plate, no MG layers, no DOM caption. */
-            <NativeProgramFrame projectId={project.id} revision={project.revision} canvasId={comp.canvas.id} variantId={variantId} timeMicros={frameMicros} onStatus={onNativeStatus} />
+            !variantError && <NativeProgramFrame projectId={project.id} revision={project.revision} canvasId={comp.canvas.id} variantId={variantId} timeMicros={frameMicros} onStatus={onNativeStatus} />
           ) : (
             <>
               {comp.footage ? (

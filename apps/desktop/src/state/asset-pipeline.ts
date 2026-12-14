@@ -5,7 +5,7 @@
  * identical against the mock and the native shell and fully unit-testable.
  */
 import type { Project } from '@next-nle/contracts';
-import { checkProxyReceipt, SAFE_LOCATOR, type AssetKind, type EditorBridge, type MediaProbeReceipt } from '../bridge/types';
+import { checkProxyReceipt, SAFE_LOCATOR, type AssetImportReceipt, type AssetKind, type EditorBridge, type MediaProbeReceipt } from '../bridge/types';
 
 export type AssetStage = 'queued' | 'probing' | 'importing' | 'transcoding' | 'proxying' | 'ready' | 'needs-proxy' | 'missing' | 'failed';
 
@@ -130,6 +130,8 @@ export async function runImport(task: AssetTask, deps: ImportDeps): Promise<Asse
   if (!bridge.probeMedia || !bridge.importAsset) {
     return set({ stage: 'failed', message: '当前后端不支持工程内素材导入', error: { code: 'UNSUPPORTED', message: 'media import unavailable' } });
   }
+  const owner = bridge.sessionIdentity?.();
+  const sourceRoot = bridge.fileInfo?.()?.projectRoot ?? null;
   let receipt: MediaProbeReceipt;
   try {
     set({ stage: 'probing', progress: 0.1, message: STAGE_LABEL.probing });
@@ -141,13 +143,12 @@ export async function runImport(task: AssetTask, deps: ImportDeps): Promise<Asse
   }
   const kind = kindFromProbe(receipt.probe, current.kind);
   const degraded = receipt.probeBackend !== 'ffprobe' && receipt.probeBackend !== 'mock';
-  const sourceRoot = bridge.fileInfo?.()?.projectRoot ?? null;
-  let importedProject: Project;
+  let imported: AssetImportReceipt;
   try {
     set({ kind, stage: 'importing', progress: 0.4, message: degraded ? `入库中（探测降级：${receipt.probeBackend}）` : STAGE_LABEL.importing });
+    if (bridge.sessionIdentity?.() !== owner) throw { code: 'SESSION_CONFLICT', message: '探测后原生会话已切换' };
     const assetId = deps.newId();
-    const imported = await bridge.importAsset({ locator: current.locator, assetId, kind, commandId: deps.newId(), expectedRevision: deps.revision() });
-    importedProject = imported.project;
+    imported = await bridge.importAsset({ locator: current.locator, assetId, kind, commandId: deps.newId(), expectedRevision: deps.revision() });
     deps.committed?.(imported.project);
     set({ assetId: imported.asset.id, progress: 0.6 });
   } catch (e) {
@@ -160,7 +161,7 @@ export async function runImport(task: AssetTask, deps: ImportDeps): Promise<Asse
     return set({ stage: 'needs-proxy', progress: 1, message: `${compat.reason}；后端未开放代理构建，预览使用占位帧` });
   }
   // The proxy must be prepared in the session/file context the source was imported into.
-  const source = { projectId: importedProject.id, ...(sourceRoot ? { projectRoot: sourceRoot } : {}) };
+  const source = { sessionId: owner, projectId: imported.project.id, projectRoot: sourceRoot ?? undefined, expectedSourceHash: imported.asset.contentHash };
   try {
     set({ stage: 'transcoding', progress: 0.65, message: compat.reason });
     const raw = await bridge.prepareProxy(current.locator, (p) => set({ stage: p.phase, progress: 0.6 + 0.4 * Math.max(0, Math.min(1, p.progress)), message: STAGE_LABEL[p.phase] }), source);

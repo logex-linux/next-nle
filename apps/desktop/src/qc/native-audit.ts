@@ -3,18 +3,12 @@
  * `quality_audit`, all bound to the same Program pin.
  *
  * Order of evidence, and why each step is required:
- *   1. pin     — the identity comes from the Program registry (`getProgramPin`)
- *                and from nowhere else. QC never pins the session itself: a
- *                missing registry blocks the run. The pin must repeat the
- *                requested project / revision / canvas / variant, or nothing
- *                runs.
- *   2. frame   — `renderPinnedFrame` gives the native RGBA hash of that pin.
- *   3. export  — `start_exports` writes a fresh `exports/*.mkv` (FFV1) for the
- *                same range; an existing locator is never overwritten.
- *   4. audit   — `quality_audit` runs with the outer `snapshotToken` and
- *                `exportJobId`, the same capture window and the same subjectBox.
- *   5. compare — the audit's explicit export `decodedHash` and `referenceHash`
- *                must both equal the native frame's RGBA hash.
+ *   1. paint   — bind the run to the exact paint in the Program registry.
+ *   2. frame   — verify the native RGBA hash for that paint's pin and time.
+ *   3. export  — start a fresh FFV1 export at the Program time.
+ *   4. audit   — sample adjacent global frames in the selected clip and
+ *                request export parity only at the Program time.
+ *   5. compare — match both parity hashes to the native frame's RGBA hash.
  *
  * A pass is only reported when every one of those was actually observed. A
  * missing command, an expired pin, a missing parity frame or an unreadable
@@ -22,9 +16,10 @@
  * assumes a pass, and nothing falls back to another canvas, variant or revision.
  */
 import { invoke } from '@tauri-apps/api/core';
-import type { MgClip, Project } from '@next-nle/contracts';
+import { formatI64Micros, parseI64Micros, type MgClip, type Project } from '@next-nle/contracts';
+import { getProgramFrameRecord, getProgramPaintId, renderPinnedFrame, tokenDigestOf, type DecodedPinnedFrame, type ProgramPinQuery, type RenderPin } from '../bridge/native-render';
 import { SAFE_LOCATOR } from '../bridge/types';
-import type { DecodedPinnedFrame, ProgramFrameRecord, RenderPin } from '../bridge/native-render';
+import { locateClip } from '../inspector/clip-model';
 
 export type NativeQcStatus = 'pass' | 'fail' | 'blocked';
 
@@ -77,10 +72,14 @@ export interface NativeQcEvidence {
 }
 
 export interface NativeQcArgs {
+  /** Project and clip resolved for the Program variant. */
   project: Project;
   clip: MgClip;
   canvasId: string;
   variantId: string | null;
+  /** Paint observed by the caller when it started this run. */
+  paintId?: number;
+  signal?: AbortSignal;
   /** Absolute timeline position, decimal i64 microseconds. */
   timeMicros: string;
   /** Normalized subject box (0..1 of the canvas), exactly x/y/width/height. */
@@ -134,6 +133,7 @@ interface AuditCheck {
 
 interface AuditReceipt {
   audit?: unknown;
+  capture?: unknown;
   snapshotHash?: unknown;
   exportParity?: unknown;
   /** Echo of the opaque token; only its digest is ever used. */
@@ -187,116 +187,58 @@ const isDecimal = (v: unknown): v is string => typeof v === 'string' && DECIMAL.
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
 
 function big(v: unknown): bigint | null {
-  return isDecimal(v) ? BigInt(v) : null;
-}
-
-// ── pinned identity ─────────────────────────────────────────────────────────
-
-interface PinIdentity {
-  projectId: string;
-  revision: number;
-  canvasId: string;
-  /** Strict: `null` is the base variant and matches only a base pin. */
-  variantId: string | null;
-  /** The time the Program canvas must currently be showing. */
-  timeMicros: string;
-}
-
-type NativeRenderModule = typeof import('../bridge/native-render');
-/** The registry entry point is mandatory: QC never pins on its own. */
-type NativeRenderWithRegistry = NativeRenderModule & {
-  getProgramPin?: (identity: PinIdentity) => RenderPin | null;
-  getProgramFrameRecord?: (identity: PinIdentity) => ProgramFrameRecord | null;
-  tokenDigestOf?: (token: string) => Promise<string>;
-};
-
-async function loadNativeRender(): Promise<NativeRenderWithRegistry> {
-  return (await import('../bridge/native-render')) as unknown as NativeRenderWithRegistry;
-}
-
-/**
- * The pin every later call uses. It comes only from the Program registry, and
- * only when the requested project / revision / canvas / variant is the one the
- * Program canvas just painted at `timeMicros`. There is no fallback pin: a
- * missing registry, an unpainted canvas or a different identity blocks the run.
- * The full record (canvas digest included) is returned alongside, so frame,
- * canvas and pin evidence all belong to the same paint.
- */
-async function acquirePin(native: NativeRenderWithRegistry, identity: PinIdentity): Promise<{ pin: RenderPin; record: ProgramFrameRecord | null }> {
-  const registry = typeof native.getProgramPin === 'function' ? native.getProgramPin : null;
-  const recordReader = typeof native.getProgramFrameRecord === 'function' ? native.getProgramFrameRecord : null;
-  if (!registry) throw new NativeQcError('blocked', 'PIN_UNAVAILABLE', '节目画面未提供 getProgramPin，质检不能自行固定快照');
-  const record = recordReader ? recordReader(identity) : null;
-  const pin = record && isRecord(record.pin) ? record.pin : registry(identity);
-  if (!isRecord(pin)) throw new NativeQcError('blocked', 'PIN_UNAVAILABLE', `节目画面当前没有 ${identity.timeMicros}µs 的原生快照 pin`);
-  if (identity.variantId !== null && typeof identity.variantId !== 'string') throw new NativeQcError('fail', 'VALIDATION_FAILED', 'variantId 必须是字符串或 null');
-  const resolved: RenderPin = {
-    snapshotToken: str(pin.snapshotToken) ?? '',
-    snapshotHash: str(pin.snapshotHash) ?? '',
-    projectId: str(pin.projectId) ?? '',
-    revision: typeof pin.revision === 'number' ? pin.revision : Number.NaN,
-    canvasId: str(pin.canvasId) ?? '',
-    variantId: pin.variantId === null || pin.variantId === undefined ? null : str(pin.variantId),
-  };
-  if (!resolved.snapshotToken || !resolved.snapshotHash) throw new NativeQcError('blocked', 'PIN_UNAVAILABLE', 'pin 缺少 snapshotToken 或 snapshotHash');
-  if (pin.variantId === undefined) throw new NativeQcError('fail', 'SNAPSHOT_MISMATCH', 'pin 未回显 variantId，无法确认基础变体');
-  if (
-    resolved.projectId !== identity.projectId ||
-    resolved.revision !== identity.revision ||
-    resolved.canvasId !== identity.canvasId ||
-    resolved.variantId !== identity.variantId
-  ) {
-    throw new NativeQcError('fail', 'SNAPSHOT_MISMATCH', 'pin 与请求的工程/修订/画布/变体不一致', );
+  if (!isDecimal(v)) return null;
+  try {
+    return parseI64Micros(v);
+  } catch {
+    return null;
   }
-  return { pin: resolved, record: record && isRecord(record) ? record : null };
 }
 
 // ── capture / export inputs ─────────────────────────────────────────────────
 
-/** Capture window of the clip; `timesMicros` is only sent when it is valid. */
-function captureOptions(clip: MgClip, canvasId: string, variantId: string | null, timeMicros: string, revision: number): Record<string, unknown> {
+/** Audits up to three consecutive global frame starts inside the clip. */
+function captureOptions(clip: MgClip, fps: Project['timebase']['fps'], renderedAt: string, pin: RenderPin) {
   const start = big(clip.startMicros);
   const duration = big(clip.durationMicros);
-  if (start === null || duration === null || duration <= 0n) throw new NativeQcError('fail', 'VALIDATION_FAILED', '片段的起止时间不是合法的 i64 微秒');
-  const end = start + duration;
-  const at = big(timeMicros);
-  const capture: Record<string, unknown> = {
+  const end = start === null || duration === null ? null : big((start + duration).toString());
+  if (start === null || start < 0n || end === null || end <= start) {
+    throw new NativeQcError('fail', 'VALIDATION_FAILED', '片段的起止时间不是合法的 i64 微秒');
+  }
+  const at = parseI64Micros(renderedAt);
+  if (at < start || at >= end) throw new NativeQcError('blocked', 'PARITY_UNAVAILABLE', '节目画面时间超出所选片段范围');
+  if (!fps || !Number.isSafeInteger(fps.numerator) || !Number.isSafeInteger(fps.denominator) || fps.numerator <= 0 || fps.denominator <= 0) {
+    throw new NativeQcError('blocked', 'PARITY_UNAVAILABLE', '时间基不可用，无法确定节目画面帧');
+  }
+  const numerator = BigInt(fps.numerator);
+  const denominator = 1_000_000n * BigInt(fps.denominator);
+  if (numerator > denominator) throw new NativeQcError('blocked', 'PARITY_UNAVAILABLE', '时间基超出微秒帧网格精度');
+  const frameAt = (time: bigint) => (time * numerator) / denominator;
+  const frameStart = (index: bigint) => (index * denominator + numerator - 1n) / numerator;
+  const selected = frameAt(at);
+  if (frameStart(selected).toString() !== renderedAt) {
+    throw new NativeQcError('blocked', 'GRID_TIME_MISMATCH', `节目画面时间 ${renderedAt}µs 不在全局帧网格上`);
+  }
+
+  // Clip boundaries can cut through a frame. Keep every sample inside [start, end).
+  const first = start === 0n ? 0n : frameAt(start - 1n) + 1n;
+  const last = frameAt(end - 1n);
+  if (last <= first) throw new NativeQcError('blocked', 'INSUFFICIENT_CAPTURE_SAMPLES', '所选片段内不足两个相邻帧，无法测量画面变化');
+  let from = selected > first ? selected - 1n : first;
+  if (from + 2n > last) from = last - 2n > first ? last - 2n : first;
+  const timesMicros: string[] = [];
+  for (let index = from; index <= last && index < from + 3n; index += 1n) {
+    timesMicros.push(formatI64Micros(frameStart(index)));
+  }
+  return {
     clipId: clip.id,
     startMicros: clip.startMicros,
-    endMicros: end.toString(),
-    canvasId,
-    expectedRevision: revision,
+    endMicros: formatI64Micros(end),
+    timesMicros,
+    canvasId: pin.canvasId,
+    expectedRevision: pin.revision,
+    ...(pin.variantId === null ? {} : { variantId: pin.variantId }),
   };
-  if (variantId !== null) capture.variantId = variantId;
-  if (at !== null && at >= start && at < end) capture.timesMicros = [timeMicros];
-  return capture;
-}
-
-/**
- * Time of the export frame that contains `timeMicros`, on the frame grid
- * anchored at the export start. Uses the same integer arithmetic as the native
- * export (`index = floor((t - start) × num / (1e6 × den))`,
- * `time = start + ceil(index × 1e6 × den / num)`), so the hashes compared
- * below belong to the same frame on both sides. `null` when the time lies
- * outside the exported range or the timebase is unusable — then no hash can be
- * attributed to a frame and the run stays blocked.
- */
-function exportGridTime(clip: MgClip, startMicros: string, timeMicros: string, project: Project): string | null {
-  const start = big(startMicros);
-  const at = big(timeMicros);
-  const clipStart = big(clip.startMicros);
-  const clipDuration = big(clip.durationMicros);
-  const fps = project.timebase?.fps as { numerator?: number; denominator?: number } | undefined;
-  const num = fps?.numerator;
-  const den = fps?.denominator;
-  if (start === null || at === null || clipStart === null || clipDuration === null) return null;
-  if (!Number.isInteger(num) || !Number.isInteger(den) || (num as number) <= 0 || (den as number) <= 0) return null;
-  if (at < start || at >= clipStart + clipDuration) return null;
-  const n = BigInt(num as number);
-  const d = BigInt(den as number);
-  const index = ((at - start) * n) / (1_000_000n * d);
-  const delta = (index * 1_000_000n * d + n - 1n) / n;
-  return (start + delta).toString();
 }
 
 /** A fresh `exports/*.mkv` locator: valid, project-relative and never reused. */
@@ -362,7 +304,7 @@ interface JobWaitResult {
  * With `pollOnly` (the `仅轮询 job_status` diagnostic) this run does not
  * subscribe to progress at all.
  */
-async function waitForJob(jobId: string, report: (text: string) => void, pollOnly: boolean, stats: { polls: number; events: number; subscribed: boolean }): Promise<JobWaitResult> {
+async function waitForJob(jobId: string, report: (text: string) => void, pollOnly: boolean, stats: { polls: number; events: number; subscribed: boolean }, assertCurrent: () => void): Promise<JobWaitResult> {
   let unlisten: (() => void) | null = null;
   let wake: (() => void) | null = null;
   let events = 0;
@@ -398,18 +340,15 @@ async function waitForJob(jobId: string, report: (text: string) => void, pollOnl
   }, JOB_TIMEOUT_MS);
   try {
     for (;;) {
-      let status: JobProgress;
-      try {
-        status = (await invoke('job_status', { input: { jobId } })) as JobProgress;
-        polls += 1;
-        stats.polls = polls;
-      } catch (e) {
-        // No terminal fallback, in any mode: an unreadable job_status is the answer.
-        throw e;
-      }
+      assertCurrent();
+      const status = (await invoke('job_status', { input: { jobId } })) as JobProgress;
+      polls += 1;
+      stats.polls = polls;
+      assertCurrent();
       if (!isRecord(status)) throw new NativeQcError('blocked', 'JOB_UNAVAILABLE', 'job_status 未返回对象');
       if (str(status.jobId) !== jobId) throw new NativeQcError('fail', 'EXPORT_MISMATCH', 'job_status 回执的 jobId 与提交的作业不一致');
       report(describeJob(status));
+      assertCurrent();
       if (isTerminal(status)) return { job: status, source: 'job_status', polls, events, subscribed };
       if (timedOut) throw new NativeQcError('blocked', 'JOB_TIMEOUT', 'FFV1 导出超时，未取得可核对的输出');
       await new Promise<void>((resolve) => {
@@ -437,29 +376,35 @@ function normalizedHash(v: unknown): string | null {
   return /^[0-9a-f]{16,128}$/.test(body) ? body : null;
 }
 
-/** The parity frame the audit reported for `timeMicros`, by request or aligned time. */
+/** The unique parity frame explicitly requested at the selected Program time. */
 function parityFrameAt(parity: unknown, timeMicros: string): ParityFrame | null {
   if (!isRecord(parity) || !Array.isArray(parity.frames)) return null;
-  const wanted = big(timeMicros);
-  if (wanted === null) return null;
-  const frames = parity.frames.filter(isRecord) as ParityFrame[];
-  const hit = frames.find((f) => big(f.requestedTimeMicros) === wanted) ?? frames.find((f) => big(f.alignedTimeMicros) === wanted);
-  return hit ?? null;
+  const matches = parity.frames.filter((frame): frame is ParityFrame => isRecord(frame) && frame.requestedTimeMicros === timeMicros);
+  return matches.length === 1 ? matches[0] ?? null : null;
 }
 
 // ── entry point ─────────────────────────────────────────────────────────────
 
 export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
   const { project, clip, canvasId, variantId, timeMicros, subjectBox } = args;
+  const identity: ProgramPinQuery = { projectId: project.id, revision: project.revision, canvasId, variantId, timeMicros };
+  let paintId = args.paintId;
+  const isCurrent = () => !args.signal?.aborted && (paintId === undefined || getProgramPaintId(identity) === paintId);
+  const stalePaint = () => new NativeQcError('blocked', 'PROGRAM_PAINT_CHANGED', '节目画面或质检输入已变化，需要重新运行');
+  const assertCurrent = () => {
+    if (!isCurrent()) throw stalePaint();
+  };
   const pollOnly = args.pollOnly === true;
+  let pin: RenderPin | null = null;
+  const redact = (text: string) => pin ? text.replaceAll(pin.snapshotToken, '[redacted]') : text;
   const report = (text: string) => {
+    if (!isCurrent()) return;
     try {
-      args.onProgress?.(text);
+      args.onProgress?.(redact(text));
     } catch {
       // A progress sink must never decide the verdict.
     }
   };
-  let pin: RenderPin | null = null;
   let frame: DecodedPinnedFrame | null = null;
   let jobId = '';
   const stats = { polls: 0, events: 0, subscribed: false };
@@ -494,7 +439,9 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
     tokenEchoes: { frame: false, export: false, audit: false },
   };
   try {
-    if (!isDecimal(timeMicros) || BigInt(timeMicros) < 0n) throw new NativeQcError('fail', 'VALIDATION_FAILED', `timeMicros 不是合法的 i64 微秒：${timeMicros}`);
+    assertCurrent();
+    const at = big(timeMicros);
+    if (at === null || at < 0n) throw new NativeQcError('fail', 'VALIDATION_FAILED', `timeMicros 不是合法的 i64 微秒：${timeMicros}`);
     if (!Number.isInteger(project.revision) || project.revision < 0) throw new NativeQcError('fail', 'VALIDATION_FAILED', '工程修订非法');
     for (const key of ['x', 'y', 'width', 'height'] as const) {
       const v = subjectBox?.[key];
@@ -505,22 +452,19 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
     }
     const box = { x: subjectBox.x, y: subjectBox.y, width: subjectBox.width, height: subjectBox.height };
 
-    // 1. Pin: the identity every later call is bound to — and the registry
-    //    record of the exact paint it belongs to.
-    report('固定原生快照…');
-    const native = await loadNativeRender();
-    const acquired = await acquirePin(native, { projectId: project.id, revision: project.revision, canvasId, variantId, timeMicros });
-    pin = acquired.pin;
+    // Bind the run to the verified paint before the first await.
+    const record = getProgramFrameRecord(identity);
+    if (!record) throw new NativeQcError('blocked', 'PIN_UNAVAILABLE', `节目画面当前没有 ${timeMicros}µs 的原生快照 pin`);
+    paintId = record.paintId;
+    pin = record.pin;
     ev.snapshotHash = pin.snapshotHash;
-    const digestOf = typeof native.tokenDigestOf === 'function' ? native.tokenDigestOf : null;
-    if (!digestOf) throw new NativeQcError('blocked', 'PIN_UNAVAILABLE', '渲染模块未提供 tokenDigestOf，无法在不暴露 token 的前提下核对回执');
-    const pinTokenDigest = await digestOf(pin.snapshotToken);
+    report('核对节目画面快照…');
+    assertCurrent();
+    const pinTokenDigest = await tokenDigestOf(pin.snapshotToken);
+    assertCurrent();
     ev.tokenDigest = pinTokenDigest;
 
-    // 1b. Canvas evidence of that same paint: the Program must have hashed the
-    //     backing bytes it actually put on screen.
-    const record = acquired.record;
-    if (!record || typeof record.canvasDigest !== 'string' || record.canvasDigest.length === 0) {
+    if (!record.canvasDigest) {
       throw new NativeQcError('blocked', 'CANVAS_EVIDENCE_MISSING', '节目画面未提供该帧的画布后备字节摘要，质检不能声称画布与原生帧一致');
     }
     ev.canvasDigest = record.canvasDigest;
@@ -540,20 +484,17 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
       throw new NativeQcError('fail', 'CANVAS_DIGEST_MISMATCH', '画布后备字节的 SHA-256 与该帧原生像素哈希不一致');
     }
 
-    // 2. The native frame whose RGBA hash the export has to reproduce. The
-    //    export decodes whole frames on the project grid, so the frame the
-    //    parity sample can be attributed to is the grid frame containing the
-    //    requested time. Fail closed: when that grid time is not exactly the
-    //    Program time, no export frame belongs to the painted frame.
-    const capture = captureOptions(clip, canvasId, variantId, timeMicros, pin.revision);
-    const gridTime = exportGridTime(clip, capture.startMicros as string, timeMicros, project);
-    if (gridTime === null) throw new NativeQcError('blocked', 'PARITY_UNAVAILABLE', '请求时间不在导出范围或时间基不可用，无法确定导出帧');
-    if (gridTime !== timeMicros) {
-      throw new NativeQcError('blocked', 'GRID_TIME_MISMATCH', `导出帧网格时间 ${gridTime}µs 与节目画面时间 ${timeMicros}µs 不一致，拒绝归因`);
+    const location = locateClip(project, clip.id);
+    const currentClip = location?.clip;
+    if (currentClip?.type !== 'mg' || location?.track.muted || currentClip.startMicros !== clip.startMicros || currentClip.durationMicros !== clip.durationMicros) {
+      throw new NativeQcError('blocked', 'CLIP_UNAVAILABLE', '所选片段已变化，或未出现在当前节目画面中');
     }
-    const renderedAt = timeMicros;
+    const renderedAt = record.timeMicros;
+    const capture = captureOptions(currentClip, project.timebase?.fps, renderedAt, pin);
     report('渲染原生帧…');
-    frame = await native.renderPinnedFrame(pin, renderedAt);
+    assertCurrent();
+    frame = await renderPinnedFrame(pin, renderedAt);
+    assertCurrent();
     ev.renderedAtMicros = renderedAt;
     ev.nativeFrameHash = frame.rgbaHash;
     if (frame.revision !== pin.revision || frame.snapshotHash !== pin.snapshotHash || frame.timeMicros !== renderedAt) {
@@ -564,18 +505,20 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
     ev.tokenEchoes.frame = frameTokenDigest === pinTokenDigest;
     if (!ev.tokenEchoes.frame) throw new NativeQcError('fail', 'SNAPSHOT_MISMATCH', '帧回执的 token 摘要与 pin 不一致');
     // Same pin, same time ⇒ the same native bytes the Program painted.
-    if (normalizedHash(ev.registryFrameHash) !== normalizedHash(frame.rgbaHash)) {
-      throw new NativeQcError('fail', 'SNAPSHOT_MISMATCH', '节目画面登记的原生帧哈希与重新渲染的帧不一致');
+    if (record.width !== frame.width || record.height !== frame.height || normalizedHash(ev.registryFrameHash) !== normalizedHash(frame.rgbaHash)) {
+      throw new NativeQcError('fail', 'SNAPSHOT_MISMATCH', '节目画面登记的原生帧尺寸或哈希与重新渲染的帧不一致');
     }
 
-    // 3. FFV1 export of the same range, at the same revision.
     const locator = exportLocator(clip, pin.revision);
     ev.exportLocator = locator;
     if (await locatorExists(locator)) throw new NativeQcError('blocked', 'LOCATOR_EXISTS', `导出路径已存在，拒绝覆盖：${locator}`);
     report('提交 FFV1 导出…');
-    const spec: Record<string, unknown> = { locator, startMicros: capture.startMicros, endMicros: capture.endMicros, canvasId, profile: 'ffv1' };
-    if (variantId !== null) spec.variantId = variantId;
+    // Native FFV1 uses a grid relative to its start. Frame zero therefore
+    // lands exactly on this paint, including rounded 30000/1001 boundaries.
+    const spec = { locator, startMicros: renderedAt, endMicros: capture.endMicros, canvasId, profile: 'ffv1', ...(variantId === null ? {} : { variantId }) };
+    assertCurrent();
     const started = await invoke('start_exports', { input: { expectedRevision: pin.revision, exports: [spec] }, snapshotToken: pin.snapshotToken });
+    assertCurrent();
     // Fail closed: the export session must echo the very pin it was started with, or its job proves nothing.
     const startedRecord = isRecord(started) ? started : {};
     const startedHash = str(startedRecord.snapshotHash);
@@ -584,7 +527,8 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
       throw new NativeQcError(startedHash === null ? 'blocked' : 'fail', 'SNAPSHOT_MISMATCH', '导出会话未回显 pin 的 snapshotHash');
     }
     if (startedToken === null) throw new NativeQcError('blocked', 'TOKEN_ECHO_MISSING', '导出会话未回显 snapshotToken');
-    const exportTokenDigest = await digestOf(startedToken);
+    const exportTokenDigest = await tokenDigestOf(startedToken);
+    assertCurrent();
     ev.tokenEchoes.export = exportTokenDigest === pinTokenDigest;
     if (!ev.tokenEchoes.export) throw new NativeQcError('fail', 'SNAPSHOT_MISMATCH', '导出会话的 token 摘要与 pin 不一致');
     if (typeof startedRecord.revision !== 'number') throw new NativeQcError('blocked', 'EXPORT_RECEIPT_INCOMPLETE', '导出会话未回显 revision');
@@ -597,7 +541,8 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
     ev.jobId = jobId;
 
     // 4. Wait for the export; progress events are advisory, job_status decides.
-    const waited = await waitForJob(jobId, report, pollOnly, stats);
+    const waited = await waitForJob(jobId, report, pollOnly, stats, assertCurrent);
+    assertCurrent();
     const job = waited.job;
     ev.jobTerminalSource = waited.source;
     const state = (str(job.state) ?? '').toUpperCase();
@@ -617,15 +562,16 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
     if (written === null) throw new NativeQcError('blocked', 'JOB_RECEIPT_INCOMPLETE', 'job_status 回执缺少 result.relativePath，无法定位导出文件');
     if (written !== locator) throw new NativeQcError('fail', 'EXPORT_MISMATCH', `导出回执路径与请求不一致：${written}`);
 
-    // 5. Native audit on the same pin, same capture window, same subject box.
     report('原生质量审计…');
-    const auditInput: Record<string, unknown> = { capture, exportLocator: locator, exportProfile: 'ffv1', exportStartMicros: capture.startMicros, subjectBox: box };
-    if (Array.isArray(capture.timesMicros)) auditInput.exportTimesMicros = capture.timesMicros;
+    const auditInput = { capture, exportLocator: locator, exportProfile: 'ffv1', exportStartMicros: spec.startMicros, exportTimesMicros: [renderedAt], subjectBox: box };
+    assertCurrent();
     const receipt = (await invoke('quality_audit', { input: auditInput, snapshotToken: pin.snapshotToken, exportJobId: jobId })) as AuditReceipt;
+    assertCurrent();
     if (!isRecord(receipt) || !isRecord(receipt.audit)) throw new NativeQcError('blocked', 'AUDIT_UNAVAILABLE', 'quality_audit 未返回 audit 报告');
     const auditToken = str(receipt.snapshotToken);
     if (auditToken === null) throw new NativeQcError('blocked', 'TOKEN_ECHO_MISSING', '审计回执未回显 snapshotToken');
-    const auditTokenDigest = await digestOf(auditToken);
+    const auditTokenDigest = await tokenDigestOf(auditToken);
+    assertCurrent();
     ev.tokenEchoes.audit = auditTokenDigest === pinTokenDigest;
     if (!ev.tokenEchoes.audit) throw new NativeQcError('fail', 'SNAPSHOT_MISMATCH', '审计回执的 token 摘要与 pin 不一致');
     const receiptHash = str(receipt.snapshotHash);
@@ -667,11 +613,8 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
     const parityLocator = str(parityReport.exportLocator);
     if (parityLocator === null) throw new NativeQcError('blocked', 'PARITY_UNAVAILABLE', '导出比对报告缺少 exportLocator');
     if (parityLocator !== locator) throw new NativeQcError('fail', 'EXPORT_MISMATCH', '导出比对报告的 exportLocator 与请求不一致');
-    if (!isDecimal(parity.alignedTimeMicros) || big(parity.alignedTimeMicros) !== BigInt(timeMicros)) {
-      throw new NativeQcError('blocked', 'PARITY_FRAME_UNKNOWN', `导出帧对齐时间 ${String(parity.alignedTimeMicros)} 与节目画面时间 ${timeMicros} 不一致或缺失，无法归因`);
-    }
-    if (!isDecimal(parity.requestedTimeMicros) || big(parity.requestedTimeMicros) !== BigInt(timeMicros)) {
-      throw new NativeQcError('blocked', 'PARITY_FRAME_UNKNOWN', `导出帧请求时间 ${String(parity.requestedTimeMicros)} 与当前时间 ${timeMicros} 不一致或缺失，无法归因`);
+    if (parity.alignedTimeMicros !== renderedAt) {
+      throw new NativeQcError('blocked', 'PARITY_FRAME_UNKNOWN', `导出帧对齐时间 ${String(parity.alignedTimeMicros)} 与节目画面时间 ${renderedAt} 不一致或缺失，无法归因`);
     }
     if (parity.ptsWithinContainerTick !== true) throw new NativeQcError('blocked', 'PARITY_FRAME_UNKNOWN', '导出帧未回显 ptsWithinContainerTick=true，无法归因');
     if (str(parity.decodedHash) === null || str(parity.referenceHash) === null) {
@@ -679,6 +622,9 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
     }
     ev.decodedHash = str(parity.decodedHash);
     ev.referenceHash = str(parity.referenceHash);
+    if (!isRecord(receipt.capture) || receipt.capture.candidateFrameCount !== capture.timesMicros.length) {
+      throw new NativeQcError('blocked', 'INSUFFICIENT_CAPTURE_SAMPLES', '原生审计未确认所请求的相邻帧样本数');
+    }
     // All sides must carry exactly the expected current-time hash: the native
     // frame that was just rendered, the decoded export frame and the audit's
     // own reference. No prefix tolerance, no fuzzy match, no missing side.
@@ -697,13 +643,15 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
 
     const first = failedChecks[0] ?? blockedChecks[0];
     report(status === 'pass' ? '原生质检通过：导出解码帧与原生帧哈希一致。' : `原生质检${status === 'fail' ? '未通过' : '受阻'}：${str(first?.checkId) ?? (decodedOk && referenceOk ? (str(audit.status) ?? '未知') : '导出帧哈希与原生帧不一致')}`);
+    assertCurrent();
     ev.status = status;
     return { status, snapshotHash: pin.snapshotHash, rgbaHash: frame.rgbaHash, jobId, evidence: finalizeEvidence(ev, stats) };
   } catch (e) {
-    const { status, text } = classify(e);
+    const error = isCurrent() ? e : stalePaint();
+    const { status, text } = classify(error);
     report(`原生质检${status === 'fail' ? '未通过' : '受阻'}：${text}`);
     ev.status = status;
-    ev.code = e instanceof NativeQcError ? e.code : isRecord(e) && typeof e.code === 'string' ? e.code : null;
+    ev.code = isRecord(error) && typeof error.code === 'string' ? redact(error.code) : null;
     return { status, snapshotHash: pin?.snapshotHash ?? '', rgbaHash: frame?.rgbaHash ?? '', jobId, evidence: finalizeEvidence(ev, stats) };
   }
 }

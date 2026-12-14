@@ -1,17 +1,17 @@
 use crate::backend::{self, ManagedBackend, NativeError, Result, Session};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::io::Read;
 use std::sync::Arc;
+use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, State};
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateInput {
     project_root: String,
     project: Value,
 }
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OpenInput {
     project_root: String,
@@ -408,6 +408,17 @@ pub(crate) fn jobs(app: AppHandle) -> nle_bridge::exports::JobObserver {
         }
     })
 }
+/// Attach the activation identity formed by this very activation transaction.
+///
+/// The identity comes from the session handle the activation installed, never
+/// from a later lookup of the managed slot, so a concurrent re-activation
+/// cannot re-label this receipt. Omitted or explicit `false` keeps the
+/// historical response shape.
+pub(crate) fn attach_session_id(result: &mut Value, session: &Session, include: Option<bool>) {
+    if include == Some(true) {
+        result["sessionId"] = session.session_id().into();
+    }
+}
 pub(crate) fn revision_event(project_id: &str, result: &Value, reason: &str) -> Value {
     let project_id = result["projectId"].as_str().unwrap_or(project_id);
     json!({"projectId":project_id,"revision":result["revision"],"commandId":result.get("event").and_then(|e|e.get("commandId")),"reason":reason,"event":result.get("event")})
@@ -443,47 +454,74 @@ pub(crate) fn parse_input<T: serde::de::DeserializeOwned>(value: Value) -> Resul
     }
     Ok(serde_json::from_value(value)?)
 }
+// Tauri's Option<T> argument treats JSON null as omitted. These opt-ins need
+// to distinguish a missing key from an explicitly invalid value.
+pub(crate) fn optional_envelope_arg<T: serde::de::DeserializeOwned>(
+    body: &InvokeBody,
+    name: &str,
+) -> Result<Option<T>> {
+    let InvokeBody::Json(Value::Object(body)) = body else {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            "expected a JSON object",
+            "/",
+        ));
+    };
+    body.get(name)
+        .map(|value| {
+            T::deserialize(value).map_err(|err| {
+                NativeError::new("VALIDATION_FAILED", err.to_string(), &format!("/{name}"))
+            })
+        })
+        .transpose()
+}
+
 #[tauri::command]
 pub async fn project_create(
     input: Value,
+    request: Request<'_>,
     state: State<'_, ManagedBackend>,
     app: AppHandle,
 ) -> Result<Value> {
     let input: CreateInput = parse_input(input)?;
+    let include_session_id = optional_envelope_arg(request.body(), "includeSessionId")?;
     let backend = state.inner().clone();
     blocking(move || {
-        let mut result = backend.activate(
+        // The receipt and the identity come from one activation transaction, so
+        // a concurrent replacement can never re-label this receipt.
+        let (mut result, session) = backend.activate_session(
             input.project_root,
             Some(input.project),
             None,
             Some(jobs(app.clone())),
         )?;
-        backend.with_session(|session| {
-            result["revisionEventEmitted"] = revision(&app, session, &result, "create").into();
-            Ok(result)
-        })
+        result["revisionEventEmitted"] = revision(&app, &session, &result, "create").into();
+        attach_session_id(&mut result, &session, include_session_id);
+        Ok(result)
     })
     .await
 }
 #[tauri::command]
 pub async fn project_open(
     input: Value,
+    request: Request<'_>,
     state: State<'_, ManagedBackend>,
     app: AppHandle,
 ) -> Result<Value> {
     let input: OpenInput = parse_input(input)?;
+    let include_session_id = optional_envelope_arg(request.body(), "includeSessionId")?;
     let backend = state.inner().clone();
     blocking(move || {
-        let mut result = backend.activate(
+        // Same rule as create: echo the identity formed by this activation.
+        let (mut result, session) = backend.activate_session(
             input.project_root,
             None,
             Some(input.locator),
             Some(jobs(app.clone())),
         )?;
-        backend.with_session(|session| {
-            result["revisionEventEmitted"] = revision(&app, session, &result, "open").into();
-            Ok(result)
-        })
+        result["revisionEventEmitted"] = revision(&app, &session, &result, "open").into();
+        attach_session_id(&mut result, &session, include_session_id);
+        Ok(result)
     })
     .await
 }
@@ -514,10 +552,11 @@ pub(crate) fn save_response(
 #[tauri::command]
 pub async fn project_save(
     input: Value,
-    expected_session_id: Option<String>,
+    request: Request<'_>,
     state: State<'_, ManagedBackend>,
 ) -> Result<Value> {
     let input: SaveInput = parse_input(input)?;
+    let expected_session_id = optional_envelope_arg(request.body(), "expectedSessionId")?;
     let backend = state.inner().clone();
     blocking(move || save_response(&backend, input, expected_session_id)).await
 }
@@ -906,221 +945,34 @@ pub(crate) fn audit_response(
     Ok(result)
 }
 
-/// One exact-case, symlink-free source identity observed inside the active
-/// project. The identity is sampled before and after the public RPC so a path
-/// swap or in-place rewrite is reported instead of silently deriving a proxy
-/// from other bytes. The RPC itself stages a held-descriptor copy, so FFmpeg
-/// never reopens this mutable path.
-struct ProxySource {
-    hash: String,
-    len: u64,
-    dev: u64,
-    ino: u64,
+pub(crate) fn proxy_response(
+    session: &Session,
+    input: ProxyInput,
+    expected_source_hash: Option<&str>,
+) -> Result<Value> {
+    Ok(session.service.prepare_proxy_confined(
+        &input.locator,
+        input.max_width,
+        expected_source_hash,
+    )?)
 }
-fn admit_proxy_source(root: &nle_media::ProjectRoot, locator: &str) -> Result<ProxySource> {
-    use std::os::unix::fs::MetadataExt;
-    let path = root.resolve_exact_file(locator)?;
-    let metadata = std::fs::symlink_metadata(&path)?;
-    Ok(ProxySource {
-        hash: nle_media::hash_file(&path)?,
-        len: metadata.len(),
-        dev: metadata.dev(),
-        ino: metadata.ino(),
-    })
-}
-fn proxy_source_changed(locator: &str, expected: &str, actual: Option<&str>) -> NativeError {
-    NativeError {
-        code: "SOURCE_CHANGED".into(),
-        message: "proxy source changed while preparing the derived artifact".into(),
-        data: json!({"locator":locator,"expectedContentHash":expected,"actualContentHash":actual}),
-        retryable: false,
-    }
-}
-fn verify_proxy_source(
-    root: &nle_media::ProjectRoot,
-    locator: &str,
-    expected: &ProxySource,
-) -> Result<()> {
-    match admit_proxy_source(root, locator) {
-        Ok(actual)
-            if actual.hash == expected.hash
-                && actual.dev == expected.dev
-                && actual.ino == expected.ino =>
-        {
-            Ok(())
-        }
-        Ok(actual) => Err(proxy_source_changed(
-            locator,
-            &expected.hash,
-            Some(&actual.hash),
-        )),
-        Err(_) => Err(proxy_source_changed(locator, &expected.hash, None)),
-    }
-}
-/// Admit only the tool's own generated artifact back to the caller.
-///
-/// Cached manifests are read from disk by the existing RPC, so the returned
-/// four-field receipt must name the exact content/width-derived cache slot and
-/// its bytes must match the receipt hash. The keyed manifest itself is then
-/// re-opened exact-case and symlink-free and must parse to the same receipt, so
-/// a malformed, redirected or symlinked cache entry cannot point elsewhere.
-pub(crate) fn admit_proxy_receipt(
-    root: &nle_media::ProjectRoot,
-    max_width: Option<u32>,
-    key: &str,
-    receipt: &Value,
-) -> Result<()> {
-    let fields = receipt
-        .as_object()
-        .filter(|object| object.len() == 4)
-        .ok_or_else(|| {
-            NativeError::new(
-                "INVALID_RESPONSE",
-                "proxy receipt must have exactly four fields",
-                "/result",
-            )
-        })?;
-    for field in ["relativePath", "contentHash", "encoder", "fallbacks"] {
-        if fields.get(field).is_none() {
-            return Err(NativeError::new(
-                "INVALID_RESPONSE",
-                format!("proxy receipt is missing {field}"),
-                "/result",
-            ));
-        }
-    }
-    if !fields.get("encoder").is_some_and(Value::is_string)
-        || !fields.get("fallbacks").is_some_and(Value::is_array)
-    {
-        return Err(NativeError::new(
-            "INVALID_RESPONSE",
-            "proxy receipt has malformed encoder evidence",
-            "/result",
-        ));
-    }
-    let relative = fields
-        .get("relativePath")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            NativeError::new(
-                "INVALID_RESPONSE",
-                "proxy receipt has no relative path",
-                "/relativePath",
-            )
-        })?;
-    let namespace = if max_width.is_some() {
-        ".proxies/"
-    } else {
-        ".transcoded/"
-    };
-    let expected_relative = format!("{namespace}{key}.mp4");
-    if relative != expected_relative {
-        return Err(NativeError::new(
-            "INVALID_PATH",
-            "proxy output is not the exact generated project artifact",
-            "/relativePath",
-        ));
-    }
-    let (mut file, _) = root.open_confined_exact(relative)?;
-    let expected = fields
-        .get("contentHash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            NativeError::new(
-                "INVALID_RESPONSE",
-                "proxy receipt has no content hash",
-                "/contentHash",
-            )
-        })?;
-    let actual = nle_media::hash_reader(&mut file)?;
-    if actual != expected {
-        return Err(NativeError {
-            code: "CACHE_CORRUPT".into(),
-            message: "generated proxy does not match its receipt".into(),
-            data: json!({"relativePath":relative,"expectedContentHash":expected,"actualContentHash":actual}),
-            retryable: false,
-        });
-    }
-    // The keyed manifest must itself be a regular, symlink-free file whose
-    // content equals the receipt the RPC returned. This rejects a malformed,
-    // redirected or symlinked cache slot even when the RPC read it through a
-    // mutable path.
-    let manifest_locator = format!("{namespace}{key}.json");
-    let corrupt = || NativeError {
-        code: "CACHE_CORRUPT".into(),
-        message: "proxy manifest does not match its receipt".into(),
-        data: json!({"relativePath":manifest_locator}),
-        retryable: false,
-    };
-    let (manifest_file, manifest_len) = root.open_confined_exact(&manifest_locator)?;
-    let mut manifest_bytes = Vec::new();
-    manifest_file
-        .take(4 * 1024 * 1024 + 1)
-        .read_to_end(&mut manifest_bytes)?;
-    if manifest_bytes.len() as u64 != manifest_len {
-        return Err(corrupt());
-    }
-    let on_disk: Value = serde_json::from_slice(&manifest_bytes).map_err(|_| corrupt())?;
-    if &on_disk != receipt {
-        return Err(corrupt());
-    }
-    Ok(())
-}
-/// Native-only `media_proxy_prepare` body.
-///
-/// The caller has already applied the active-session guard. The source is
-/// admitted exact-case, symlink-free and project-confined, then copied from a
-/// held descriptor into immutable project-private staging bounded by the
-/// admitted source length (never a new product cap). The staged locator is
-/// passed to the unchanged Full-tier RPC, so FFmpeg never reopens the mutable
-/// source. The same source identity is re-checked afterwards so path drift
-/// never yields a receipt for bytes other than the admitted source.
-pub(crate) fn proxy_response(session: &Session, input: ProxyInput) -> Result<Value> {
-    let root = &session.service.root;
-    // 1. Admit the exact source and record its identity and admitted length.
-    let source = admit_proxy_source(root, &input.locator)?;
-    // 2. Stage an immutable copy bounded by that admitted length.
-    let staged = root.confine_input(&input.locator, source.len)?;
-    if staged.digest() != source.hash {
-        return Err(proxy_source_changed(
-            &input.locator,
-            &source.hash,
-            Some(staged.digest()),
-        ));
-    }
-    // 3. Run the unchanged Full-tier RPC against the staged locator.
-    let mut params = json!({"locator": staged.locator()});
-    if let Some(max_width) = input.max_width {
-        params["maxWidth"] = max_width.into();
-    }
-    let receipt = backend::rpc(&session.service, "media.proxy.prepare", params)?;
-    // 4. The original path must not have drifted while we worked.
-    verify_proxy_source(root, &input.locator, &source)?;
-    // 5. The receipt must name this source's exact key, artifact and manifest.
-    let encoders = session.service.engine()?.ffmpeg.encoders()?;
-    let key = nle_media::proxy_cache_key(&source.hash, input.max_width, &encoders)?;
-    admit_proxy_receipt(root, input.max_width, &key, &receipt)?;
-    Ok(receipt)
-}
-/// Active-session guarded `media.proxy.prepare`.
-///
-/// `expectedSessionId` is a required native envelope string taken from the
-/// opt-in `get_snapshot` response. It is checked here and never forwarded to
-/// RPC. `input` maps 1:1 onto the existing Full-tier `media.proxy.prepare`
-/// RPC; the unmodified four-field receipt is returned and no revision event is
-/// emitted by the invoke itself.
+
+/// Confined proxy preparation with native-only session and source identity guards.
 #[tauri::command]
 pub async fn media_proxy_prepare(
     input: Value,
     expected_session_id: Option<String>,
+    request: Request<'_>,
     state: State<'_, ManagedBackend>,
 ) -> Result<Value> {
     let expected_session_id = required_session_id(expected_session_id)?;
+    let expected_source_hash: Option<String> =
+        optional_envelope_arg(request.body(), "expectedSourceHash")?;
     let input: ProxyInput = parse_input(input)?;
     let backend = state.inner().clone();
     blocking(move || {
         backend.with_active_session(&expected_session_id, |session| {
-            proxy_response(session, input)
+            proxy_response(session, input, expected_source_hash.as_deref())
         })
     })
     .await

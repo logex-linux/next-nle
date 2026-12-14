@@ -1,33 +1,16 @@
-/**
- * Native QC: a real native audit of the pinned program frame.
- *
- * This panel never shows a result it did not receive from the native shell.
- * Until `runNativeQc` returns a verdict for the current workbench identity
- * (project / canvas / variant / time / subject box) the panel is **blocked**:
- * there is no browser fallback, no SVG estimate, no cached verdict replayed
- * for a different identity.
- */
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { MgClip, Project } from '@next-nle/contracts';
-import { formatI64Micros } from '@next-nle/contracts';
+/** Native QC binds its verdict to the current Program paint, clip and subject box. */
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { parseI64Micros, type MgClip, type Project } from '@next-nle/contracts';
+import { getProgramPaintId, subscribeProgramFrame, type ProgramPinQuery } from '../bridge/native-render';
 import { Icon } from '../design-system/Icon';
 import { Button } from '../design-system/components';
+import { locateClip } from '../inspector/clip-model';
+import { canvasFor, previewVariant } from '../preview/composition';
 import { app, playhead, useStore } from '../state/store';
-import { compose, previewVariant } from '../preview/composition';
 import { snapToFrame } from '../timeline/geometry';
-import type { Orientation } from './audit';
-import { runNativeQc, type NativeQcEvidence } from './native-audit';
+import { runNativeQc, type NativeQcResult } from './native-audit';
 import { buildReceipt, RECEIPT_LABEL } from './receipt';
 import { freezeRevisionLog, type RevisionEntry } from './revision-log';
-
-/** Verdict returned by `runNativeQc` (declared here so this panel does not depend on the helper's type exports). */
-interface NativeQcResult {
-  status: 'pass' | 'fail' | 'blocked';
-  snapshotHash: string;
-  rgbaHash: string;
-  jobId: string;
-  evidence?: NativeQcEvidence;
-}
 
 type Phase = 'idle' | 'running' | 'done' | 'error';
 
@@ -67,35 +50,46 @@ function boxError(box: Box): string | null {
 }
 
 export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) {
-  const aspect = useStore(app, (s) => s.aspect) as Orientation;
+  const aspect = useStore(app, (s) => s.aspect);
   const variantId = useStore(app, (s) => s.variantId);
   const micros = useStore(playhead, (p) => p.micros);
-
-  const { canvasId, canvasName, frameMicros } = useMemo(() => {
+  const { project: programProject, error: variantError } = useMemo(() => previewVariant(project, variantId, true), [project, variantId]);
+  const location = useMemo(() => locateClip(programProject, clip.id), [programProject, clip.id]);
+  const programClip = location?.track.muted ? null : location?.clip;
+  const query = useMemo<ProgramPinQuery | null>(() => {
     try {
-      // Same frame the Program monitor painted: `snapToFrame` on the variant project's timebase.
-      const variant = previewVariant(project, variantId).project;
-      const snapped = snapToFrame(micros, variant.timebase.fps);
-      const comp = compose(variant, snapped, aspect);
-      return { canvasId: comp.canvas.id, canvasName: comp.canvas.id, frameMicros: snapped };
+      const frameMicros = snapToFrame(micros, programProject.timebase.fps);
+      if (variantError || !Number.isSafeInteger(frameMicros)) return null;
+      return { projectId: programProject.id, revision: programProject.revision, canvasId: canvasFor(programProject, aspect).id, variantId, timeMicros: String(frameMicros) };
     } catch {
-      return { canvasId: null as string | null, canvasName: null as string | null, frameMicros: Math.max(0, Math.round(micros)) };
+      return null;
     }
-  }, [project, variantId, micros, aspect]);
+  }, [programProject, variantError, variantId, micros, aspect]);
+  const readPaintId = () => query && getProgramPaintId(query);
+  const paintId = useSyncExternalStore(subscribeProgramFrame, readPaintId, () => null);
+  const clipInRange = useMemo(() => {
+    if (!query || programClip?.type !== 'mg') return false;
+    try {
+      const at = parseI64Micros(query.timeMicros);
+      const start = parseI64Micros(programClip.startMicros);
+      return at >= start && at < start + parseI64Micros(programClip.durationMicros);
+    } catch {
+      return false;
+    }
+  }, [query, programClip]);
 
   const [text, setText] = useState<Record<keyof Box, string>>({ x: '0.3', y: '0.2', width: '0.4', height: '0.6' });
-  const [phase, setPhase] = useState<Phase>('idle');
-  const [jobPhase, setJobPhase] = useState<string>('');
+  const [runPhase, setPhase] = useState<Phase>('idle');
+  const [runProgress, setJobPhase] = useState<string>('');
   const [result, setResult] = useState<NativeQcResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Diagnostic `仅轮询 job_status`: that run subscribes to no progress event at all. */
   const [pollOnly, setPollOnly] = useState(false);
-  const [evidence, setEvidence] = useState<NativeQcEvidence | null>(null);
+  const evidence = result?.evidence ?? null;
   /** Revision events frozen at the moment the run completed, filtered to this project. */
   const [frozenRevisions, setFrozenRevisions] = useState<readonly RevisionEntry[]>([]);
-  /** Identity the verdict belongs to; a newer identity is blocked again. */
-  const [resultKey, setResultKey] = useState<string | null>(null);
-  const runId = useRef(0);
+  const [runKey, setRunKey] = useState<string | null>(null);
+  const activeRun = useRef<AbortController | null>(null);
 
   const box = useMemo<Box>(
     () => ({
@@ -115,58 +109,62 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
     [text, box],
   );
 
-  const timeMicros = String(frameMicros);
-  const identity = `${project.id}@${project.revision}|${canvasId ?? '?'}|${variantId ?? '-'}|${timeMicros}|${box.x},${box.y},${box.width},${box.height}`;
-  // Half-open clip range, on the snapped frame time: start <= frameTime < end.
-  const clipInRange = frameMicros >= Number(clip.startMicros) && frameMicros < Number(clip.startMicros) + Number(clip.durationMicros);
-  const canRun = phase !== 'running' && canvasId !== null && !invalid && clipInRange;
+  const identity = JSON.stringify([query, paintId, clip.id, programClip?.type, programClip?.startMicros, programClip?.durationMicros, box, invalid]);
+  const current = runKey === identity && clipInRange;
+  const phase = current ? runPhase : 'idle';
+  const jobPhase = current ? runProgress : '';
+  const settled = current && result !== null;
+  const canRun = phase !== 'running' && paintId !== null && !invalid && clipInRange;
 
-  // A verdict only stands while it belongs to the current identity.
-  const settled = result !== null && resultKey === identity;
-
-  useEffect(
-    () => () => {
-      runId.current += 1;
-    },
-    [],
-  );
+  useLayoutEffect(() => {
+    // Discard the old key even if the user later returns to the same clip and box.
+    setRunKey(null);
+    return () => {
+      activeRun.current?.abort();
+      activeRun.current = null;
+    };
+  }, [identity, project]);
 
   const start = async () => {
-    if (!canvasId || invalid) return;
-    const id = (runId.current += 1);
-    const key = identity;
+    if (!canRun || !query || programClip?.type !== 'mg' || paintId === null || activeRun.current) return;
+    const controller = new AbortController();
+    const stillCurrent = () => {
+      const currentApp = app.get();
+      return !controller.signal.aborted && readPaintId() === paintId && currentApp.project === project && currentApp.selection === clip.id;
+    };
+    if (!stillCurrent()) return;
+    activeRun.current = controller;
+    setRunKey(identity);
     setPhase('running');
     setJobPhase('提交');
     setError(null);
     setResult(null);
-    setEvidence(null);
     setFrozenRevisions([]);
     try {
       const verdict = await runNativeQc({
-        project,
-        clip,
-        canvasId,
-        variantId,
-        timeMicros: formatI64Micros(BigInt(timeMicros)),
-        subjectBox: { x: box.x, y: box.y, width: box.width, height: box.height },
+        ...query,
+        project: programProject,
+        clip: programClip,
+        paintId,
+        signal: controller.signal,
+        subjectBox: box,
         pollOnly,
-        onProgress: (p: string) => {
-          if (runId.current === id) setJobPhase(p);
+        onProgress: (p) => {
+          if (stillCurrent()) setJobPhase(p);
         },
       });
-      if (runId.current !== id) return;
-      setEvidence(verdict.evidence ?? null);
-      setFrozenRevisions(freezeRevisionLog(project.id));
+      if (!stillCurrent()) return;
+      setFrozenRevisions(freezeRevisionLog(query.projectId));
       setResult(verdict);
-      setResultKey(key);
       setJobPhase('完成');
       setPhase('done');
     } catch (e) {
-      if (runId.current !== id) return;
-      setEvidence(null);
+      if (!stillCurrent()) return;
       setError((e as Error)?.message ?? String(e));
       setJobPhase('失败');
       setPhase('error');
+    } finally {
+      if (activeRun.current === controller) activeRun.current = null;
     }
   };
 
@@ -194,15 +192,19 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
                   ? '原生作业进行中，尚未取得结论。'
                   : phase === 'error'
                     ? `未取得原生结论：${error ?? '未知错误'}`
-                    : result
-                      ? '画面或主体框已变化，需要重新运行原生质检。'
-                      : '尚无原生结论：请核对主体框后运行。'}
+                    : paintId === null
+                      ? '等待节目画面完成当前帧。'
+                      : settled
+                        ? `原生质检受阻${evidence?.code ? `（${evidence.code}）` : ''}。`
+                        : result
+                          ? '画面、片段或主体框已变化，需要重新运行原生质检。'
+                          : '尚无原生结论：请核对主体框后运行。'}
           </span>
         </div>
 
         <div className="qc-metrics">
           <span className="qc-metric">
-            画布 <b className="tnum">{canvasName ?? '不可用'}</b>
+            画布 <b className="tnum">{query?.canvasId ?? '不可用'}</b>
           </span>
           <span className="qc-metric">
             时间 <b className="tnum">{(micros / 1e6).toFixed(2)}s</b>

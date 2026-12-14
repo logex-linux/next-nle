@@ -124,3 +124,80 @@ fn proxy_cache_key_keeps_the_historical_bytes_width_encoder_serialization() {
         expected
     );
 }
+
+/// The native confined route passes one held descriptor to FFmpeg as stdin and
+/// addresses it as the `fd:` protocol input under a whitelist that names only
+/// that protocol. No source path is handed to the decoder, so it cannot open a
+/// second file for the same input.
+#[test]
+fn confined_native_route_hands_the_decoder_one_descriptor_and_no_source_path() {
+    let scratch = Scratch::new();
+    let root = ProjectRoot::new(&scratch.0).unwrap();
+    let source = root.output("media/source.mkv").unwrap();
+    std::fs::write(&source, b"benign-admitted-source-bytes").unwrap();
+    let log = scratch.0.join("args.log");
+    let script = scratch.0.join("ffmpeg-fd-mock");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n\
+         log=\"$(dirname \"$0\")/args.log\"\n\
+         for arg in \"$@\"; do printf '%s\\n' \"$arg\" >> \"$log\"; done\n\
+         for arg in \"$@\"; do\n\
+           if [ \"$arg\" = \"-encoders\" ]; then echo ' V..... libx264 fake'; exit 0; fi\n\
+         done\n\
+         whitelist=\n\
+         previous=\n\
+         for arg in \"$@\"; do\n\
+           if [ \"$previous\" = \"-protocol_whitelist\" ]; then whitelist=\"$arg\"; fi\n\
+           if [ \"$previous\" = \"-i\" ]; then\n\
+             if [ \"$whitelist\" = \"fd\" ] && [ \"$arg\" != \"fd:\" ]; then\n\
+               echo \"second-file reference: $arg\" >&2\n\
+               exit 3\n\
+             fi\n\
+           fi\n\
+           previous=\"$arg\"\n\
+         done\n\
+         for arg in \"$@\"; do if [ \"$arg\" = \"null\" ]; then exit 0; fi; done\n\
+         output=\n\
+         for arg in \"$@\"; do output=\"$arg\"; done\n\
+         cat > \"$output\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let ffmpeg = Ffmpeg::discover(MediaConfig {
+        ffmpeg: Some(script),
+        ffprobe: None,
+        ..MediaConfig::default()
+    })
+    .unwrap();
+
+    let receipt = ffmpeg
+        .prepare_confined(&root, "media/source.mkv", Some(32), None)
+        .unwrap();
+    let proxy = root
+        .resolve(receipt["relativePath"].as_str().unwrap())
+        .unwrap();
+    // The mock copies exactly what it read from the held descriptor.
+    assert_eq!(
+        std::fs::read(&proxy).unwrap(),
+        b"benign-admitted-source-bytes"
+    );
+    assert_eq!(
+        receipt["contentHash"],
+        nle_media::hash_file(&proxy).unwrap()
+    );
+    assert_eq!(receipt["encoder"], "libx264");
+
+    let args = std::fs::read_to_string(&log).unwrap();
+    let lines: Vec<&str> = args.lines().collect();
+    assert!(lines
+        .windows(2)
+        .any(|pair| pair == ["-protocol_whitelist", "fd"]));
+    assert!(lines.windows(2).any(|pair| pair == ["-fd", "0"]));
+    assert!(lines.windows(2).any(|pair| pair == ["-i", "fd:"]));
+    // No argument ever names the mutable source path.
+    assert!(
+        !lines.iter().any(|line| *line == source.to_str().unwrap()),
+        "the decoder must not receive the source path"
+    );
+}

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, IconButton, Segmented, Select, StatusLamp, type StatusTone } from '../design-system/components';
 import { Icon } from '../design-system/Icon';
+import { nativeVariantAvailable } from '../preview/composition';
 import { persistUi, useStore } from '../state/store';
 import { app, type Aspect } from '../state/store';
 import { redo, saveProject, startExport, undo } from '../state/session';
@@ -53,6 +54,7 @@ export function TopBar() {
   const dirty = !!file && !!project && file.savedRevision !== project.revision;
   /** Read-only receipt of the last `nle://revision` event (identity only — no token, no command input). */
   const receipt = status?.lastRevision ?? null;
+  const revisionLabel = receipt && `nle://revision ${JSON.stringify({ projectId: receipt.projectId, revision: receipt.revision, commandId: receipt.commandId, reason: receipt.reason, event: receipt.event })}`;
   const setAspect = (v: Aspect) => {
     app.set((s) => ({ ...s, aspect: v }));
     persistUi();
@@ -95,6 +97,8 @@ export function TopBar() {
           <span
             className="rev-chip"
             data-revision-receipt={receipt.origin}
+            role="status"
+            aria-label={revisionLabel ?? undefined}
             title={`nle://revision · 工程 ${receipt.projectId} · r${receipt.revision} · ${receipt.reason ?? '—'} · ${receipt.commandId ?? '无 commandId'} · ${receipt.origin === 'local' ? '本地命令' : '外部写入'}`}
           >
             nle://revision r{receipt.revision} · {receipt.origin === 'local' ? '本地' : '外部'}
@@ -116,7 +120,14 @@ export function TopBar() {
         <Select
           label="变体预览"
           value={variantId ?? ''}
-          options={[{ value: '', label: 'Base · 无变体' }, ...(project?.variants ?? []).map((v) => ({ value: v.id, label: `${v.name}${v.enabled ? '' : '（停用）'}` }))]}
+          options={[
+            { value: '', label: 'Base · 无变体' },
+            ...(project?.variants ?? []).map((variant) => ({
+              value: variant.id,
+              label: `${variant.name}${!variant.enabled ? '（停用）' : native && variant.baseRevision !== project?.revision ? '（需 rebase）' : ''}`,
+              disabled: native && !nativeVariantAvailable(variant, project!.revision),
+            })),
+          ]}
           onChange={(v) => app.set((s) => ({ ...s, variantId: v || null }))}
         />
       </div>

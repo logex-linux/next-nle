@@ -11,18 +11,20 @@ fn child_file_limit_rejects_a_real_oversized_write() {
         ..MediaConfig::default()
     })
     .unwrap();
-    let result = ffmpeg.run_with_writer::<fn(&mut std::process::ChildStdin) -> Result<()>>(
-        shell,
-        &[
-            "-c".into(),
-            "exec /bin/dd if=/dev/zero of=\"$1\" bs=4096 count=2".into(),
-            "sh".into(),
-            output.as_os_str().into(),
-        ],
-        None,
-        1024,
-        Some(4096),
-    );
+    let result =
+        ffmpeg.run_with_writer::<fn(&mut std::process::ChildStdin) -> Result<()>>(WriterRequest {
+            executable: shell,
+            args: &[
+                "-c".into(),
+                "exec /bin/dd if=/dev/zero of=\"$1\" bs=4096 count=2".into(),
+                "sh".into(),
+                output.as_os_str().into(),
+            ],
+            input: None,
+            max_output: 1024,
+            file_limit: Some(4096),
+            stdin_file: None,
+        });
     let bytes = std::fs::metadata(&output).unwrap().len();
     std::fs::remove_dir_all(&path).unwrap();
     assert_eq!(result.unwrap_err().code, "RESOURCE_LIMIT");

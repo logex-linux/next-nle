@@ -1,16 +1,30 @@
 /** Session controller end-to-end against the strict native double: boot, conflicts, external sync, files, assets, exports. */
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
+import type { Project } from '@next-nle/contracts';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { MOCK_INBOX } from '../src/bridge/mock-bridge';
+import { clearProgramFrame, recordProgramFrame, type RenderPin } from '../src/bridge/native-render';
+import type { Invoke } from '../src/bridge/tauri-bridge';
 import { buildDemoProject } from '../src/mock/demo-project';
+import { TopBar } from '../src/shell/TopBar';
 import { createProjectAt, dispatch, getBridge, importLocators, openProjectAt, retryConflict, saveProject, startExport, startSession } from '../src/state/session';
-import { app } from '../src/state/store';
-import { nativeDouble, settle } from './helpers/native-double';
+import { app, playhead } from '../src/state/store';
+import { admitRenderPin, nativeDouble, settle } from './helpers/native-double';
 
 const shell = (extra: Record<string, unknown> = {}) => ({ __TAURI_INTERNALS__: {}, __NLE_TITLEBAR__: 'overlay', ...extra });
 const firstCaption = () => app.get().project!.tracks.find((t) => t.kind === 'subtitle')!.clips[0]!;
-const reset = () =>
-  app.set((s) => ({ ...s, project: null, booting: true, bootIssue: null, conflict: null, external: null, assetTasks: [], assetHealth: {}, jobs: [], notices: [], file: null, native: false }));
+const reset = () => {
+  clearProgramFrame();
+  playhead.set({ micros: 0, playing: false });
+  app.set((s) => ({ ...s, project: null, booting: true, bootIssue: null, conflict: null, external: null, assetTasks: [], assetHealth: {}, jobs: [], notices: [], file: null, native: false, aspect: '16:9', variantId: null, exportProfile: 'ffv1' }));
+};
+
+function recordPaint(pin: RenderPin, timeMicros = '0') {
+  const digest = 'b'.repeat(64);
+  recordProgramFrame(pin, timeMicros, `sha256:${digest}`, { canvasDigest: digest, canvasMatchesNative: true, nativeOpaque: true, width: 2, height: 2 });
+}
 
 describe('session · native boot', () => {
   beforeEach(reset);
@@ -145,6 +159,7 @@ describe('session · assets and exports', () => {
     long.tracks.find((t) => t.kind === 'audio')!.clips[0]!.durationMicros = '400000000';
     const native = nativeDouble({ open: long, maxExportSeconds: 300 });
     await startSession('', shell({ __NLE_PROJECT__: { projectRoot: '/p', locator: 'project.json' } }), native);
+    recordPaint(await admitRenderPin(native));
     startExport('16:9', 'ffv1');
     await settle();
     const job = app.get().jobs[0]!;

@@ -7,44 +7,39 @@
  * from MockBridge.
  *
  * Session identity follows the native shell: every activation (startup, open,
- * create) gets a fresh opaque `sessionId`, exposed only through the
- * `get_snapshot({ includeSessionId: true })` opt-in, and `media_proxy_prepare`
- * requires it in the outer `expectedSessionId` envelope, while `project_save`
- * accepts it optionally (C-approved) — present means "only against this
- * session", absent keeps the legacy save. Project-file content
- * hashes are derived from the bytes on the double's disk, so a stale
- * `expectedContentHash` is refused exactly like the native checksum guard.
+ * create) gets a fresh opaque `sessionId`. Activation and snapshot replies
+ * expose it on opt-in. Proxy preparation requires the active ID and checks an
+ * optional source hash. Save accepts an optional active ID and checks the
+ * recorded file checksum against the double's disk.
  */
 import { createHash } from 'node:crypto';
 import type { EditorCommand, Project } from '@next-nle/contracts';
+import { applyPatch } from '../../src/bridge/json-patch';
 import { MockBridge, type MockMediaFile } from '../../src/bridge/mock-bridge';
+import type { RenderPin } from '../../src/bridge/native-render';
 import type { Invoke, Listen } from '../../src/bridge/tauri-bridge';
+import { SHA256_HASH } from '../../src/bridge/types';
 
 type Input = Record<string, unknown>;
-type Args = { input?: Input; expectedSessionId?: unknown };
 
-const DTO: Record<string, { required: string[]; optional?: string[] }> = {
-  project_create: { required: ['projectRoot', 'project'] },
-  project_open: { required: ['projectRoot', 'locator'] },
-  project_save: { required: ['locator', 'expectedRevision'], optional: ['expectedContentHash'] },
-  get_snapshot: { required: [], optional: ['variantId', 'includeSessionId'] },
+const DTO: Record<string, { required: string[]; optional?: string[]; envelope?: string[] }> = {
+  project_create: { required: ['projectRoot', 'project'], envelope: ['includeSessionId'] },
+  project_open: { required: ['projectRoot', 'locator'], envelope: ['includeSessionId'] },
+  project_save: { required: ['locator', 'expectedRevision'], optional: ['expectedContentHash'], envelope: ['expectedSessionId'] },
+  get_snapshot: { required: [], optional: ['variantId', 'includeSessionId', 'pinRender'] },
   dispatch: { required: ['command'] },
   dispatch_batch: { required: ['commandId', 'expectedRevision', 'commands'] },
   undo: { required: ['commandId', 'expectedRevision'] },
   redo: { required: ['commandId', 'expectedRevision'] },
   media_probe: { required: ['locator'] },
   media_import_probe: { required: ['locator', 'assetId', 'kind', 'commandId', 'expectedRevision'] },
-  media_proxy_prepare: { required: ['locator'], optional: ['maxWidth'] },
+  media_proxy_prepare: { required: ['locator'], optional: ['maxWidth'], envelope: ['expectedSessionId', 'expectedSourceHash'] },
   render_frame: { required: ['timeMicros'], optional: ['variantId', 'canvasId'] },
-  start_exports: { required: ['expectedRevision', 'exports'] },
+  start_exports: { required: ['expectedRevision', 'exports'], envelope: ['snapshotToken'] },
   job_status: { required: ['jobId'] },
   capture_motion_window: { required: [], optional: ['clipId', 'startMicros', 'endMicros', 'timesMicros', 'autoMg', 'sampleCount', 'columns', 'thumbnailWidth', 'variantId', 'canvasId', 'expectedRevision'] },
   quality_audit: { required: [], optional: ['capture', 'exportLocator', 'exportProfile', 'exportStartMicros', 'exportAudioEndMicros', 'exportTimesMicros', 'subjectBox', 'maxLayoutJump', 'maxSubjectOverlap'] },
 };
-/** Native commands that require the outer activation envelope. */
-const ENVELOPE_COMMANDS = new Set(['media_proxy_prepare']);
-/** Native commands that accept the outer activation envelope optionally. */
-const OPTIONAL_ENVELOPE_COMMANDS = new Set(['project_save']);
 const EXPORT_KEYS = new Set(['locator', 'startMicros', 'endMicros', 'variantId', 'canvasId', 'voiceIntervals', 'profile']);
 const DECIMAL = /^-?(0|[1-9][0-9]*)$/;
 
@@ -88,14 +83,22 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
   const calls: Array<{ command: string; input: Input; envelope: Record<string, unknown> }> = [];
   const handlers = new Map<string, Set<(e: { payload: unknown }) => void>>();
   const jobs = new Map<string, Record<string, unknown>>();
+  const pins = new Map<string, { pin: RenderPin; sessionId: string }>();
   const proxies: Array<{ locator: string; relativePath: string; maxWidth: number | null; sessionId: string; revision: number }> = [];
   let jobSeq = 0;
 
   const reject = (code: string, message: string, data: Record<string, unknown> = {}) => Promise.reject({ code, message, data, retryable: false });
   const project = () => (kernel as unknown as { project: Project }).project;
   const emit = (event: string, payload: unknown) => handlers.get(event)?.forEach((h) => h({ payload }));
-  const revisionEvent = (revision: number, commandId: string | null, reason = 'dispatch') => emit('nle://revision', { projectId: project().id, revision, commandId, reason, event: commandId ? { commandId, revision, commandType: 'x' } : null });
-  const snapshot = () => ({ project: structuredClone(project()), revision: project().revision, projectId: project().id, projectRoot: root });
+  const revisionEvent = (revision: number, reason: string, event: { commandId: string; revision: number; commandType: string } | null = null) => {
+    emit('nle://revision', { projectId: project().id, revision, commandId: event?.commandId ?? null, reason, event });
+  };
+  const commandResult = (revision: number, commandId: string, commandType: string, reason = 'dispatch') => {
+    const event = { commandId, revision, commandType };
+    revisionEvent(revision, reason, event);
+    return { event, revision };
+  };
+  const snapshot = (view = structuredClone(project())) => ({ project: view, revision: view.revision, projectId: view.id, projectRoot: root });
   const fromKernel = (result: ReturnType<MockBridge['applySync']>) => (result.ok ? null : { ...result.error, data: result.error.data ?? {}, retryable: false });
 
   function check(command: string, input: Input): string | null {
@@ -105,22 +108,23 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
     for (const key of ['timeMicros', 'startMicros', 'endMicros', 'exportStartMicros', 'exportAudioEndMicros']) {
       if (key in input && (typeof input[key] !== 'string' || !DECIMAL.test(input[key] as string))) return `${key} must be a decimal string`;
     }
-    for (const key of ['expectedRevision']) if (key in input && !Number.isInteger(input[key])) return `${key} must be an integer`;
+    if ('expectedRevision' in input && !Number.isInteger(input.expectedRevision)) return 'expectedRevision must be an integer';
+    if ('includeSessionId' in input && typeof input.includeSessionId !== 'boolean') return 'includeSessionId must be a boolean';
     return null;
   }
 
-  const invoke = (async (command: string, rawArgs: { input: Input }) => {
-    const args = rawArgs as Args;
+  const invoke: Invoke = async (command, args) => {
     if (!args || typeof args !== 'object' || !('input' in args)) return Promise.reject('invalid args `input` for command `' + command + '`: command missing required key input');
     if (!DTO[command] || options.unregistered?.includes(command)) return Promise.reject(`command ${command} not found`);
-    const input = args.input as Input;
-    const envelope: Record<string, unknown> = {};
-    for (const key of Object.keys(args)) if (key !== 'input') envelope[key] = (args as Record<string, unknown>)[key];
+    const { input, ...envelope } = args;
     calls.push({ command, input: structuredClone(input), envelope: structuredClone(envelope) });
     const invalid = check(command, input);
     if (invalid) return reject('VALIDATION_FAILED', invalid, { path: '/input' });
     for (const key of Object.keys(envelope)) {
-      if (key !== 'expectedSessionId' || (!ENVELOPE_COMMANDS.has(command) && !OPTIONAL_ENVELOPE_COMMANDS.has(command))) return reject('VALIDATION_FAILED', `unknown envelope field \`${key}\``, { path: `/${key}` });
+      if (!DTO[command]!.envelope?.includes(key)) return reject('VALIDATION_FAILED', `unknown envelope field \`${key}\``, { path: `/${key}` });
+    }
+    if ('includeSessionId' in envelope && typeof envelope.includeSessionId !== 'boolean') {
+      return reject('VALIDATION_FAILED', 'includeSessionId must be a boolean', { path: '/includeSessionId' });
     }
     const needSession = command !== 'project_create' && command !== 'project_open';
     if (needSession && !kernel) return reject('NOT_FOUND', 'no project open', { path: '/project' });
@@ -136,8 +140,8 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
         sessionId = `session-${++sessionSeq}`;
         const locator = command === 'project_open' ? (input.locator as string) : null;
         saved = locator ? { revision: project().revision, locator, contentHash: diskHash(locator)! } : null;
-        revisionEvent(project().revision, null, command === 'project_create' ? 'create' : 'open');
-        return { projectId: project().id, projectRoot: root, project: structuredClone(project()), revision: project().revision, saved: saved ? { locator: saved.locator, contentHash: saved.contentHash } : null, revisionEventEmitted: true };
+        revisionEvent(project().revision, command === 'project_create' ? 'create' : 'open');
+        return { ...snapshot(), saved: saved ? { locator: saved.locator, contentHash: saved.contentHash } : null, revisionEventEmitted: true, ...(envelope.includeSessionId === true ? { sessionId } : {}) };
       }
       case 'project_save': {
         // Optional envelope: a save that names a session must name the active one; absent stays legacy.
@@ -156,23 +160,40 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
         saved = { revision: project().revision, locator, contentHash: diskHash(locator)! };
         return { relativePath: locator, contentHash: saved.contentHash, revision: saved.revision };
       }
-      case 'get_snapshot':
-        return input.includeSessionId === true ? { ...snapshot(), sessionId } : snapshot();
+      case 'get_snapshot': {
+        let view = structuredClone(project());
+        const variantId = input.variantId as string | undefined;
+        if (variantId !== undefined) {
+          const variant = view.variants.find((v) => v.id === variantId);
+          if (!variant) return reject('NOT_FOUND', 'variant missing');
+          if (variant.baseRevision !== view.revision) return reject('TRANSACTION_CONFLICT', 'variant requires explicit rebase', { path: '/baseRevision' });
+          if (variant.enabled !== false) view = applyPatch(view, variant.overrides);
+        }
+        const response = { ...snapshot(view), ...(input.includeSessionId === true ? { sessionId } : {}) };
+        if (!('pinRender' in input)) return response;
+        const selector = input.pinRender as Input;
+        if (selector.expectedSessionId !== sessionId) return reject('SESSION_CONFLICT', 'pin belongs to another session');
+        if (selector.expectedRevision !== view.revision) return reject('REVISION_CONFLICT', 'stale render pin');
+        const canvas = selector.canvasId === undefined ? view.canvases[0] : view.canvases.find((c) => c.id === selector.canvasId);
+        if (!canvas) return reject('NOT_FOUND', 'canvas missing');
+        const pin: RenderPin = { projectId: view.id, revision: view.revision, canvasId: canvas.id, variantId: variantId ?? null, snapshotToken: `pin-${pins.size + 1}`, snapshotHash: contentHash(`${canvas.id}:${variantId ?? ''}`, view) };
+        pins.set(pin.snapshotToken, { pin, sessionId });
+        return { ...response, renderPin: pin };
+      }
       case 'dispatch': {
         const cmd = input.command as EditorCommand;
         const result = kernel!.applySync(cmd);
         const error = fromKernel(result);
         if (error) return Promise.reject(error);
-        revisionEvent(project().revision, cmd.commandId);
-        return { commandResult: { event: { commandId: cmd.commandId, revision: project().revision, commandType: cmd.body.type }, revision: project().revision }, revisionEventEmitted: true };
+        return { commandResult: commandResult(project().revision, cmd.commandId, cmd.body.type), revisionEventEmitted: true };
       }
       case 'undo':
       case 'redo': {
-        const result = kernel!.applySync({ commandId: input.commandId as string, expectedRevision: input.expectedRevision as number, body: { type: command === 'undo' ? 'history.undo' : 'history.redo' } });
+        const type = command === 'undo' ? 'history.undo' : 'history.redo';
+        const result = kernel!.applySync({ commandId: input.commandId as string, expectedRevision: input.expectedRevision as number, body: { type } });
         const error = fromKernel(result);
         if (error) return Promise.reject(error);
-        revisionEvent(project().revision, input.commandId as string);
-        return { commandResult: { event: null, revision: project().revision }, revisionEventEmitted: true };
+        return { commandResult: commandResult(project().revision, input.commandId as string, type), revisionEventEmitted: true };
       }
       case 'media_probe':
         try {
@@ -185,8 +206,7 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
         if (!['footage', 'audio', 'image'].includes(input.kind as string)) return reject('VALIDATION_FAILED', 'kind must be footage|audio|image');
         try {
           const r = await kernel!.importAsset(input as never);
-          revisionEvent(r.revision, input.commandId as string, 'import');
-          return { asset: r.asset, probeBackend: 'ffprobe', commandResult: { event: { commandId: input.commandId, revision: r.revision }, revision: r.revision }, revisionEventEmitted: true };
+          return { asset: r.asset, probeBackend: 'ffprobe', commandResult: commandResult(r.revision, input.commandId as string, 'project.patch', 'import'), revisionEventEmitted: true };
         } catch (e) {
           return Promise.reject(e);
         }
@@ -199,15 +219,20 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
         const locator = input.locator as string;
         const maxWidth = input.maxWidth as number | undefined;
         if (maxWidth !== undefined && (!Number.isInteger(maxWidth) || maxWidth < 2 || maxWidth > 8192)) return reject('VALIDATION_FAILED', 'maxWidth must be an integer in 2..=8192', { path: '/maxWidth' });
-        // Confined admission: the source must exist in the active session's project root.
-        const source = await kernel!.probeMedia(locator);
+        const expectedHash = envelope.expectedSourceHash;
+        if ('expectedSourceHash' in envelope && typeof expectedHash !== 'string') return reject('VALIDATION_FAILED', 'expectedSourceHash must be a string', { path: '/expectedSourceHash' });
+        if (expectedHash !== undefined && !SHA256_HASH.test(expectedHash)) return reject('INVALID_HASH', 'expectedSourceHash must be a canonical sha256 hash');
+        // Admit the source through the same session that passed the envelope check.
+        const owner = kernel!;
+        const sourceRevision = project().revision;
+        const source = await owner.probeMedia(locator);
+        if (expectedHash !== undefined && source.contentHash !== expectedHash) return reject('SOURCE_CHANGED', 'admitted source bytes differ from the imported checksum');
         if (options.proxy?.receipt !== undefined) return options.proxy.receipt;
         const key = createHash('sha256').update(`${source.contentHash}:${maxWidth ?? 'full'}`).digest('hex').slice(0, 16);
         const relativePath = `.proxies/${key}.mp4`;
         const receipt = { relativePath, contentHash: `sha256:${createHash('sha256').update(relativePath).digest('hex')}`, encoder: 'h264_videotoolbox', fallbacks: [] as unknown[] };
-        kernel!.setVolumeFile(relativePath, { contentHash: receipt.contentHash, probe: { ...source.probe, streams: source.probe.streams.map((s) => (s.kind === 'video' ? { ...s, codec: 'h264', width: Math.min(s.width ?? 0, maxWidth ?? s.width ?? 0) } : s)) } });
-        // A proxy is a derived artifact: no revision event, no project or asset change.
-        proxies.push({ locator, relativePath, maxWidth: maxWidth ?? null, sessionId, revision: project().revision });
+        owner.setVolumeFile(relativePath, { contentHash: receipt.contentHash, probe: { ...source.probe, streams: source.probe.streams.map((s) => (s.kind === 'video' ? { ...s, codec: 'h264', width: Math.min(s.width ?? 0, maxWidth ?? s.width ?? 0) } : s)) } });
+        proxies.push({ locator, relativePath, maxWidth: maxWidth ?? null, sessionId: expected, revision: sourceRevision });
         return receipt;
       }
       case 'render_frame': {
@@ -217,10 +242,16 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
         return { revision: project().revision, timeMicros: input.timeMicros, width, height, rgbaHash: `sha256:${'b'.repeat(64)}`, rgbaLocator: '.analysis/frame.rgba', rgbaBase64: rgba, colorSpace: 'sRGB', alphaMode: 'straight', pipeline: 'preview-frame-export-shared' };
       }
       case 'start_exports': {
-        if (input.expectedRevision !== project().revision) return reject('REVISION_CONFLICT', 'stale export', { expectedRevision: input.expectedRevision, actualRevision: project().revision });
+        const token = envelope.snapshotToken;
+        const pinned = token === undefined ? undefined : pins.get(token);
+        if (token !== undefined && !pinned) return reject('SNAPSHOT_EXPIRED', 'unknown render pin');
+        if (pinned && pinned.sessionId !== sessionId) return reject('SESSION_CONFLICT', 'pin belongs to another session');
+        const revision = project().revision;
+        if (input.expectedRevision !== revision || (pinned && pinned.pin.revision !== revision)) return reject('REVISION_CONFLICT', 'stale export', { expectedRevision: input.expectedRevision, actualRevision: revision });
         const specs = input.exports as Array<Record<string, unknown>>;
         for (const spec of specs) {
           for (const key of Object.keys(spec)) if (!EXPORT_KEYS.has(key)) return reject('VALIDATION_FAILED', `unknown field \`${key}\``);
+          if (pinned && ((spec.canvasId !== undefined && spec.canvasId !== pinned.pin.canvasId) || (spec.variantId !== undefined && spec.variantId !== pinned.pin.variantId))) return reject('SNAPSHOT_MISMATCH', 'export selector differs from the pin');
           if (typeof spec.startMicros !== 'string' || typeof spec.endMicros !== 'string') return reject('VALIDATION_FAILED', 'times must be decimal strings');
           const ext = String(spec.locator).split('.').pop();
           const profile = (spec.profile as string | undefined) ?? 'ffv1';
@@ -237,7 +268,7 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
           emit('nle://job-progress', state);
           return jobId;
         });
-        return { jobIds: ids, revision: project().revision };
+        return { jobIds: ids, revision, ...(pinned ? { snapshotToken: token, snapshotHash: pinned.pin.snapshotHash } : {}) };
       }
       case 'job_status': {
         const job = jobs.get(input.jobId as string);
@@ -247,7 +278,7 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
       default:
         return reject('UNSUPPORTED', command);
     }
-  }) as Invoke;
+  };
 
   const listen: Listen = async (event, handler) => {
     const set = handlers.get(event) ?? new Set();
@@ -268,7 +299,7 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
     const commandId = `eeeeeeee-0000-4000-8000-${(++jobSeq).toString(16).padStart(12, '0')}`;
     const result = kernel!.applySync({ commandId, expectedRevision: project().revision, body });
     if (!result.ok) throw new Error(result.error.message);
-    revisionEvent(project().revision, commandId);
+    commandResult(result.revision, commandId, body.type);
     return result.revision;
   };
 
@@ -295,6 +326,15 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
     setFile: (locator: string, file: MockMediaFile | null) => kernel!.setVolumeFile(locator, file),
     listenerCount: (event: string) => handlers.get(event)?.size ?? 0,
   };
+}
+
+export async function admitRenderPin(native: ReturnType<typeof nativeDouble>, canvasId = native.project()!.canvases[0].id, variantId?: string): Promise<RenderPin> {
+  const raw = await native.invoke('get_snapshot', { input: {
+    includeSessionId: true,
+    pinRender: { expectedSessionId: native.sessionId(), expectedRevision: native.project()!.revision, canvasId },
+    ...(variantId === undefined ? {} : { variantId }),
+  } });
+  return (raw as { renderPin: RenderPin }).renderPin;
 }
 
 export const ids = () => {

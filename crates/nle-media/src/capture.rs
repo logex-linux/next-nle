@@ -431,6 +431,11 @@ impl RenderEngine {
             let contact = json!({"sheetId":format!("sheet-{wi}"),"windowId":window_id,"path":path,"sha256":crate::hash_file(&self.root.resolve(&path)?)?,"frameCount":thumbnails.len()});
             artifacts.push(contact.clone());
             sheets.push(contact);
+            // `max_jump` is only a measurement when there is at least one
+            // adjacent pair of distinct samples. A single-sample window reports
+            // 0.0 by construction, so the audit blocks that layout check instead
+            // of accepting this value as a pass; `candidateCount` is the evidence
+            // the audit uses, and this window shape stays schema-compatible.
             let max_jump = jumps.into_iter().fold(0.0, f64::max).min(1.0);
             let violations = candidates
                 .iter()

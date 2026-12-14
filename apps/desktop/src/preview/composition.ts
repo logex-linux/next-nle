@@ -64,17 +64,20 @@ export function compose(project: Project, micros: number, orientation: Orientati
   return { footage, mg, subtitle, subject: anchor?.bbox ?? null, canvas: canvasFor(project, orientation) };
 }
 
+export function nativeVariantAvailable(variant: Project['variants'][number], revision: number): boolean {
+  return variant.enabled && variant.baseRevision === revision;
+}
+
 /** Read-only preview of a variant overlay (the kernel owns real evaluation/rebase). */
-export function previewVariant(project: Project, variantId: string | null): { project: Project; error: string | null } {
+export function previewVariant(project: Project, variantId: string | null, native = false): { project: Project; error: string | null } {
   if (!variantId) return { project, error: null };
   const v = project.variants.find((x) => x.id === variantId);
   if (!v) return { project, error: 'variant not found' };
-  if (v.baseRevision !== project.revision) {
-    // Still previewable, but flagged: rebase is the backend's job.
-  }
+  const stale = v.baseRevision !== project.revision ? `基于修订 ${v.baseRevision}，当前 ${project.revision}（需由内核 rebase）` : null;
+  if (native && !nativeVariantAvailable(v, project.revision)) return { project, error: stale ?? '变体已停用' };
   try {
     const next = applyPatch(structuredClone(project), v.overrides as never);
-    return { project: { ...next, revision: project.revision }, error: v.baseRevision !== project.revision ? `基于修订 ${v.baseRevision}，当前 ${project.revision}（需由内核 rebase）` : null };
+    return { project: { ...next, revision: project.revision }, error: stale };
   } catch (e) {
     return { project, error: (e as Error).message };
   }

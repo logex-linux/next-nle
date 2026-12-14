@@ -55,7 +55,6 @@ export interface PinnedFrame {
 
 /** Decoded pinned frame: `rgba` holds exactly the bytes the receipt carried. */
 export interface DecodedPinnedFrame {
-  pin: RenderPin;
   revision: number;
   timeMicros: string;
   width: number;
@@ -139,11 +138,14 @@ function num(v: unknown, field: string): number {
   return v;
 }
 
-function wrap(e: unknown): never {
+function wrap(e: unknown, pinToken?: string): never {
   if (e instanceof NativeRenderError) throw e;
   const code = isRecord(e) && typeof e.code === 'string' ? e.code : 'INTERNAL';
-  const message = isRecord(e) && typeof e.message === 'string' ? e.message : String(e);
-  const data = isRecord(e) && isRecord(e.data) ? e.data : {};
+  let message = isRecord(e) && typeof e.message === 'string' ? e.message : String(e);
+  const { snapshotToken, ...data } = isRecord(e) && isRecord(e.data) ? e.data : {};
+  for (const token of [pinToken, snapshotToken]) {
+    if (typeof token === 'string' && token) message = message.replaceAll(token, '[redacted]');
+  }
   throw new NativeRenderError(code, message, data);
 }
 
@@ -242,8 +244,11 @@ export async function pinNativeRender(context: RenderContext, canvasId: string, 
       projectId: str(pin.projectId, 'renderPin.projectId'),
       revision: num(pin.revision, 'renderPin.revision'),
       canvasId: str(pin.canvasId, 'renderPin.canvasId'),
-      variantId: pin.variantId === null || pin.variantId === undefined ? null : str(pin.variantId, 'renderPin.variantId'),
+      variantId: pin.variantId === null ? null : str(pin.variantId, 'renderPin.variantId'),
     };
+    if (resolved.canvasId !== canvasId || resolved.variantId !== (variantId ?? null)) {
+      fail('SNAPSHOT_MISMATCH', 'renderPin 与请求的画布或变体不一致');
+    }
     if (resolved.revision !== context.revision || resolved.projectId !== context.projectId) {
       fail('SNAPSHOT_MISMATCH', 'renderPin 与请求的会话修订不一致', {
         expectedRevision: context.revision,
@@ -317,9 +322,9 @@ export async function renderPinnedFrame(pin: RenderPin, timeMicros: string): Pro
     if (!claimedHash || claimedHash !== actualHash) {
       fail('SNAPSHOT_MISMATCH', '帧像素的实际 SHA-256 与回执 rgbaHash 不一致', { expected: rgbaHash, actual: actualHash });
     }
-    return { pin, revision, timeMicros: echoedTime, width, height, rgbaHash, snapshotHash, pipeline, tokenDigest, rgba };
+    return { revision, timeMicros: echoedTime, width, height, rgbaHash, snapshotHash, pipeline, tokenDigest, rgba };
   } catch (e) {
-    return wrap(e);
+    return wrap(e, pin.snapshotToken);
   }
 }
 
@@ -343,6 +348,7 @@ export async function mediaCacheIngest(context: RenderContext, input: MediaCache
  * the snapshot that is actually on screen right now.
  */
 interface ProgramFrameState {
+  paintId: number;
   pin: RenderPin;
   timeMicros: string;
   rgbaHash: string;
@@ -367,6 +373,8 @@ export interface ProgramCanvasEvidence {
 
 /** The registry record QC runs on: one pin, one time, one painted frame. */
 export interface ProgramFrameRecord {
+  /** Identifies one paint even when the pin and pixels repeat. */
+  paintId: number;
   pin: RenderPin;
   timeMicros: string;
   rgbaHash: string;
@@ -391,6 +399,18 @@ export interface ProgramPinQuery {
 }
 
 let programFrame: ProgramFrameState | null = null;
+let nextPaintId = 0;
+const programFrameListeners = new Set<() => void>();
+
+export function subscribeProgramFrame(listener: () => void): () => void {
+  programFrameListeners.add(listener);
+  return () => { programFrameListeners.delete(listener); };
+}
+
+function publishProgramFrame(frame: ProgramFrameState | null): void {
+  programFrame = frame;
+  for (const listener of programFrameListeners) listener();
+}
 
 function copyPin(pin: RenderPin): RenderPin {
   return {
@@ -432,7 +452,7 @@ export function recordProgramFrame(pin: RenderPin, timeMicros: string, rgbaHash:
     if (canvas.nativeOpaque !== undefined && typeof canvas.nativeOpaque !== 'boolean') return;
     evidence = { canvasDigest: hashBody(canvas.canvasDigest), canvasMatchesNative: canvas.canvasMatchesNative, width: canvas.width, height: canvas.height, nativeOpaque: typeof canvas.nativeOpaque === 'boolean' ? canvas.nativeOpaque : null };
   }
-  programFrame = { pin: copyPin(pin), timeMicros, rgbaHash, canvas: evidence };
+  publishProgramFrame({ paintId: ++nextPaintId, pin: copyPin(pin), timeMicros, rgbaHash, canvas: evidence });
 }
 
 /**
@@ -443,7 +463,12 @@ export function clearProgramFrame(pin?: RenderPin): void {
   const state = programFrame;
   if (!state) return;
   if (pin && (state.pin.snapshotToken !== pin.snapshotToken || state.pin.snapshotHash !== pin.snapshotHash)) return;
-  programFrame = null;
+  publishProgramFrame(null);
+}
+
+/** Paint snapshot for subscribers. Only the matching paint ID leaves the registry. */
+export function getProgramPaintId(query: ProgramPinQuery): number | null {
+  return matchingProgramFrame(query)?.paintId ?? null;
 }
 
 /**
@@ -464,17 +489,10 @@ export function getProgramPin(query: ProgramPinQuery): RenderPin | null {
  * frame, canvas and pin evidence can never come from different paints.
  */
 export function getProgramFrameRecord(query: ProgramPinQuery): ProgramFrameRecord | null {
-  const state = programFrame;
+  const state = matchingProgramFrame(query);
   if (!state) return null;
-  if (!isRecord(query)) return null;
-  if (typeof query.timeMicros !== 'string' || query.timeMicros.length === 0) return null;
-  if (query.variantId !== null && (typeof query.variantId !== 'string' || query.variantId.length === 0)) return null;
-  if (state.timeMicros !== query.timeMicros) return null;
-  if (state.pin.projectId !== query.projectId) return null;
-  if (state.pin.revision !== query.revision) return null;
-  if (state.pin.canvasId !== query.canvasId) return null;
-  if (state.pin.variantId !== query.variantId) return null;
   return {
+    paintId: state.paintId,
     pin: copyPin(state.pin),
     timeMicros: state.timeMicros,
     rgbaHash: state.rgbaHash,
@@ -484,4 +502,15 @@ export function getProgramFrameRecord(query: ProgramPinQuery): ProgramFrameRecor
     width: state.canvas?.width ?? null,
     height: state.canvas?.height ?? null,
   };
+}
+
+function matchingProgramFrame(query: ProgramPinQuery): ProgramFrameState | null {
+  const state = programFrame;
+  if (!state || !isRecord(query)) return null;
+  if (state.timeMicros !== query.timeMicros) return null;
+  if (state.pin.projectId !== query.projectId) return null;
+  if (state.pin.revision !== query.revision) return null;
+  if (state.pin.canvasId !== query.canvasId) return null;
+  if (state.pin.variantId !== query.variantId) return null;
+  return state;
 }

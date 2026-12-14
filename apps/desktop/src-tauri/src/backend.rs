@@ -242,6 +242,21 @@ impl ManagedBackend {
         locator: Option<String>,
         observer: Option<nle_bridge::exports::JobObserver>,
     ) -> Result<Value> {
+        self.activate_session(root, project, locator, observer)
+            .map(|(receipt, _)| receipt)
+    }
+    /// Activate and hand back the exact session this activation installed.
+    ///
+    /// Callers that must echo the activation identity attach it from this
+    /// handle, so a concurrent re-activation can never make an activation
+    /// receipt name a later session.
+    pub fn activate_session(
+        &self,
+        root: String,
+        project: Option<Value>,
+        locator: Option<String>,
+        observer: Option<nle_bridge::exports::JobObserver>,
+    ) -> Result<(Value, Arc<Session>)> {
         let root = ProjectRoot::new(root)?;
         let mut active = self
             .shared
@@ -302,15 +317,16 @@ impl ManagedBackend {
             .transpose()?;
         let root = root.path().to_string_lossy().into_owned();
         let receipt = json!({"projectId":project_id,"projectRoot":root,"project":result["project"],"revision":revision,"saved":saved.as_ref().map(|s|json!({"locator":s.locator,"contentHash":s.content_hash}))});
-        *active = Some(Arc::new(Session {
+        let session = Arc::new(Session {
             service,
             project_id,
             root,
             activation: opaque_activation_id(),
             saved: Mutex::new(saved),
             pins: Mutex::new(PinStore::default()),
-        }));
-        Ok(receipt)
+        });
+        *active = Some(session.clone());
+        Ok((receipt, session))
     }
 }
 impl Session {
@@ -393,7 +409,7 @@ impl Session {
             json!({"asset":asset,"probeBackend":probed["probeBackend"],"commandResult":command_result}),
         )
     }
-    /// Opaque activation identity exposed only through the `get_snapshot` opt-in.
+    /// Opaque identity used by native activation receipts and session guards.
     pub fn session_id(&self) -> &str {
         &self.activation
     }

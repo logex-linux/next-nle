@@ -7,7 +7,7 @@
  * `nle://job-progress` events. The UI still mutates only via EditorCommand.
  */
 import { CONTRACT_VERSION, formatI64Micros, type CommandError, type EditorCommand, type Project } from '@next-nle/contracts';
-import { projectDuration } from '../preview/composition';
+import { clearProgramFrame } from './native-render';
 import {
   checkProxyReceipt,
   NO_CAPABILITIES,
@@ -17,6 +17,7 @@ import {
   type BridgeEvent,
   type BridgeStatus,
   type EditorBridge,
+  type ExportOptions,
   type ExportPreset,
   type ExportProfile,
   type FrameReceipt,
@@ -31,14 +32,15 @@ import {
   type RevisionEventReceipt,
 } from './types';
 
-/**
- * Native transport. `input` is the strict DTO; `expectedSessionId` is the
- * separate native envelope C approved for activation-scoped commands:
- * required by `media_proxy_prepare`, optional on `project_save` (a save that
- * names a known active session is checked natively, an absent envelope keeps
- * the legacy path). No other command may carry an envelope field.
- */
-export type Invoke = (command: string, args: { input: Record<string, unknown>; expectedSessionId?: string }) => Promise<unknown>;
+type InvokeEnvelope = {
+  includeSessionId?: boolean;
+  expectedSessionId?: string;
+  expectedSourceHash?: string;
+  snapshotToken?: string;
+};
+
+/** Native transport with a strict input DTO and command-specific envelope fields. */
+export type Invoke = (command: string, args: InvokeEnvelope & { input: Record<string, unknown> }) => Promise<unknown>;
 export type Listen = (event: string, handler: (event: { payload: unknown }) => void) => Promise<() => void>;
 
 export interface TauriBridgeOptions {
@@ -61,6 +63,15 @@ interface Snapshot {
   revision: number;
   projectId: string;
   projectRoot: string;
+  sessionId?: string;
+}
+
+interface Activation extends Snapshot {
+  saved: { locator: string; contentHash: string } | null;
+}
+
+function sessionIdOf(snapshot: Snapshot): string | null {
+  return typeof snapshot.sessionId === 'string' && snapshot.sessionId ? snapshot.sessionId : null;
 }
 
 interface RevisionEvent {
@@ -68,21 +79,11 @@ interface RevisionEvent {
   revision: number;
   commandId: string | null;
   reason?: string;
+  event?: unknown;
 }
 
 /** Width-limited MP4 proxy requested for sources WKWebView cannot decode. */
 export const PROXY_MAX_WIDTH = 960;
-
-/**
- * File identity one `project_open` / `project_create` established, together
- * with the project its own receipt described. A claim is bound to a snapshot
- * only when both name the same project, so a concurrent activation can never
- * carry a locator or a checksum across projects.
- */
-interface FileClaim {
-  file: ProjectFileInfo;
-  projectId: string | null;
-}
 
 /** Capability each external-tool command belongs to (FFmpeg / ffprobe). */
 const TOOL_CAPABILITY: Record<string, keyof BridgeStatus['capabilities']> = {
@@ -197,12 +198,7 @@ export class TauriNativeBridge implements EditorBridge {
   /** Commands this bridge is applying; their revision events are answered by `apply` itself. */
   private inFlight = new Set<string>();
   private file: ProjectFileInfo | null = null;
-  /** Project identity the recorded file identity belongs to (a hash never crosses projects). */
-  private fileProjectId: string | null = null;
-  /** File identity established by open/create in this call, consumed by the matching `adopt`. */
-  private pendingFile: FileClaim | null = null;
-  /** Adopt calls started so far; only the newest one may publish this bridge's state. */
-  private adoptSeq = 0;
+  private attaching: Promise<void> | null = null;
   /** Open / create calls in flight; a save may not be submitted while one runs. */
   private activating = 0;
   /** `project_save` calls in flight; a project switch may not start while one runs. */
@@ -220,18 +216,13 @@ export class TauriNativeBridge implements EditorBridge {
     this.newId = options.newId ?? (() => crypto.randomUUID());
   }
 
-  private async call<T>(command: string, input: Record<string, unknown>, expectedSessionId?: string): Promise<T> {
+  private async call<T>(command: string, input: Record<string, unknown>, envelope: InvokeEnvelope = {}): Promise<T> {
     try {
-      return (await this.invoke(command, { input, ...(expectedSessionId ? { expectedSessionId } : {}) })) as T;
+      return (await this.invoke(command, { input, ...envelope })) as T;
     } catch (e) {
       this.noteToolFailure(command, e);
       throw e;
     }
-  }
-
-  /** Records the file identity one activation established, with the project it belongs to. */
-  private claim(file: ProjectFileInfo, projectId: string | null) {
-    this.pendingFile = { file, projectId };
   }
 
   /**
@@ -256,9 +247,8 @@ export class TauriNativeBridge implements EditorBridge {
     this.emit({ type: 'status', status: this.current });
   }
 
-  private setFile(next: ProjectFileInfo | null, projectId: string | null = this.projectId) {
+  private setFile(next: ProjectFileInfo) {
     this.file = next;
-    this.fileProjectId = next ? projectId : null;
     this.emit({ type: 'file', file: next });
   }
 
@@ -276,6 +266,10 @@ export class TauriNativeBridge implements EditorBridge {
     return () => this.listeners.delete(listener);
   }
 
+  sessionIdentity(): string | null {
+    return this.sessionId;
+  }
+
   fileInfo(): ProjectFileInfo | null {
     return this.file;
   }
@@ -289,72 +283,44 @@ export class TauriNativeBridge implements EditorBridge {
    */
   async connect(): Promise<BridgeStatus> {
     this.setStatus({ state: 'connecting' });
-    let snapshot: Snapshot;
     const target = this.options.target ?? null;
     try {
-      snapshot = await this.snapshot();
+      await this.attachEvents();
+      const observedSessionId = this.sessionId;
+      const snapshot = await this.snapshot(true);
+      if (this.sessionId !== observedSessionId && this.sessionId !== sessionIdOf(snapshot)) return this.current;
+      const locator = !this.file && target?.projectRoot === snapshot.projectRoot ? target.locator ?? null : null;
+      this.adopt(snapshot, locator ? { projectRoot: snapshot.projectRoot, locator, savedRevision: snapshot.revision, contentHash: null } : undefined);
     } catch (e) {
-      if (nativeCode(e) !== 'NOT_FOUND') return this.fail(e);
-      if (this.file || this.pendingFile) return this.fail(e);
+      if (nativeCode(e) !== 'NOT_FOUND' || this.file) return this.fail(e);
       if (!target?.locator) {
         this.setStatus({ state: 'offline', message: target ? '原生工程目录已注入，但未指定工程文件' : '原生壳层没有注入工程（window.__NLE_PROJECT__）' });
         return this.current;
       }
       try {
         await this.openProject({ projectRoot: target.projectRoot, locator: target.locator });
-        snapshot = await this.snapshot();
       } catch (err) {
         return this.fail(err);
       }
     }
-    await this.adopt(snapshot);
     return this.current;
   }
 
-  /**
-   * Binds this bridge to the session in `snapshot`. Root, locator and content
-   * hash always travel together: the injected startup target is only a hint for
-   * a session this bridge has not identified yet, and a checksum is never
-   * carried across a different root, locator or project.
-   *
-   * A claim from `project_open` / `project_create` is bound only to a snapshot
-   * of the project its own receipt described. A concurrent activation may
-   * already have replaced the session this snapshot was read from, so a
-   * mismatch is fail-closed: the claim is left for the adopt that owns it and
-   * no locator or checksum survives here.
-   */
-  private async adopt(snapshot: Snapshot) {
-    const epoch = ++this.adoptSeq;
+  private adopt(snapshot: Snapshot, file?: ProjectFileInfo) {
     const schema = snapshot.project.schemaVersion;
     const compatible = schema.split('.')[0] === CONTRACT_VERSION.split('.')[0];
+    const sessionId = sessionIdOf(snapshot);
+    const sameActivation = this.sessionId === sessionId && this.projectId === snapshot.projectId && this.sessionRoot === snapshot.projectRoot;
     this.projectId = snapshot.projectId;
     this.sessionRoot = snapshot.projectRoot;
-    const claim = this.pendingFile;
-    // A claim is bound only to a snapshot of the project its own receipt described.
-    const claimCoherent = !!claim && claim.projectId === snapshot.projectId && claim.file.projectRoot === snapshot.projectRoot;
-    const fileCoherent = !!this.file && this.file.projectRoot === snapshot.projectRoot && this.fileProjectId === snapshot.projectId;
-    if (claimCoherent) {
-      // Established by this activation: keep locator, hash and saved revision exactly as recorded.
-      this.pendingFile = null;
-      if (claim!.file !== this.file) this.setFile(claim!.file, snapshot.projectId);
-      else this.fileProjectId = snapshot.projectId;
-    } else if (fileCoherent) {
-      // Already identified for this session; a stale claim from another project is left for the adopt that owns it.
-    } else if (!this.file && !claim) {
-      const target = this.options.target;
-      // The injected locator only names a file inside its own root.
-      const startup = target && target.projectRoot === snapshot.projectRoot ? (target.locator ?? null) : null;
-      // A startup-opened file is in sync with disk until the first edit.
-      this.setFile({ projectRoot: snapshot.projectRoot, locator: startup, savedRevision: startup ? snapshot.revision : null, contentHash: null }, snapshot.projectId);
-    } else {
-      // Another root or project: no locator and no checksum may survive from the previous file.
-      this.setFile({ projectRoot: snapshot.projectRoot, locator: null, savedRevision: null, contentHash: null }, snapshot.projectId);
-    }
-    await this.attachEvents();
-    const sessionId = await this.readSessionId();
-    // A newer adopt owns this bridge's published state; a stale one must not publish session or revision.
-    if (epoch !== this.adoptSeq) return;
     this.sessionId = sessionId;
+    if (file || !sameActivation || !this.file) {
+      this.setFile(file ?? { projectRoot: snapshot.projectRoot, locator: null, savedRevision: null, contentHash: null });
+    }
+    if (!sameActivation) {
+      clearProgramFrame();
+      if (this.jobList.length) this.publishJobs([]);
+    }
     this.setStatus({
       state: compatible ? 'connected' : 'error',
       contractVersion: schema,
@@ -365,45 +331,18 @@ export class TauriNativeBridge implements EditorBridge {
     });
   }
 
-  /**
-   * Reads the activation-scoped session id through the approved
-   * `get_snapshot({ includeSessionId: true })` opt-in. Proxy preparation is
-   * only advertised when the transport actually returned one.
-   */
-  private async readSessionId(): Promise<string | null> {
-    try {
-      const raw = await this.call<Snapshot & { sessionId?: unknown }>('get_snapshot', { includeSessionId: true });
-      return typeof raw?.sessionId === 'string' && raw.sessionId ? raw.sessionId : null;
-    } catch {
-      return null;
+  private async adoptActivation(receipt: Activation, file?: ProjectFileInfo): Promise<Project> {
+    const observedSessionId = this.sessionId;
+    const snapshot = await this.snapshot(true);
+    if (this.sessionId !== observedSessionId && this.sessionId !== snapshot.sessionId) {
+      throw { code: 'SESSION_CONFLICT', message: '工程切换回执已被更新的会话取代', data: {} };
     }
-  }
-
-  /**
-   * One atomic read of the live session: its id travels with the identity of
-   * the session that answered. A context-free id is never usable, because a
-   * concurrent activation may already have replaced the session this caller
-   * identified — the new session's id would otherwise be paired with the old
-   * locator and defeat the shell's envelope guard. `null` means the shell does
-   * not expose the opt-in (legacy), not "some other session".
-   */
-  private async liveSession(): Promise<{ sessionId: string | null; projectId: string; projectRoot: string; revision: number } | null> {
-    try {
-      const raw = await this.call<Snapshot & { sessionId?: unknown }>('get_snapshot', { includeSessionId: true });
-      if (!raw || typeof raw.projectId !== 'string' || typeof raw.projectRoot !== 'string' || !Number.isInteger(raw.revision)) return null;
-      return { sessionId: typeof raw.sessionId === 'string' && raw.sessionId ? raw.sessionId : null, projectId: raw.projectId, projectRoot: raw.projectRoot, revision: raw.revision };
-    } catch {
-      return null;
+    if (!sessionIdOf(receipt) || receipt.sessionId !== snapshot.sessionId || receipt.projectId !== snapshot.projectId || receipt.projectRoot !== snapshot.projectRoot) {
+      this.adopt(snapshot);
+      throw { code: 'SESSION_CONFLICT', message: '工程切换回执与活动会话不一致', data: {} };
     }
-  }
-
-  /** Live session identity for activation-scoped commands. */
-  private async sessionContext(): Promise<{ sessionId: string; projectId: string; projectRoot: string }> {
-    const raw = await this.call<Snapshot & { sessionId?: unknown }>('get_snapshot', { includeSessionId: true });
-    const sessionId = typeof raw?.sessionId === 'string' && raw.sessionId ? raw.sessionId : null;
-    if (!sessionId) throw { code: 'UNSUPPORTED', message: '原生会话未返回 sessionId（includeSessionId 不可用）', data: {} };
-    this.sessionId = sessionId;
-    return { sessionId, projectId: raw.projectId, projectRoot: raw.projectRoot };
+    this.adopt(snapshot, file);
+    return snapshot.project;
   }
 
   /** Records the identity of an `nle://revision` event before any filtering. */
@@ -414,6 +353,7 @@ export class TauriNativeBridge implements EditorBridge {
       revision: event.revision,
       commandId: typeof event.commandId === 'string' ? event.commandId : null,
       reason: typeof event.reason === 'string' ? event.reason : null,
+      event: event.event ?? null,
       origin: typeof event.commandId === 'string' && this.inFlight.has(event.commandId) ? 'local' : 'external',
     };
     this.setStatus({ lastRevision: receipt });
@@ -425,7 +365,12 @@ export class TauriNativeBridge implements EditorBridge {
     return this.current;
   }
 
-  private async attachEvents() {
+  private attachEvents(): Promise<void> {
+    this.attaching ??= this.listenToEvents().finally(() => (this.attaching = null));
+    return this.attaching;
+  }
+
+  private async listenToEvents() {
     if (this.unlisten.length) return;
     this.unlisten.push(
       await this.listen('nle://revision', ({ payload }) => {
@@ -439,8 +384,8 @@ export class TauriNativeBridge implements EditorBridge {
     );
   }
 
-  private async snapshot(): Promise<Snapshot> {
-    return this.call<Snapshot>('get_snapshot', {});
+  private snapshot(includeSessionId = false): Promise<Snapshot> {
+    return this.call<Snapshot>('get_snapshot', includeSessionId ? { includeSessionId } : {});
   }
 
   async getProject(): Promise<Project> {
@@ -475,43 +420,20 @@ export class TauriNativeBridge implements EditorBridge {
   // ── project files ──────────────────────────────────────────────────────────
 
   /**
-   * Saves to `locator` (or the recorded file). When the activation-scoped
-   * session id is known, `project_save` carries it in the optional native
-   * `expectedSessionId` envelope so the shell refuses a save against a session
-   * that is no longer active; without a known id the legacy call is unchanged.
-   * The bridge keeps its own invariants either way: an implicit save only runs
-   * while the recorded file identity provably belongs to the active session, a
-   * save and a project switch exclude each other, and a receipt that arrives
-   * after the session changed is never recorded as this file's identity.
+   * The native save binds the locator and optional checksum to its activation.
+   * A save and a project switch exclude each other in this renderer.
    */
   async saveProject(locator?: string): Promise<ProjectFileInfo> {
     if (this.activating > 0) throw { code: 'SESSION_CONFLICT', message: '工程切换进行中，请等待完成后再保存', data: {} };
     const target = locator ?? this.file?.locator;
     if (!target) throw { code: 'VALIDATION_FAILED', message: '尚未指定工程文件路径', data: {} };
-    const root = this.sessionRoot ?? this.file?.projectRoot ?? this.options.target?.projectRoot ?? '';
-    if (!locator) {
-      // An implicit save must never land in a different root than the file the user is looking at.
-      if (this.file && this.sessionRoot && this.file.projectRoot !== this.sessionRoot) {
-        throw { code: 'SESSION_CONFLICT', message: '当前原生会话目录已变化，请重新打开工程后再保存', data: { expectedProjectRoot: this.file.projectRoot, projectRoot: this.sessionRoot } };
-      }
-      // …nor write a file identity recorded for another project into this session.
-      if (!this.file || this.fileProjectId !== this.projectId) {
-        throw { code: 'SESSION_CONFLICT', message: '当前记录的工程文件不属于活动会话，拒绝保存以免覆盖其他工程', data: { fileProjectId: this.fileProjectId, projectId: this.projectId } };
-      }
-    }
-    return this.persist(target, root, this.sessionId);
+    return this.persist(target, this.current.revision ?? 0, this.sessionId);
   }
 
-  /**
-   * Writes `locator` in the active session and records the receipt as this
-   * file's identity. `sessionId` names the session this save is meant for; it
-   * travels in the optional native envelope and is omitted when unknown.
-   */
-  private async persist(locator: string, root: string, sessionId: string | null = this.sessionId): Promise<ProjectFileInfo> {
-    // A checksum may only travel with the exact (root, locator) it was read from or written to, inside this project.
-    const known = !!this.file && this.file.locator === locator && this.file.projectRoot === root && this.fileProjectId === this.projectId;
-    const revision = this.current.revision ?? 0;
-    const identity = { projectId: this.projectId, root: this.sessionRoot };
+  private async persist(locator: string, revision: number, owner: string | null): Promise<ProjectFileInfo> {
+    const { sessionId, sessionRoot: root, projectId } = this;
+    if (!owner || owner !== sessionId || !root) throw { code: 'SESSION_CONFLICT', message: '保存目标没有匹配的原生会话', data: {} };
+    const contentHash = this.file?.locator === locator ? this.file.contentHash : null;
     this.saving += 1;
     try {
       const receipt = await this.call<{ relativePath: string; contentHash: string; revision: number }>(
@@ -519,15 +441,16 @@ export class TauriNativeBridge implements EditorBridge {
         {
           locator,
           expectedRevision: revision,
-          ...(known && this.file?.contentHash ? { expectedContentHash: this.file.contentHash } : {}),
+          ...(contentHash ? { expectedContentHash: contentHash } : {}),
         },
-        sessionId ?? undefined,
+        { expectedSessionId: owner },
       );
-      if (this.projectId !== identity.projectId || this.sessionRoot !== identity.root) {
-        throw { code: 'SESSION_CONFLICT', message: '保存期间工程会话已切换，回执未被记录', data: { expectedProjectId: identity.projectId, projectId: this.projectId } };
+      if (this.sessionId !== sessionId || this.sessionRoot !== root || this.projectId !== projectId) {
+        throw { code: 'SESSION_CONFLICT', message: '保存期间工程会话已切换，回执未被记录', data: {} };
       }
-      this.setFile({ projectRoot: root, locator: receipt.relativePath, savedRevision: receipt.revision, contentHash: receipt.contentHash });
-      return this.file!;
+      const file = { projectRoot: root, locator: receipt.relativePath, savedRevision: receipt.revision, contentHash: receipt.contentHash };
+      this.setFile(file);
+      return file;
     } catch (e) {
       return rethrow(e);
     } finally {
@@ -544,31 +467,14 @@ export class TauriNativeBridge implements EditorBridge {
     this.assertNotSaving('打开');
     this.activating += 1;
     try {
-      const receipt = await this.call<{ projectId?: string; project: Project; revision: number; projectRoot: string; saved: { locator: string; contentHash: string } | null }>('project_open', {
-        projectRoot: target.projectRoot,
-        locator: target.locator,
-      });
-      this.jobList = [];
-      this.emit({ type: 'jobs', jobs: [] });
-      const file: ProjectFileInfo = {
-        projectRoot: receipt.projectRoot ?? target.projectRoot,
+      await this.attachEvents();
+      const receipt = await this.call<Activation>('project_open', { projectRoot: target.projectRoot, locator: target.locator }, { includeSessionId: true });
+      return await this.adoptActivation(receipt, {
+        projectRoot: receipt.projectRoot,
         locator: receipt.saved?.locator ?? target.locator,
         savedRevision: receipt.revision,
         contentHash: receipt.saved?.contentHash ?? null,
-      };
-      // The identity the receipt itself describes — never the session a later snapshot happens to show.
-      const projectId = receipt.projectId ?? receipt.project?.id ?? null;
-      // While attached, verify against a fresh snapshot: a concurrent activation may already have
-      // replaced the session, and a stale receipt is never recorded. Before the first connect the
-      // claim is verified by that connect's own snapshot instead.
-      const snapshot = this.unlisten.length ? await this.snapshot() : null;
-      if (!snapshot || (projectId !== null && snapshot.projectId === projectId)) {
-        this.setFile(file, projectId);
-        this.claim(file, projectId);
-        this.sessionRoot = file.projectRoot;
-      }
-      if (snapshot) await this.adopt(snapshot);
-      return receipt.project;
+      });
     } catch (e) {
       return rethrow(e);
     } finally {
@@ -581,32 +487,11 @@ export class TauriNativeBridge implements EditorBridge {
     this.assertNotSaving('新建');
     this.activating += 1;
     try {
-      const receipt = await this.call<{ projectId?: string; project?: Project }>('project_create', { projectRoot: target.projectRoot, project });
-      const snapshot = await this.snapshot();
-      const projectId = receipt?.projectId ?? snapshot.projectId;
-      // Never persist a project into a session that no longer holds it.
-      if (projectId !== snapshot.projectId) {
-        throw { code: 'SESSION_CONFLICT', message: '新建工程期间会话已被替换，未写入任何文件', data: { expectedProjectId: projectId, projectId: snapshot.projectId } };
-      }
-      const file: ProjectFileInfo = { projectRoot: snapshot.projectRoot, locator: null, savedRevision: null, contentHash: null };
-      this.setFile(file, snapshot.projectId);
-      this.claim(file, snapshot.projectId);
-      await this.adopt(snapshot);
-      // The initial save must name the activation this create just produced, and that id may
-      // only come from a read that also proves the session is still that activation: a fresh
-      // context-free id could belong to a session that replaced B in the meantime, and pairing
-      // it with B's locator would defeat the shell's envelope guard.
-      const live = await this.liveSession();
-      if (!live || live.projectId !== snapshot.projectId || live.projectRoot !== snapshot.projectRoot || live.revision !== snapshot.revision) {
-        throw {
-          code: 'SESSION_CONFLICT',
-          message: '新建工程期间会话已被替换，未写入任何文件',
-          data: { expectedProjectId: snapshot.projectId, expectedProjectRoot: snapshot.projectRoot, expectedRevision: snapshot.revision, projectId: live?.projectId ?? null, projectRoot: live?.projectRoot ?? null, revision: live?.revision ?? null },
-        };
-      }
-      if (live.sessionId) this.sessionId = live.sessionId;
-      await this.persist(target.locator, snapshot.projectRoot, live.sessionId);
-      return snapshot.project;
+      await this.attachEvents();
+      const receipt = await this.call<Activation>('project_create', { projectRoot: target.projectRoot, project }, { includeSessionId: true });
+      const activated = await this.adoptActivation(receipt);
+      await this.persist(target.locator, receipt.revision, sessionIdOf(receipt));
+      return activated;
     } catch (e) {
       return rethrow(e);
     } finally {
@@ -625,6 +510,7 @@ export class TauriNativeBridge implements EditorBridge {
   }
 
   async importAsset(request: AssetImportRequest): Promise<AssetImportReceipt> {
+    const owner = this.sessionId;
     this.inFlight.add(request.commandId);
     try {
       const receipt = await this.call<{ asset: AssetImportReceipt['asset']; probeBackend: string }>('media_import_probe', {
@@ -634,7 +520,10 @@ export class TauriNativeBridge implements EditorBridge {
         commandId: request.commandId,
         expectedRevision: request.expectedRevision,
       });
-      const snapshot = await this.snapshot();
+      const snapshot = await this.snapshot(true);
+      if (this.sessionId !== owner || sessionIdOf(snapshot) !== owner) {
+        throw { code: 'SESSION_CONFLICT', message: '导入期间原生会话已切换', data: {} };
+      }
       this.applied += 1;
       this.setStatus({ revision: snapshot.revision });
       return { asset: receipt.asset, probeBackend: receipt.probeBackend, revision: snapshot.revision, project: snapshot.project };
@@ -653,29 +542,26 @@ export class TauriNativeBridge implements EditorBridge {
    * four-field receipt. A different file/session source context is refused.
    */
   async prepareProxy(locator: string, onProgress: (p: ProxyProgress) => void, source: ProxySourceContext = {}): Promise<ProxyReceipt> {
-    if (!this.current.capabilities.proxyPrepare) throw { code: 'UNSUPPORTED', message: '原生壳层未开放代理构建（media_proxy_prepare 不可用）', data: {} };
-    onProgress({ phase: 'transcoding', progress: 0 });
-    let context: { sessionId: string; projectId: string; projectRoot: string };
-    try {
-      context = await this.sessionContext();
-    } catch (e) {
-      this.unsupported(e, 'proxyPrepare');
-      return rethrow(e);
+    const { sessionId, projectId, sessionRoot } = this;
+    if ((source.sessionId !== undefined && source.sessionId !== sessionId)
+      || (source.projectId !== undefined && source.projectId !== projectId)
+      || (source.projectRoot !== undefined && source.projectRoot !== sessionRoot)) {
+      throw { code: 'SESSION_CONFLICT', message: '代理来源与当前原生会话不一致', data: { projectId, projectRoot: sessionRoot } };
     }
-    const conflict = (message: string, data: Record<string, unknown>) => ({ code: 'SESSION_CONFLICT', message, data });
-    if (this.projectId && context.projectId !== this.projectId) throw conflict('代理请求的工程与当前原生会话不一致', { expectedProjectId: this.projectId, projectId: context.projectId });
-    if (source.projectId && source.projectId !== context.projectId) throw conflict('代理来源工程与当前原生会话不一致', { expectedProjectId: source.projectId, projectId: context.projectId });
-    if (source.projectRoot && source.projectRoot !== context.projectRoot) throw conflict('代理来源工程目录与当前原生会话不一致', { expectedProjectRoot: source.projectRoot, projectRoot: context.projectRoot });
-    if (this.sessionRoot && context.projectRoot !== this.sessionRoot) throw conflict('当前会话目录已变化', { expectedProjectRoot: this.sessionRoot, projectRoot: context.projectRoot });
+    if (!sessionId || !this.current.capabilities.proxyPrepare) throw { code: 'UNSUPPORTED', message: '原生壳层未开放代理构建（media_proxy_prepare 不可用）', data: {} };
+    onProgress({ phase: 'transcoding', progress: 0 });
     onProgress({ phase: 'proxying', progress: 0.5 });
     let raw: unknown;
     try {
-      raw = await this.invoke('media_proxy_prepare', { expectedSessionId: context.sessionId, input: { locator, maxWidth: PROXY_MAX_WIDTH } });
+      raw = await this.call('media_proxy_prepare', { locator, maxWidth: PROXY_MAX_WIDTH }, {
+        expectedSessionId: sessionId,
+        ...(source.expectedSourceHash === undefined ? {} : { expectedSourceHash: source.expectedSourceHash }),
+      });
     } catch (e) {
       this.unsupported(e, 'proxyPrepare');
-      this.noteToolFailure('media_proxy_prepare', e);
       return rethrow(e);
     }
+    if (this.sessionId !== sessionId) throw { code: 'SESSION_CONFLICT', message: '代理构建期间原生会话已切换', data: {} };
     const checked = checkProxyReceipt(raw, locator);
     if (!checked.ok) throw { code: 'PROXY_RECEIPT_INVALID', message: checked.reason, data: { locator } };
     return checked.receipt;
@@ -746,7 +632,7 @@ export class TauriNativeBridge implements EditorBridge {
    * Queues one export of the whole programme on the matching canvas. Duration
    * limits are the backend's: a refusal (e.g. `RESOURCE_LIMIT`) is shown verbatim.
    */
-  startExport(preset: ExportPreset, options: { profile?: ExportProfile } = {}): Job {
+  startExport(preset: ExportPreset, options: ExportOptions = {}): Job {
     const profile = options.profile ?? 'ffv1';
     const localId = `pending-${this.newId()}`;
     const job: Job = {
@@ -761,23 +647,33 @@ export class TauriNativeBridge implements EditorBridge {
       message: '提交中',
       cancelable: false,
     };
+    if (!options.program) {
+      job.state = 'failed';
+      job.message = '当前 Program 帧尚未就绪';
+      job.error = { code: 'PROGRAM_FRAME_UNAVAILABLE', message: job.message };
+    }
     this.publishJobs([job, ...this.jobList]);
-    void this.submitExport(localId, preset, profile);
+    if (options.program) void this.submitExport(localId, preset, profile, options.program);
     return job;
   }
 
-  private async submitExport(localId: string, preset: ExportPreset, profile: ExportProfile) {
+  private async submitExport(localId: string, preset: ExportPreset, profile: ExportProfile, { pin, durationMicros }: NonNullable<ExportOptions['program']>) {
     try {
-      const snapshot = await this.snapshot();
-      const project = snapshot.project;
-      const duration = projectDuration(project);
-      const canvas = project.canvases.find((c) => c.aspectRatio === preset.orientation);
-      const locator = `next-nle-export-${preset.id}-r${snapshot.revision}-${this.newId().slice(0, 8)}.${PROFILE_EXTENSION[profile]}`;
-      const spec: Record<string, unknown> = { locator, startMicros: '0', endMicros: formatI64Micros(BigInt(Math.max(0, duration))) };
-      if (canvas) spec.canvasId = canvas.id;
-      // `profile` is omitted for FFV1 so the request stays valid for shells without delivery profiles.
-      if (profile !== 'ffv1') spec.profile = profile;
-      const receipt = await this.call<{ jobIds: string[] }>('start_exports', { expectedRevision: snapshot.revision, exports: [spec] });
+      const locator = `next-nle-export-${preset.id}-r${pin.revision}-${this.newId().slice(0, 8)}.${PROFILE_EXTENSION[profile]}`;
+      const spec = {
+        locator,
+        startMicros: '0',
+        endMicros: formatI64Micros(BigInt(durationMicros)),
+        canvasId: pin.canvasId,
+        ...(pin.variantId === null ? {} : { variantId: pin.variantId }),
+        ...(profile === 'ffv1' ? {} : { profile }),
+      };
+      const receipt = await this.call<{ jobIds: string[]; revision: number; snapshotHash: string; snapshotToken: string }>(
+        'start_exports', { expectedRevision: pin.revision, exports: [spec] }, { snapshotToken: pin.snapshotToken },
+      );
+      if (receipt.revision !== pin.revision || receipt.snapshotHash !== pin.snapshotHash || receipt.snapshotToken !== pin.snapshotToken) {
+        throw { code: 'SNAPSHOT_MISMATCH', message: '导出回执与当前 Program 帧的快照不一致' };
+      }
       const jobId = receipt.jobIds[0];
       if (!jobId) throw { code: 'INTERNAL', message: 'start_exports returned no job id' };
       this.patchJob(localId, { id: jobId, detail: `${PROFILE_LABEL[profile]} · ${preset.width}×${preset.height} · ${locator}`, message: '排队' });

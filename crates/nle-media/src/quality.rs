@@ -75,6 +75,10 @@ fn check(
 ) -> Value {
     json!({"checkId":format!("{category}-{id}"),"category":category,"severity":severity,"status":status,"message":message,"evidencePaths":paths,"windowId":id})
 }
+/// Layout delta compares distinct sample times, including times in one nominal frame.
+fn layout_is_measured(sampled: u64) -> bool {
+    sampled >= 2
+}
 impl RenderEngine {
     pub fn quality_audit(
         &self,
@@ -155,7 +159,7 @@ impl RenderEngine {
             .map(|p| crate::hash_file(&self.root.resolve(p)?))
             .transpose()?;
         let key = crate::digest(&crate::canonical_json(
-            &json!({"version":5,"snapshot":snapshot.determinant,"options":options,"exportHash":export_hash}),
+            &json!({"version":6,"snapshot":snapshot.determinant,"options":options,"exportHash":export_hash}),
         )?);
         let path = format!(".analysis/{}/audit-{key}.json", snapshot.determinant);
         let output = self.root.output(&path)?;
@@ -210,19 +214,30 @@ impl RenderEngine {
             metrics["safeAreaViolations"] = safe_violations.into();
             let safe = safe_violations;
             let layout = metrics["layoutJumpScore"].as_f64().unwrap();
+            let sampled = window["candidateCount"].as_u64().unwrap_or_default();
+            let layout_measured = layout_is_measured(sampled);
             checks.push(check("safe_area",if safe==0{"pass"}else{"fail"},"warning",format!("{safe} sampled foreground-alpha intrusion frames against configured safeArea; foreground intent requires review"),&evidence,id));
             checks.push(check(
                 "layout_jump",
-                if layout <= options.max_layout_jump {
+                if !layout_measured {
+                    "blocked"
+                } else if layout <= options.max_layout_jump {
                     "pass"
                 } else {
                     "fail"
                 },
                 "warning",
-                format!(
-                    "sampled adjacent RGB layout delta={layout:.6}, limit={:.6}",
-                    options.max_layout_jump
-                ),
+                if layout_measured {
+                    format!(
+                        "sampled adjacent RGB layout delta={layout:.6}, limit={:.6}",
+                        options.max_layout_jump
+                    )
+                } else {
+                    format!(
+                        "{sampled} distinct sample(s) across frames {}..={}, need at least two to measure layout delta (limit={:.6})",
+                        window["startFrame"], window["endFrame"], options.max_layout_jump
+                    )
+                },
                 &evidence,
                 id,
             ));
@@ -550,5 +565,26 @@ mod tests {
             engine.quality_audit(&snapshot, &options).unwrap(),
             recovered
         );
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::layout_is_measured;
+
+    #[test]
+    fn one_sample_cannot_measure_layout_delta() {
+        assert!(!layout_is_measured(1));
+    }
+
+    #[test]
+    fn no_samples_cannot_measure_layout_delta() {
+        assert!(!layout_is_measured(0));
+    }
+
+    #[test]
+    fn two_or_more_distinct_samples_measure_the_window() {
+        assert!(layout_is_measured(2));
+        assert!(layout_is_measured(24));
     }
 }

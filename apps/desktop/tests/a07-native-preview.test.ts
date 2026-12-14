@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { clearProgramFrame, getProgramPin, recordProgramFrame, type RenderPin } from '../src/bridge/native-render';
+import { clearProgramFrame, getProgramPaintId, getProgramPin, pinNativeRender, recordProgramFrame, subscribeProgramFrame, type RenderPin } from '../src/bridge/native-render';
 
 const pin = (over: Partial<RenderPin> = {}): RenderPin => ({
   snapshotToken: 'tok-a',
@@ -32,6 +32,38 @@ const HASH_B = 'b'.repeat(64);
 
 beforeEach(() => {
   clearProgramFrame();
+});
+
+it('rejects a native pin for a different canvas or variant', async () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const context = { sessionId: 'session-a', project: {} as Parameters<typeof pinNativeRender>[0]['project'], projectId: 'proj-1', revision: 7 };
+  let renderPin = pin();
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { __TAURI_INTERNALS__: { invoke: async () => ({ renderPin }) } } });
+  try {
+    assert.deepEqual(await pinNativeRender(context, 'canvas-16x9'), pin());
+    for (const wrong of [pin({ canvasId: 'canvas-9x16' }), pin({ variantId: 'var-a' })]) {
+      renderPin = wrong;
+      await assert.rejects(pinNativeRender(context, 'canvas-16x9'), { code: 'SNAPSHOT_MISMATCH' });
+    }
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
+it('publishes distinct paint IDs for identical pins and pixels and clears immediately', () => {
+  const ids: Array<number | null> = [];
+  const unsubscribe = subscribeProgramFrame(() => ids.push(getProgramPaintId(query())));
+  try {
+    recordProgramFrame(pin(), '1000000', HASH_A);
+    recordProgramFrame(pin(), '1000000', HASH_A);
+    clearProgramFrame(pin());
+    assert.equal(ids.length, 3);
+    assert.ok(ids[0] !== null && ids[1] !== null && ids[0] !== ids[1]);
+    assert.equal(ids[2], null);
+  } finally {
+    unsubscribe();
+  }
 });
 
 describe('getProgramPin · exact match', () => {

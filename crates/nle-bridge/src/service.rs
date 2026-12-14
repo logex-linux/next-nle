@@ -576,6 +576,30 @@ impl Service {
         }
         Ok(bytes)
     }
+    /// Native-only confined proxy preparation used by the desktop lane.
+    ///
+    /// Reuses the Full `media.proxy.prepare` schema, cache key, receipt and
+    /// encoder pathways, but admits the source as one held immutable descriptor,
+    /// verifies the imported checksum over those same bytes and publishes a
+    /// receipt only for a decoded, confined artifact.
+    pub fn prepare_proxy_confined(
+        &self,
+        locator: &str,
+        max_width: Option<u32>,
+        expected_source_hash: Option<&str>,
+    ) -> nle_core::Result<Value> {
+        let mut params = json!({"locator": locator});
+        if let Some(width) = max_width {
+            params["maxWidth"] = width.into();
+        }
+        self.validate_params("media.proxy.prepare", &params)?;
+        let media_error = |e: nle_media::MediaError| EditError::new(&e.code, e.message, "/media");
+        self.engine()
+            .map_err(media_error)?
+            .ffmpeg
+            .prepare_confined(&self.root, locator, max_width, expected_source_hash)
+            .map_err(media_error)
+    }
     pub fn bake_motion(
         &self,
         clip_id: &str,

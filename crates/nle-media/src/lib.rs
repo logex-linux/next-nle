@@ -279,13 +279,13 @@ impl ProjectRoot {
             if count == 0 {
                 break;
             }
-            total += count as u64;
-            if total > max_bytes {
+            if count as u64 > len - total {
                 return Err(MediaError::new(
-                    "RESOURCE_LIMIT",
-                    "provider input grew past the ingest budget",
+                    "SOURCE_CHANGED",
+                    "provider file grew while being copied",
                 ));
             }
+            total += count as u64;
             hash.update(&buffer[..count]);
             output.write_all(&buffer[..count])?;
         }

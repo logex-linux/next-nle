@@ -50,9 +50,11 @@ fn real_tools() -> Ffmpeg {
 }
 
 fn evidence_dir(label: &str) -> PathBuf {
-    let base = Path::new("/tmp/next-nle-m2-contact-evidence");
-    fs::create_dir_all(base).unwrap();
-    let metadata = fs::symlink_metadata(base).unwrap();
+    let base = std::env::var_os("NLE_CAPTURE_EVIDENCE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp/next-nle-m2-contact-evidence"));
+    fs::create_dir_all(&base).unwrap();
+    let metadata = fs::symlink_metadata(&base).unwrap();
     assert!(
         metadata.is_dir() && !metadata.file_type().is_symlink(),
         "evidence parent must be a real directory"
@@ -658,6 +660,33 @@ fn safe_area_status(audited: &Value) -> &str {
         .unwrap()["status"]
         .as_str()
         .unwrap()
+}
+
+#[test]
+fn quality_layout_jump_requires_two_distinct_sample_times() {
+    let (_scratch, engine, snapshot) = quality_safe_area_fixture(false, false);
+    let status = |capture: Value| {
+        let mut options = quality_options();
+        options.capture = serde_json::from_value(capture).unwrap();
+        let audited = engine.quality_audit(&snapshot, &options).unwrap();
+        nle_core::schema::contract(nle_core::schema::Contract::Audit)
+            .validate(&audited["audit"])
+            .unwrap();
+        assert_eq!(engine.quality_audit(&snapshot, &options).unwrap(), audited);
+        audited["audit"]["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["category"] == "layout_jump")
+            .unwrap()["status"]
+            .clone()
+    };
+    assert_eq!(
+        status(json!({"startMicros":"0","endMicros":"100000","sampleCount":1})),
+        "blocked"
+    );
+    assert_eq!(status(json!({"timesMicros":["0","0"]})), "blocked");
+    assert_eq!(status(json!({"timesMicros":["0","99999"]})), "pass");
 }
 
 #[test]

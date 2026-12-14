@@ -126,6 +126,7 @@ function makeNative() {
           status: 'pass',
           checks: [{ checkId: 'safe_area-window-0-timeline', status: 'pass', severity: 'info', message: 'ok' }],
         },
+        capture: { candidateFrameCount: (args.input as { capture: { timesMicros: string[] } }).capture.timesMicros.length },
         exportParity: {
           snapshotHash: PIN.snapshotHash,
           exportLocator,
@@ -237,7 +238,7 @@ describe('renderPinnedFrame · token evidence is a digest only', () => {
   it('returns the digest of the echoed token and never the token itself', async () => {
     const decoded = await renderPinnedFrame(PIN, QUERY.timeMicros);
     assert.equal(decoded.tokenDigest, await tokenDigestOf(TOKEN));
-    assert.ok(!(JSON.stringify(decoded) ?? '').includes('tokenDigestOnly'), 'sanity');
+    assert.ok(!JSON.stringify(decoded).includes(TOKEN), 'the decoded frame must never carry the opaque token');
   });
 
   it('fails with digests only when the echo carries another token', async () => {
