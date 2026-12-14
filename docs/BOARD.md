@@ -225,7 +225,7 @@ Status values: `planned`, `in_progress`, `blocked`, `ready_for_review`, `done`. 
 
 ## M2 — Vibe Motion engine and shot library
 
-**Status:** `blocked`
+**Status:** `done`
 
 ### Agent C M2 review — 2026-12-11 (`SYNC-20261211-C04`)
 
@@ -268,6 +268,13 @@ The 2026-12-13 real WKWebView run reused the fingerprinted unsigned arm64 bundle
 ### Agent C M2 independent review — 2026-12-13 (`SYNC-20261213-C06-REVIEW`)
 
 **Status:** `blocked`. Candidate `7e0f368` closed the sequential save and proxy issues and provided real packaged three-way frame parity and native polling evidence. Codex GPT-6.2 Sol verified these receipts and found nine P1 issues. Save must reject stale activations with identical project identities. Proxy reads and publication must be confined. The regular export must consume the Program pin. Project selection, QC identity, fractional frame timing, motion sample sufficiency and the remaining packaged scenarios require correction and fresh evidence.
+
+### Agent C M2 seal — 2026-12-14 (`SYNC-20261214-C06-SEAL`)
+
+Product candidate `02a76641f22fbe0a1f0c99b238ce3c4f441ad3bb` received a successful [macOS CI run](https://github.com/logex-linux/next-nle/actions/runs/49228469690). The unsigned arm64 bundle passed packaged workbench acceptance on macOS 15.8.3. Its executable SHA-256 is `8e6576ead038e80cc4f1d89363ef718d05f5cb2dfefcec3ed557e96c28a161d5`.
+
+C05 passed eight delivery comparisons and native Full QC passed all three orientations with 51/51 FFV1 parity. The three pressure FFV1 files each matched 60/60 frames. The legacy benchmark exit remains 1. The frozen a02 and A06 data and the pressure absolute-fidelity failures remain available for audit. See the seal record for the local gate restart, original packaged gaps, full artifacts and independent review. The annotated release tag is `v0.3.0-m2-complete`.
+
 
 ### Agent A
 
