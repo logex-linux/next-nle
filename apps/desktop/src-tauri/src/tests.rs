@@ -1436,7 +1436,7 @@ mod proxy_command {
         )
         .unwrap_err();
         assert_eq!(error.code, "SOURCE_CHANGED");
-        assert_eq!(error.retryable, false);
+        assert!(!error.retryable);
         // Nothing was derived or published for the rejected identity.
         assert!(!scratch.0.join(".proxies").exists());
         assert!(!scratch.0.join(".transcoded").exists());

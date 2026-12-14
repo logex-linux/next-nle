@@ -497,6 +497,48 @@ describe('tauri native bridge · concurrent same-root open (C06 P1)', () => {
     await opening;
     assert.equal(bridge.fileInfo()?.locator, 'b.json');
   });
+
+  it('never adopts an equivalent B activation after a failed proxy prepare, so an implicit save cannot write A', async () => {
+    // Same UUID, root and revision as A: only the activation id tells the two apart.
+    const equivalentB = (): Project => ({ ...buildDemoProject(), name: 'B 工程' });
+    const native = nativeDouble({ open: buildDemoProject(), root: '/R', openLocator: 'a.json', projectFiles: { 'b.json': equivalentB() }, files: MOCK_INBOX });
+    const bridge = new TauriNativeBridge({ invoke: native.invoke, listen: native.listen, newId: ids(), target: { projectRoot: '/R', locator: 'a.json' } });
+    await bridge.connect();
+    const sessionA = native.sessionId();
+    const aBefore = structuredClone(native.disk['a.json']);
+    const aHash = native.diskHash('a.json');
+    const bBefore = structuredClone(native.disk['b.json']);
+
+    // The active activation changes natively to the equivalent B; the bridge keeps A's file selection.
+    await native.invoke('project_open', { input: { projectRoot: '/R', locator: 'b.json' } });
+    await settle();
+    assert.notEqual(native.sessionId(), sessionA, 'the native session is B');
+    assert.deepEqual(bridge.fileInfo(), { projectRoot: '/R', locator: 'a.json', savedRevision: 0, contentHash: null });
+
+    // The proxy prepare was issued against A's activation and fails; the B session is never adopted.
+    await assert.rejects(bridge.prepareProxy(PROXY_SOURCE, () => {}), (e: { code: string }) => e.code === 'SESSION_CONFLICT');
+    const prepares = native.calls.filter((c) => c.command === 'media_proxy_prepare');
+    assert.equal(prepares.length, 1);
+    assert.equal(prepares[0]!.envelope.expectedSessionId, sessionA, 'the prepare named the activation it was issued against');
+    assert.equal(bridge.sessionIdentity(), sessionA, 'the failed prepare does not adopt the B activation');
+    assert.deepEqual(bridge.fileInfo(), { projectRoot: '/R', locator: 'a.json', savedRevision: 0, contentHash: null });
+    assert.equal(native.proxies.length, 0, 'no derived artifact is recorded for the B session');
+
+    // The later implicit save still names A's file, and the native side refuses the stale activation.
+    await assert.rejects(bridge.saveProject(), (e: { code: string }) => e.code === 'SESSION_CONFLICT');
+    assert.deepEqual(
+      native.calls.filter((c) => c.command === 'project_save').map((c) => [c.input.locator, c.envelope.expectedSessionId]),
+      [['a.json', sessionA]],
+      'the implicit save pairs the A locator with the A activation only',
+    );
+    assert.deepEqual(native.disk['a.json'], aBefore, "A's bytes are unchanged");
+    assert.equal(native.diskHash('a.json'), aHash, "A's hash is unchanged");
+    assert.deepEqual(native.disk['b.json'], bBefore);
+
+    // Control: under the B activation the very same save would have overwritten A — the session guard is what prevents it.
+    await native.invoke('project_save', { expectedSessionId: native.sessionId(), input: { locator: 'a.json', expectedRevision: 0 } });
+    assert.notEqual(native.diskHash('a.json'), aHash);
+  });
 });
 
 describe('tauri native bridge · missing external tool', () => {

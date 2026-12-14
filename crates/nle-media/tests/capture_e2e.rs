@@ -689,6 +689,179 @@ fn quality_layout_jump_requires_two_distinct_sample_times() {
     assert_eq!(status(json!({"timesMicros":["0","99999"]})), "pass");
 }
 
+/// Genuine media fixture: a real FFmpeg-encoded H.264 plate that holds one dark
+/// shade for the first second and a bright shade for the second, so adjacent
+/// samples either match (stable pair) or change combined RGB deliberately.
+fn generate_two_tone_plate(ffmpeg: &Ffmpeg, root: &ProjectRoot, locator: &str) {
+    let path = root.output(locator).unwrap();
+    ffmpeg
+        .run(
+            &[
+                "-n".into(),
+                "-f".into(),
+                "lavfi".into(),
+                "-i".into(),
+                "color=c=0x202020:size=64x36:rate=2:duration=1".into(),
+                "-f".into(),
+                "lavfi".into(),
+                "-i".into(),
+                "color=c=0xf0f0f0:size=64x36:rate=2:duration=1".into(),
+                "-f".into(),
+                "lavfi".into(),
+                "-i".into(),
+                "sine=frequency=997:sample_rate=48000:duration=2".into(),
+                "-filter_complex".into(),
+                "[0:v][1:v]concat=n=2:v=1:a=0[v]".into(),
+                "-map".into(),
+                "[v]".into(),
+                "-map".into(),
+                "2:a".into(),
+                "-c:v".into(),
+                "libx264".into(),
+                "-pix_fmt".into(),
+                "yuv420p".into(),
+                "-c:a".into(),
+                "aac".into(),
+                "-t".into(),
+                "2".into(),
+                "-threads".into(),
+                "2".into(),
+                path.into(),
+            ],
+            None,
+            1024,
+        )
+        .unwrap();
+}
+
+fn quality_layout_jump_fixture() -> (Scratch, RenderEngine, nle_media::RenderSnapshot) {
+    let scratch = Scratch::new();
+    let root = ProjectRoot::new(&scratch.0).unwrap();
+    let ffmpeg = real_tools();
+    let engine = RenderEngine::new(root.clone(), ffmpeg.clone(), 1024 * 1024);
+    let mut project = fixtures::project(96, 96);
+    project["timebase"]["fps"] = json!({"numerator": 2, "denominator": 1});
+    generate_two_tone_plate(&ffmpeg, &root, "media/plate.mp4");
+    let content_hash = nle_media::hash_file(&root.resolve("media/plate.mp4").unwrap()).unwrap();
+    project["assets"] = json!([{
+        "id": "33333333-3333-4333-8333-333333333341",
+        "kind": "footage",
+        "relativePath": "media/plate.mp4",
+        "contentHash": content_hash
+    }]);
+    project["tracks"] = json!([{
+        "id": "44444444-4444-4444-8444-444444444441",
+        "kind": "video",
+        "name": "Two-tone plate",
+        "muted": false,
+        "locked": false,
+        "clips": [{
+            "type": "footage",
+            "id": "55555555-5555-4555-8555-555555555541",
+            "name": "Two-tone plate",
+            "startMicros": "0",
+            "durationMicros": "2000000",
+            "sourceInMicros": "0",
+            "assetId": "33333333-3333-4333-8333-333333333341",
+            "playbackRate": {"numerator": 1, "denominator": 1}
+        }]
+    }]);
+    let snapshot = engine
+        .snapshot(nle_core::Editor::new(project).unwrap().snapshot(), None)
+        .unwrap();
+    (scratch, engine, snapshot)
+}
+
+#[test]
+fn quality_layout_jump_fails_when_adjacent_genuine_samples_change_combined_rgb() {
+    let (_scratch, engine, snapshot) = quality_layout_jump_fixture();
+    let audit = |capture: Value| {
+        let options: QualityOptions = serde_json::from_value(json!({"capture": capture})).unwrap();
+        assert_eq!(options.max_layout_jump, 0.12);
+        let audited = engine.quality_audit(&snapshot, &options).unwrap();
+        nle_core::schema::contract(nle_core::schema::Contract::Audit)
+            .validate(&audited["audit"])
+            .unwrap();
+        assert_eq!(engine.quality_audit(&snapshot, &options).unwrap(), audited);
+        audited
+    };
+    let layout = |audited: &Value| {
+        let checks = audited["audit"]["checks"].as_array().unwrap();
+        let check = checks
+            .iter()
+            .find(|check| check["category"] == "layout_jump")
+            .unwrap();
+        let window = &audited["audit"]["motionWindows"][0];
+        (
+            check["status"].as_str().unwrap().to_string(),
+            check["message"].as_str().unwrap().to_string(),
+            window["metrics"]["layoutJumpScore"].as_f64().unwrap(),
+        )
+    };
+
+    let sampled = |audited: &Value| {
+        audited["capture"]["motionWindows"][0]["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|frame| {
+                (
+                    frame["frame"].as_u64().unwrap(),
+                    time_micros(&frame["timeMicros"]),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Stable adjacent global samples inside the first constant-color second.
+    let stable = audit(json!({
+        "timesMicros": ["0", "500000"],
+        "columns": 2,
+        "thumbnailWidth": 96
+    }));
+    let (status, message, score) = layout(&stable);
+    assert_eq!(status, "pass");
+    assert_eq!(
+        score, 0.0,
+        "adjacent identical plate samples keep a zero delta"
+    );
+    assert!(message.contains("delta=0.000000"));
+    assert!(message.contains("limit=0.120000"));
+    assert_eq!(
+        sampled(&stable),
+        vec![(0, 0_i64), (1, 500_000_i64)],
+        "stable capture must sample distinct global frames 0 and 1"
+    );
+
+    // Adjacent global samples straddling the genuine source cut: combined RGB
+    // changes enough to exceed the unchanged 0.12 layout_jump threshold.
+    let jumping = audit(json!({
+        "timesMicros": ["500000", "1000000"],
+        "columns": 2,
+        "thumbnailWidth": 96
+    }));
+    let (status, _message, score) = layout(&jumping);
+    assert_eq!(status, "fail");
+    assert!(
+        score > 0.12,
+        "real sampled RGB delta {score} must exceed the 0.12 threshold"
+    );
+    assert!(score < 1.0);
+    assert_eq!(jumping["audit"]["status"], "fail");
+    assert_eq!(
+        sampled(&jumping),
+        vec![(1, 500_000_i64), (2, 1_000_000_i64)],
+        "jumping capture must sample distinct global frames 1 and 2"
+    );
+
+    let evidence = evidence_dir("layout-jump-fail");
+    copy_contact_sheets(
+        &engine.root,
+        &evidence,
+        jumping["audit"]["contactSheets"].as_array().unwrap(),
+    );
+}
+
 #[test]
 fn quality_safe_area_uses_foreground_alpha_not_opaque_footage() {
     let (_scratch, engine, snapshot) = quality_safe_area_fixture(true, false);

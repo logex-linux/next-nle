@@ -98,6 +98,25 @@ describe('asset import pipeline', () => {
     assert.equal(again.stage, 'failed');
     assert.equal(again.error?.code, 'VALIDATION_FAILED');
   });
+
+  it('shows only valid revision coordinates on a revision conflict', async () => {
+    const locator = 'media/inbox/screen-capture.mkv';
+    const message = 'stale revision';
+    for (const [code, actualRevision, suffix] of [
+      ['REVISION_CONFLICT', 2, ' · expectedRevision=1 · actualRevision=2'],
+      ['REVISION_CONFLICT', '2', ''],
+      ['INTERNAL', 2, ''],
+    ] as const) {
+      const bridge = nativeReceiptBridge(undefined);
+      bridge.importAsset = async () => {
+        throw { code, message, data: { expectedRevision: 1, actualRevision, diagnostic: 'hidden' } };
+      };
+      const newId = ids();
+      const task = await runImport(newTask(newId(), locator), { bridge, newId, revision: () => 1, update: () => {} });
+      assert.equal(task.stage, 'failed');
+      assert.deepEqual(task.error, { code, message: `${message}${suffix}` });
+    }
+  });
 });
 
 /** Minimal native-shaped bridge: the receipt is whatever the test hands back. */

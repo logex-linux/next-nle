@@ -101,8 +101,23 @@ const MISSING_CODES = new Set(['IO_ERROR', 'NOT_FOUND', 'MEDIA_MISSING', 'PATH_N
 
 function failure(e: unknown): { code: string; message: string } {
   if (e && typeof e === 'object' && typeof (e as { code?: unknown }).code === 'string') {
-    const err = e as { code: string; message?: string; data?: { nativeCode?: string } };
-    return { code: err.data?.nativeCode ?? err.code, message: err.message ?? err.code };
+    const { code: fallbackCode, message, data } = e as {
+      code: string;
+      message?: string;
+      data?: { nativeCode?: string; expectedRevision?: unknown; actualRevision?: unknown };
+    };
+    const code = data?.nativeCode ?? fallbackCode;
+    const text = message ?? fallbackCode;
+    if (code === 'REVISION_CONFLICT' && data && typeof data === 'object' && !Array.isArray(data)) {
+      const { expectedRevision, actualRevision } = data;
+      if (
+        typeof expectedRevision === 'number' && Number.isSafeInteger(expectedRevision) && expectedRevision >= 0 &&
+        typeof actualRevision === 'number' && Number.isSafeInteger(actualRevision) && actualRevision >= 0
+      ) {
+        return { code, message: `${text} · expectedRevision=${expectedRevision} · actualRevision=${actualRevision}` };
+      }
+    }
+    return { code, message: text };
   }
   return { code: 'INTERNAL', message: e instanceof Error ? e.message : String(e) };
 }
