@@ -70,6 +70,11 @@ jobs:
           "$ffmpeg_bin/ffprobe" -version
           printf 'NLE_FFMPEG=%s\nNLE_FFPROBE=%s\n' "$ffmpeg_bin/ffmpeg" "$ffmpeg_bin/ffprobe" >> "$GITHUB_ENV"
 
+      - name: Build Apple Vision helper
+        run: |
+          bash scripts/build-vision-helper.sh
+          apps/desktop/src-tauri/resources/nle-vision-helper --health
+
       - name: Rust tests
         run: cargo test --workspace --locked
 
