@@ -234,7 +234,7 @@ fn the_four_new_methods_require_an_explicit_1_2_selection() {
 }
 
 #[test]
-fn negotiated_capabilities_report_real_environment_and_unavailable_semantic_backends() {
+fn negotiated_capabilities_report_real_environment_and_semantic_backend_availability() {
     let scratch = Scratch::new();
     let service = open_service(&scratch, empty_timeline());
     let response = call(
@@ -260,22 +260,29 @@ fn negotiated_capabilities_report_real_environment_and_unavailable_semantic_back
     assert_eq!(rust["determinism"], "deterministic");
     assert_eq!(rust["platform"], "macos-arm64");
 
-    for backend in ["apple-vision", "coreml"] {
-        let entry = entries
-            .iter()
-            .find(|entry| entry["backend"] == backend)
-            .unwrap_or_else(|| panic!("{backend} listed: {result}"));
-        assert_eq!(entry["available"], false, "{entry}");
-        assert_eq!(entry["determinism"], "unverified", "{entry}");
-        assert!(
-            entry["reason"].as_str().is_some_and(|r| !r.is_empty()),
-            "an unavailable backend needs an explicit reason: {entry}"
-        );
-    }
+    let coreml = entries
+        .iter()
+        .find(|entry| entry["backend"] == "coreml")
+        .expect("coreml listed");
+    assert_eq!(coreml["available"], false, "{coreml}");
+    assert_eq!(coreml["determinism"], "unverified", "{coreml}");
+    assert!(
+        coreml["reason"].as_str().is_some_and(|r| !r.is_empty()),
+        "an unavailable backend needs an explicit reason: {coreml}"
+    );
     let vision = entries
         .iter()
         .find(|entry| entry["backend"] == "apple-vision")
-        .unwrap();
+        .expect("apple-vision listed");
+    assert_eq!(vision["determinism"], "unverified", "{vision}");
+    if vision["available"] == true {
+        assert_eq!(vision["modelId"], "VNDetectHumanRectangles", "{vision}");
+    } else {
+        assert!(
+            vision["reason"].as_str().is_some_and(|r| !r.is_empty()),
+            "an unavailable backend needs an explicit reason: {vision}"
+        );
+    }
     assert_eq!(vision["fallback"]["backend"], "rgba-edge-saliency-v1");
     assert!(vision["fallback"]["reason"]
         .as_str()
@@ -444,7 +451,19 @@ fn run_analysis_binds_revision_canvas_and_tagged_selection_and_tracks_the_input(
         "each selection identity is a distinct input"
     );
 
-    // An unshipped semantic backend fails closed instead of silently falling back.
+    // A semantic request either uses the measured helper or fails closed with a reason.
+    let capabilities = call(
+        &service,
+        Some("1.2.0"),
+        "perception.capabilities.get",
+        json!({}),
+    );
+    let vision_available = capabilities["result"]["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["backend"] == "apple-vision")
+        .is_some_and(|entry| entry["available"] == true);
     let semantic = call(
         &service,
         Some("1.2.0"),
@@ -452,8 +471,20 @@ fn run_analysis_binds_revision_canvas_and_tagged_selection_and_tracks_the_input(
         json!({"expectedRevision": 0, "analysisMicros": "0", "canvasId": CANVAS,
                "backend": "apple-vision", "selection": {"kind": "base"}}),
     );
-    assert!(semantic.get("error").is_some(), "{semantic}");
-    assert!(semantic.get("result").is_none(), "{semantic}");
+    if vision_available {
+        assert!(semantic.get("error").is_none(), "{semantic}");
+        assert_eq!(
+            semantic["result"]["run"]["backend"], "apple-vision",
+            "{semantic}"
+        );
+        assert_eq!(
+            semantic["result"]["run"]["determinism"]["status"], "unverified",
+            "{semantic}"
+        );
+    } else {
+        assert!(semantic.get("error").is_some(), "{semantic}");
+        assert!(semantic.get("result").is_none(), "{semantic}");
+    }
 }
 
 #[test]

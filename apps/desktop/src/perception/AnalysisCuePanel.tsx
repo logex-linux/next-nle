@@ -57,6 +57,7 @@ export function AnalysisCuePanel({ project, actor, onStatus }: {
   const [pending, setPending] = useState<readonly string[]>([]);
   const live = useRef<Set<string>>(new Set());
   const [capabilities, setCapabilities] = useState<PerceptionCapabilities | null>(null);
+  const [backend, setBackend] = useState('');
   const [runId, setRunId] = useState('');
   const [answer, setAnswer] = useState<SuggestionAnswer | null>(null);
 
@@ -102,7 +103,7 @@ export function AnalysisCuePanel({ project, actor, onStatus }: {
     }
     fire('analyse', async () => {
       try {
-        const result = await analyseAndRecord({ atMicros, canvasId: canvas.id, selection });
+        const result = await analyseAndRecord({ atMicros, canvasId: canvas.id, selection, ...(backend ? { backend } : {}) });
         onStatus(result.ok ? `感知运行已记录 · r${result.revision}（⌘Z 可撤销）` : `${result.error.code}：${result.error.message}`);
       } catch (e) {
         onStatus(failureText(e));
@@ -145,6 +146,20 @@ export function AnalysisCuePanel({ project, actor, onStatus }: {
       </div>
       <div className="insp-fields">
         <p className="insp-note mono">{`canvas ${canvas.id} · ${atMicros ?? '—'}µs · ${selectionTag(selection)}`}</p>
+        <label className="field">
+          <span className="field-label">感知后端</span>
+          <span className="field-control">
+            <select className="input" aria-label="感知后端" value={backend} disabled={busy} onChange={(e) => setBackend(e.target.value)}>
+              <option value="">自动（本地确定性回退）</option>
+              <option value="apple-vision" disabled={capabilities !== null && !(capabilities.capabilities.find((item) => item.backend === 'apple-vision')?.available ?? false)}>
+                Apple Vision（语义主体）
+              </option>
+              <option value="coreml" disabled={capabilities !== null && !(capabilities.capabilities.find((item) => item.backend === 'coreml')?.available ?? false)}>
+                CoreML（需已安装模型）
+              </option>
+            </select>
+          </span>
+        </label>
         <div role="group" aria-label="感知读取动作">
           <button type="button" className="btn btn-secondary btn-sm" disabled={pending.includes('capabilities')} onClick={loadCapabilities}>
             {pending.includes('capabilities') ? '读取中…' : '读取能力（只读）'}

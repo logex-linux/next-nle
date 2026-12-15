@@ -53,12 +53,13 @@ export async function perceptionCapabilities(): Promise<PerceptionCapabilities> 
  * the caller renders a rejection, this function never retries or reports
  * success on its own.
  */
-export async function analyseAndRecord(input: { atMicros: string; canvasId: string; selection: VariantSelection }): Promise<ApplyResult> {
+export async function analyseAndRecord(input: { atMicros: string; canvasId: string; selection: VariantSelection; backend?: string }): Promise<ApplyResult> {
   const result: PerceptionRunResult = await lane().analyzeRun({
     expectedRevision: liveRevision(),
     analysisMicros: input.atMicros,
     canvasId: input.canvasId,
     selection: assertVariantSelection(input.selection),
+    ...(input.backend ? { backend: input.backend } : {}),
   });
   return dispatch(recordRunBody(result));
 }

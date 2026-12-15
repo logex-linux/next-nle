@@ -320,6 +320,8 @@ C05 passed eight delivery comparisons and native Full QC passed all three orient
 
 Sprint 1 architecture and additive v1.2 contract are frozen in `SYNC-M3-C01` after independent a6api GPT-6.2 Sol design review. Sprint 1 does not claim real-material semantic model certification, multi-matrix native Program/export identity, final `.app` acceptance or M3 completion.
 
+Sprint 2 delivered the packaged Apple Vision helper and real-material capability/fallback matrix, approved-anchor native QC positive/negative evidence in 16:9 / 9:16 / 1:1, adaptive props + FFV1 frame-hash parity, shot-library evidence and real-backend cue/variant regressions (`SYNC-M3-C04`). The local gate suite is green (Node 327; Rust 229 default / 270 external-tools). Final M3 remains `in_progress`: the real WKWebView click-through and hosted macOS CI are blocked by a locked macOS GUI session (`CGSSessionScreenIsLocked`); Phase 4 final Sol review and Phase 5 merge/tag are intentionally not executed.
+
 ### Agent A
 
 - macOS perception pipeline with confidence and normalized bounds.

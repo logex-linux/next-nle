@@ -31,7 +31,7 @@ use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -67,6 +67,12 @@ const CACHE_ROOT: &str = ".analysis/perception";
 
 const VISION_FRAMEWORK: &str = "/System/Library/Frameworks/Vision.framework";
 const COREML_FRAMEWORK: &str = "/System/Library/Frameworks/CoreML.framework";
+/// Optional bundled Apple Vision helper. The environment override exists for
+/// CLI/tests; a packaged `.app` resolves the sibling `Resources` binary.
+pub const VISION_HELPER_ENV: &str = "NLE_VISION_HELPER";
+pub const VISION_ALGORITHM_ID: &str = "apple-vision-human";
+pub const VISION_ALGORITHM_VERSION: &str = "1.0.0";
+const VISION_INPUT_MAX: u32 = 8192;
 
 /// The platform this process is actually running on. The crate is macOS-only.
 pub fn platform() -> PerceptionPlatform {
@@ -172,6 +178,225 @@ pub fn backend_fingerprint() -> Result<String> {
         .clone()
 }
 
+/// Resolve the optional Apple Vision helper without trusting an ambient PATH.
+pub fn vision_helper_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os(VISION_HELPER_ENV).map(PathBuf::from) {
+        return path.is_file().then_some(path);
+    }
+    let exe = std::env::current_exe().ok()?;
+    let local = exe.parent()?.join("nle-vision-helper");
+    if local.is_file() {
+        return Some(local);
+    }
+    for relative in [
+        "../Resources/nle-vision-helper",
+        "../Resources/resources/nle-vision-helper",
+    ] {
+        let bundled = exe.parent()?.join(relative);
+        if bundled.is_file() {
+            return Some(bundled);
+        }
+    }
+    None
+}
+
+/// The helper bytes are the executable backend identity, just like the Rust analyzer binary.
+pub fn vision_backend_fingerprint() -> Result<String> {
+    let helper = vision_helper_path().ok_or_else(|| {
+        MediaError::new(
+            "PERCEPTION_BACKEND_UNAVAILABLE",
+            "no Apple Vision helper is bundled or configured",
+        )
+    })?;
+    crate::hash_file(&helper).map_err(|error| {
+        MediaError::new(
+            "PERCEPTION_FINGERPRINT_FAILED",
+            format!("cannot hash the Apple Vision helper: {error}"),
+        )
+    })
+}
+
+struct VisionRun {
+    payload: Value,
+    process_id: String,
+}
+
+/// Invoke the helper with one exact raw RGBA frame. The helper is a separate
+/// process; no model, clock, random source or network is read by this process.
+fn run_vision_helper(frame: &Frame) -> Result<VisionRun> {
+    let helper = vision_helper_path().ok_or_else(|| {
+        MediaError::new(
+            "PERCEPTION_BACKEND_UNAVAILABLE",
+            "no Apple Vision helper is bundled or configured",
+        )
+    })?;
+    if frame.width == 0
+        || frame.height == 0
+        || frame.width > VISION_INPUT_MAX
+        || frame.height > VISION_INPUT_MAX
+    {
+        return Err(MediaError::new(
+            "INVALID_CANVAS",
+            "frame dimensions are outside the Vision budget",
+        ));
+    }
+    let mut child = Command::new(&helper)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            MediaError::new(
+                "PERCEPTION_BACKEND_UNAVAILABLE",
+                format!("Apple Vision helper could not start: {error}"),
+            )
+        })?;
+    let process_id = child.id().to_string();
+    if let Some(stdin) = child.stdin.as_mut() {
+        stdin.write_all(
+            format!(
+                "{{\"width\":{},\"height\":{}}}\n",
+                frame.width, frame.height
+            )
+            .as_bytes(),
+        )?;
+        stdin.write_all(&frame.rgba)?;
+    }
+    drop(child.stdin.take());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match child.try_wait()? {
+            Some(_) => break,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(MediaError::new(
+                    "PERCEPTION_BACKEND_TIMEOUT",
+                    "Apple Vision helper exceeded its deadline",
+                ));
+            }
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        return Err(MediaError::new(
+            "PERCEPTION_BACKEND_FAILED",
+            format!(
+                "Apple Vision helper exited with {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        ));
+    }
+    let payload: Value = serde_json::from_slice(&output.stdout).map_err(|error| {
+        MediaError::new(
+            "PERCEPTION_PAYLOAD_INVALID",
+            format!("Apple Vision output is not JSON: {error}"),
+        )
+    })?;
+    if !payload.is_array() {
+        return Err(MediaError::new(
+            "PERCEPTION_PAYLOAD_INVALID",
+            "Apple Vision output is not a detection array",
+        ));
+    }
+    Ok(VisionRun {
+        payload,
+        process_id,
+    })
+}
+
+fn vision_self_check() -> Result<()> {
+    let health = Command::new(vision_helper_path().ok_or_else(|| {
+        MediaError::new(
+            "PERCEPTION_BACKEND_UNAVAILABLE",
+            "no Apple Vision helper is bundled or configured",
+        )
+    })?)
+    .arg("--health")
+    .stdin(Stdio::null())
+    .output()
+    .map_err(|error| {
+        MediaError::new(
+            "PERCEPTION_BACKEND_UNAVAILABLE",
+            format!("Apple Vision helper failed its health check: {error}"),
+        )
+    })?;
+    if !health.status.success() {
+        return Err(MediaError::new(
+            "PERCEPTION_BACKEND_UNAVAILABLE",
+            "Apple Vision helper health check failed",
+        ));
+    }
+    let value: Value = serde_json::from_slice(&health.stdout).map_err(|_| {
+        MediaError::new(
+            "PERCEPTION_BACKEND_UNAVAILABLE",
+            "Apple Vision helper health output is invalid",
+        )
+    })?;
+    if value["ok"] != true || value["model"] != "VNDetectHumanRectangles" {
+        return Err(MediaError::new(
+            "PERCEPTION_BACKEND_UNAVAILABLE",
+            "Apple Vision helper does not identify the approved model",
+        ));
+    }
+    Ok(())
+}
+
+fn vision_observations(
+    payload: &Value,
+    start_micros: i64,
+    end_micros: i64,
+    seed: &str,
+) -> Result<Vec<PerceptionObservation>> {
+    if end_micros <= start_micros {
+        return Err(MediaError::new(
+            "INVALID_TIME",
+            "observation interval must be positive",
+        ));
+    }
+    let detections = payload.as_array().ok_or_else(|| {
+        MediaError::new(
+            "PERCEPTION_PAYLOAD_INVALID",
+            "Vision detections are not an array",
+        )
+    })?;
+    let mut observations = Vec::new();
+    for (index, detection) in detections.iter().enumerate() {
+        let confidence = detection["confidence"].as_f64().ok_or_else(|| {
+            MediaError::new(
+                "PERCEPTION_PAYLOAD_INVALID",
+                "Vision confidence is not numeric",
+            )
+        })?;
+        if !confidence.is_finite() || !(0.0..=1.0).contains(&confidence) {
+            return Err(MediaError::new(
+                "PERCEPTION_PAYLOAD_INVALID",
+                "Vision confidence is outside [0, 1]",
+            ));
+        }
+        let bbox = json!({
+            "x": detection["x"], "y": detection["y"],
+            "width": detection["width"], "height": detection["height"],
+        });
+        let rect = observation_rect(&bbox)?.ok_or_else(|| {
+            MediaError::new("PERCEPTION_PAYLOAD_INVALID", "Vision bbox is missing")
+        })?;
+        observations.push(PerceptionObservation {
+            observation_id: stable_uuid(&format!("perception-observation-vision:{seed}:{index}")),
+            kind: SemanticAnchorKind::Subject,
+            label: "person".into(),
+            start_micros: I64Micros::from_i64(start_micros),
+            end_micros: I64Micros::from_i64(end_micros),
+            confidence,
+            bbox: Some(rect),
+            classification: PerceptionClassification::Semantic,
+        });
+    }
+    Ok(observations)
+}
+
 /// Canonical SHA-256 of a measured analysis payload. Key order and numbers are canonical, so
 /// two processes that measured the same thing print the same hash.
 pub fn payload_hash(payload: &Value) -> Result<String> {
@@ -266,11 +491,35 @@ fn unavailable_backend(
     }
 }
 
+fn vision_capability() -> PerceptionCapability {
+    let available = vision_self_check().is_ok() && environment().is_ok();
+    if available {
+        return PerceptionCapability {
+            backend: PerceptionBackend::AppleVision,
+            available: true,
+            reason: None,
+            model_id: Some("VNDetectHumanRectangles".into()),
+            model_version: environment().ok().map(|environment| environment.os_build),
+            model_fingerprint: None,
+            determinism: PerceptionDeterminismStatus::Unverified,
+            platform: platform(),
+            fallback: Some(PerceptionFallback {
+                backend: PerceptionBackend::RgbaEdgeSaliencyV1,
+                reason: "auto selection keeps the deterministic local fallback; explicit apple-vision requests use the semantic helper".into(),
+            }),
+        };
+    }
+    unavailable_backend(
+        PerceptionBackend::AppleVision,
+        VISION_FRAMEWORK,
+        "no usable Apple Vision helper is bundled or configured",
+    )
+}
+
 /// Read-only capability matrix measured on this machine.
 ///
-/// Vision and CoreML are reported as unavailable with an explicit reason: no binding and no
-/// model are shipped, so framework presence never becomes availability. The Rust fallback is
-/// only available after its fixed fixture self-check and a real environment measurement.
+/// Vision availability is the executable helper's measured health, not mere framework
+/// presence. CoreML remains unavailable until a model and its content hash exist.
 pub fn perception_capabilities() -> PerceptionCapabilities {
     let rust = match (rust_backend_self_check(), environment()) {
         (Ok(()), Ok(_)) => PerceptionCapability {
@@ -300,11 +549,7 @@ pub fn perception_capabilities() -> PerceptionCapabilities {
         contract_version: ContractVersion::V1_2_0,
         capabilities: vec![
             rust,
-            unavailable_backend(
-                PerceptionBackend::AppleVision,
-                VISION_FRAMEWORK,
-                "no Apple Vision binding or model is shipped",
-            ),
+            vision_capability(),
             unavailable_backend(
                 PerceptionBackend::CoreMl,
                 COREML_FRAMEWORK,
@@ -321,6 +566,10 @@ pub fn resolve_backend(requested: Option<PerceptionBackend>) -> Result<Perceptio
         None | Some(PerceptionBackend::RgbaEdgeSaliencyV1) => {
             rust_backend_self_check()?;
             Ok(PerceptionBackend::RgbaEdgeSaliencyV1)
+        }
+        Some(PerceptionBackend::AppleVision) => {
+            vision_self_check()?;
+            Ok(PerceptionBackend::AppleVision)
         }
         Some(backend) => {
             let framework = match backend {
@@ -1015,12 +1264,30 @@ fn observation_rect(bbox: &Value) -> Result<Option<PerceptionRect>> {
             "bbox must be finite",
         ));
     }
-    // The pixel bounds of a measured region cannot leave the frame; clamp only the
-    // last-bit rounding of the normalized division, never a real overflow.
-    let x = x.clamp(0.0, 1.0);
-    let y = y.clamp(0.0, 1.0);
-    let width = width.min(1.0 - x);
-    let height = height.min(1.0 - y);
+    // Allow only floating-point rounding at the frame edge, never a real overflow.
+    const EDGE_EPSILON: f64 = 1e-3;
+    if width <= 0.0 || height <= 0.0 {
+        return Err(MediaError::new(
+            "PERCEPTION_RECT_INVALID",
+            "bbox must have a positive size",
+        ));
+    }
+    let right = x + width;
+    let bottom = y + height;
+    if x < -EDGE_EPSILON
+        || y < -EDGE_EPSILON
+        || right > 1.0 + EDGE_EPSILON
+        || bottom > 1.0 + EDGE_EPSILON
+    {
+        return Err(MediaError::new(
+            "PERCEPTION_RECT_INVALID",
+            "bbox must stay inside the normalized frame",
+        ));
+    }
+    let x = x.max(0.0);
+    let y = y.max(0.0);
+    let width = right.min(1.0) - x;
+    let height = bottom.min(1.0) - y;
     if width <= 0.0 || height <= 0.0 {
         return Err(MediaError::new(
             "PERCEPTION_RECT_INVALID",
@@ -1130,6 +1397,23 @@ impl Scope {
         backend: PerceptionBackend,
         backend_fingerprint: &str,
     ) -> Result<String> {
+        self.input_fingerprint_for(
+            frame,
+            backend,
+            ALGORITHM_ID,
+            ALGORITHM_VERSION,
+            backend_fingerprint,
+        )
+    }
+
+    fn input_fingerprint_for(
+        &self,
+        frame: &Frame,
+        backend: PerceptionBackend,
+        algorithm_id: &str,
+        algorithm_version: &str,
+        backend_fingerprint: &str,
+    ) -> Result<String> {
         input_fingerprint_value(
             &FingerprintIdentity {
                 project_id: &self.project_id,
@@ -1141,8 +1425,8 @@ impl Scope {
             },
             &FingerprintBackend {
                 backend,
-                algorithm_id: ALGORITHM_ID,
-                algorithm_version: ALGORITHM_VERSION,
+                algorithm_id,
+                algorithm_version,
                 backend_fingerprint,
             },
             frame,
@@ -1359,6 +1643,9 @@ impl RenderEngine {
         validate_selection(selection)?;
         let backend = resolve_backend(backend)?;
         let frame = self.render_frame(snapshot, time_us)?;
+        if backend == PerceptionBackend::AppleVision {
+            return self.analyze_vision_perception_run(snapshot, time_us, selection, frame);
+        }
         let payload = crate::analysis::analyze_frame(&frame);
         let measured_hash = payload_hash(&payload)?;
         let environment = environment()?;
@@ -1453,6 +1740,99 @@ impl RenderEngine {
         Ok(PerceptionAnalysis {
             run,
             payload,
+            cache_hit: false,
+        })
+    }
+
+    /// Apple Vision semantic run: a fresh helper process measures the exact frame.
+    /// The run stays `unverified` unless all fresh trials agree; without a cache-hit
+    /// comparison it never claims deterministic status.
+    fn analyze_vision_perception_run(
+        &self,
+        snapshot: &RenderSnapshot,
+        time_us: i64,
+        selection: &VariantSelection,
+        frame: Frame,
+    ) -> Result<PerceptionAnalysis> {
+        let environment = environment()?;
+        let backend_fingerprint = vision_backend_fingerprint()?;
+        let mut scope = Scope {
+            project_id: text(&snapshot.project, "id")?,
+            source_revision: snapshot.project["revision"]
+                .as_u64()
+                .ok_or_else(|| MediaError::new("INVALID_SNAPSHOT", "revision is invalid"))?,
+            canvas_id: text(&snapshot.canvas, "id")?,
+            selection: selection.clone(),
+            analysis_micros: time_us,
+            snapshot: snapshot.picture_determinant.clone(),
+            input_fingerprint: String::new(),
+        };
+        scope.input_fingerprint = scope.input_fingerprint_for(
+            &frame,
+            PerceptionBackend::AppleVision,
+            VISION_ALGORITHM_ID,
+            VISION_ALGORITHM_VERSION,
+            &backend_fingerprint,
+        )?;
+        let first = run_vision_helper(&frame)?;
+        let measured_hash = payload_hash(&first.payload)?;
+        let mut trials = vec![PerceptionTrial {
+            trial_id: "vision-1".into(),
+            process_id: first.process_id.clone(),
+            payload_hash: measured_hash.clone(),
+        }];
+        for index in 2..=3 {
+            let trial = run_vision_helper(&frame)?;
+            trials.push(PerceptionTrial {
+                trial_id: format!("vision-{index}"),
+                process_id: trial.process_id,
+                payload_hash: payload_hash(&trial.payload)?,
+            });
+        }
+        let status = if trials
+            .iter()
+            .any(|trial| trial.payload_hash != measured_hash)
+        {
+            PerceptionDeterminismStatus::NonDeterministic
+        } else {
+            PerceptionDeterminismStatus::Unverified
+        };
+        let end = time_us
+            .checked_add(frame_micros(snapshot)?)
+            .ok_or_else(|| MediaError::new("INVALID_TIME", "observation interval overflow"))?;
+        let observations =
+            vision_observations(&first.payload, time_us, end, &scope.input_fingerprint)?;
+        let run = PerceptionRun {
+            id: stable_uuid(&format!("perception-run:{}", scope.input_fingerprint)),
+            project_id: scope.project_id.clone(),
+            backend: PerceptionBackend::AppleVision,
+            algorithm_id: VISION_ALGORITHM_ID.into(),
+            algorithm_version: VISION_ALGORITHM_VERSION.into(),
+            model_id: Some("VNDetectHumanRectangles".into()),
+            model_version: Some(environment.os_build.clone()),
+            model_fingerprint: None,
+            backend_fingerprint,
+            input_fingerprint: scope.input_fingerprint,
+            source_revision: scope.source_revision,
+            canvas_id: scope.canvas_id,
+            analysis_micros: I64Micros::from_i64(scope.analysis_micros),
+            selection: scope.selection,
+            provenance: PerceptionProvenance {
+                platform: platform(),
+                environment,
+            },
+            determinism: PerceptionDeterminism {
+                status,
+                trials,
+                cache_hit: None,
+            },
+            observations,
+        };
+        nle_core::schema::contract(nle_core::schema::Contract::Rpc)
+            .definition("PerceptionRun", &serde_json::to_value(&run)?)?;
+        Ok(PerceptionAnalysis {
+            run,
+            payload: first.payload,
             cache_hit: false,
         })
     }

@@ -835,7 +835,7 @@ impl Service {
                 "/runHandle",
             ));
         }
-        if nle_core::digest::canonical_json(run) != nle_core::digest::canonical_json(&receipt.run) {
+        if !json_numbers_equal(run, &receipt.run) {
             return Err(EditError::new(
                 "RUN_PAYLOAD_MISMATCH",
                 "run bytes differ from the admitted payload",
@@ -1642,5 +1642,63 @@ fn cue_candidate(anchor: &Value, run_id: &str, run: &Value) -> bool {
     match (start, end) {
         (Ok(start), Ok(end)) => start < end,
         _ => false,
+    }
+}
+
+/// Compare admitted run payloads across the JSON bridge.
+///
+/// JavaScript cannot distinguish `0` from `0.0` when it round-trips a response
+/// through `JSON.parse`/`JSON.stringify`. The admitted receipt is materialized
+/// back from the server bytes after this guard, so numeric representation
+/// (`0` vs `0.0`, `1` vs `1.0`) is not a payload change; key order, array order,
+/// strings, booleans, nulls and actual numeric values still must match.
+fn json_numbers_equal(left: &Value, right: &Value) -> bool {
+    fn equal(left: &Value, right: &Value) -> bool {
+        match (left, right) {
+            (Value::Number(a), Value::Number(b)) => {
+                if let (Some(a), Some(b)) = (a.as_i64(), b.as_i64()) {
+                    a == b
+                } else if let (Some(a), Some(b)) = (a.as_u64(), b.as_u64()) {
+                    a == b
+                } else {
+                    a.as_f64() == b.as_f64()
+                }
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equal(a, b))
+            }
+            (Value::Object(a), Value::Object(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .all(|(key, value)| b.get(key).is_some_and(|other| equal(value, other)))
+            }
+            _ => left == right,
+        }
+    }
+    let left = nle_core::digest::canonical(left);
+    let right = nle_core::digest::canonical(right);
+    equal(&left, &right)
+}
+
+#[cfg(test)]
+mod json_number_tests {
+    use super::json_numbers_equal;
+    use serde_json::json;
+
+    #[test]
+    fn admitted_run_comparison_accepts_a_javascript_number_roundtrip() {
+        let receipt =
+            json!({"observation": {"bbox": {"x": 0.0, "y": 1.0, "width": 2.5}}, "confidence": 0.5});
+        let round_tripped =
+            json!({"observation": {"bbox": {"x": 0, "y": 1, "width": 2.5}}, "confidence": 0.5});
+        assert!(json_numbers_equal(&receipt, &round_tripped));
+        assert!(!json_numbers_equal(
+            &receipt,
+            &json!({"observation": {"bbox": {"x": 0.01, "y": 1.0, "width": 2.5}}, "confidence": 0.5})
+        ));
+        assert!(!json_numbers_equal(
+            &receipt,
+            &json!({"observation": {"bbox": {"x": 0.0, "y": 1.0, "width": 2.5}}})
+        ));
     }
 }

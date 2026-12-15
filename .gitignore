@@ -16,6 +16,9 @@ coverage/
 **/coverage/
 *.tsbuildinfo
 
+# generated macOS Vision sidecar (built by scripts/build-vision-helper.sh)
+apps/desktop/src-tauri/resources/nle-vision-helper
+
 # next-nle runtime caches and generated media
 .transcoded/
 **/.transcoded/

@@ -31,6 +31,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg"]
+    "targets": ["app", "dmg"],
+    "resources": ["resources/nle-vision-helper"]
   }
 }

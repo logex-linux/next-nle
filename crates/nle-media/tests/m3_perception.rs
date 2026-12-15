@@ -233,7 +233,7 @@ fn a_probe_that_cannot_be_measured_is_unverified_never_fabricated() {
 }
 
 #[test]
-fn capabilities_are_measured_on_this_machine_and_semantic_backends_stay_unavailable() {
+fn capabilities_are_measured_on_this_machine_and_semantic_availability_is_honest() {
     let capabilities = perception_capabilities();
     let value = serde_json::to_value(&capabilities).unwrap();
     nle_core::schema::contract(nle_core::schema::Contract::Rpc)
@@ -259,40 +259,63 @@ fn capabilities_are_measured_on_this_machine_and_semantic_backends_stay_unavaila
         "a heuristic algorithm has no ML model identity: {rust}"
     );
 
-    for backend in ["apple-vision", "coreml"] {
-        let entry = entries
-            .iter()
-            .find(|entry| entry["backend"] == backend)
-            .unwrap_or_else(|| panic!("{backend} listed: {value}"));
-        assert_eq!(entry["available"], false, "{entry}");
-        assert_eq!(entry["determinism"], "unverified", "{entry}");
+    let coreml = entries
+        .iter()
+        .find(|entry| entry["backend"] == "coreml")
+        .expect("coreml listed");
+    assert_eq!(coreml["available"], false, "{coreml}");
+    assert_eq!(coreml["determinism"], "unverified", "{coreml}");
+    assert!(
+        coreml["reason"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty()),
+        "an unavailable backend needs an explicit reason: {coreml}"
+    );
+    assert_eq!(coreml["fallback"]["backend"], "rgba-edge-saliency-v1");
+    let vision = entries
+        .iter()
+        .find(|entry| entry["backend"] == "apple-vision")
+        .expect("apple-vision listed");
+    assert_eq!(vision["determinism"], "unverified", "{vision}");
+    assert_eq!(vision["fallback"]["backend"], "rgba-edge-saliency-v1");
+    assert!(vision["fallback"]["reason"]
+        .as_str()
+        .is_some_and(|reason| !reason.is_empty()));
+    let vision_available = vision["available"] == true;
+    if vision_available {
+        assert_eq!(vision["modelId"], "VNDetectHumanRectangles", "{vision}");
+    } else {
         assert!(
-            entry["reason"]
+            vision["reason"]
                 .as_str()
                 .is_some_and(|reason| !reason.is_empty()),
-            "an unavailable backend needs an explicit reason: {entry}"
+            "an unavailable backend needs an explicit reason: {vision}"
         );
-        assert_eq!(entry["fallback"]["backend"], "rgba-edge-saliency-v1");
-        assert!(entry["fallback"]["reason"]
-            .as_str()
-            .is_some_and(|reason| !reason.is_empty()));
     }
 
-    // Requesting an unshipped backend fails explicitly instead of silently substituting.
+    // Explicit semantic analysis either measures the helper or fails closed.
     let scratch = Scratch::new();
     let (engine, _) = engine(&scratch);
     let snapshot = engine
         .snapshot(std::sync::Arc::new(empty_project()), None)
         .unwrap();
-    let error = engine
-        .analyze_perception_run(
-            &snapshot,
-            0,
-            Some(PerceptionBackend::AppleVision),
-            &VariantSelection::Base,
-        )
-        .unwrap_err();
-    assert_eq!(error.code, "PERCEPTION_BACKEND_UNAVAILABLE", "{error:?}");
+    let semantic = engine.analyze_perception_run(
+        &snapshot,
+        0,
+        Some(PerceptionBackend::AppleVision),
+        &VariantSelection::Base,
+    );
+    if vision_available {
+        let result = semantic.unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(result.run.backend, PerceptionBackend::AppleVision);
+        assert_eq!(
+            result.run.determinism.status,
+            PerceptionDeterminismStatus::Unverified
+        );
+    } else {
+        let error = semantic.unwrap_err();
+        assert_eq!(error.code, "PERCEPTION_BACKEND_UNAVAILABLE", "{error:?}");
+    }
 }
 
 fn empty_project() -> Value {

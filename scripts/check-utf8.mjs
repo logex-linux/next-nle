@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ignoredDirs = new Set(['.git', 'node_modules', 'target', 'dist', '.vite', 'coverage']);
 const binaryExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.icns', '.mp4', '.mov', '.wav', '.mp3', '.pdf', '.woff', '.woff2', '.ttf', '.otf']);
+const binaryNames = new Set(['nle-vision-helper']);
 const decoder = new TextDecoder('utf-8', { fatal: true });
 let checked = 0;
 
@@ -16,7 +17,7 @@ async function walk(dir) {
     }
     if (!entry.isFile()) continue;
     const filePath = path.join(dir, entry.name);
-    if (binaryExtensions.has(path.extname(entry.name).toLowerCase())) continue;
+    if (binaryExtensions.has(path.extname(entry.name).toLowerCase()) || binaryNames.has(entry.name)) continue;
     const bytes = await readFile(filePath);
     try {
       decoder.decode(bytes);

@@ -35,6 +35,16 @@ function failureText(e: unknown): string {
   return String(e);
 }
 
+/** JSON serialization ordering from native commands cannot make an equal plan look stale. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
 export function AdaptiveMotionPanel({ project, clip }: { readonly project: Project; readonly clip: MgClip }): ReactElement {
   const aspect = useStore(app, (s) => s.aspect);
   const variantId = useStore(app, (s) => s.variantId);
@@ -58,7 +68,7 @@ export function AdaptiveMotionPanel({ project, clip }: { readonly project: Proje
 
   const derived = plan?.props.adaptive ?? null;
   const saved = (clip.props as Record<string, unknown>).adaptive;
-  const savedMatches = derived !== null && saved !== undefined && JSON.stringify(saved) === JSON.stringify(derived);
+  const savedMatches = derived !== null && saved !== undefined && stableJson(saved) === stableJson(derived);
   const savedLabel = saved === undefined ? '未保存' : savedMatches ? '已保存且与当前推导一致' : '已保存但与当前推导不同/已过期';
 
   const save = (): void => {
