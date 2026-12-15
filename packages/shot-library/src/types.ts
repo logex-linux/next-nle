@@ -60,6 +60,25 @@ export const RECT_SCHEMA: SchemaNode = {
   },
 };
 
+/**
+ * Optional bounded avoidance props produced by
+ * `deriveApprovedPerceptionProps` (M3 Sprint 1). Deliberately declared without a
+ * `default`: a shot that receives no approved anchor must keep its own defaults
+ * byte for byte, so an absent key must stay absent after `applyDefaults`.
+ */
+export const ADAPTIVE_SCHEMA: SchemaNode = {
+  type: 'object',
+  title: 'Approved-subject avoidance (derived, read-only)',
+  description: 'Bounded avoid rectangle inside the safe area, derived from approved anchors only',
+  additionalProperties: false,
+  required: ['avoidRect', 'anchorIds', 'inputHash'],
+  properties: {
+    avoidRect: { ...RECT_SCHEMA, title: 'Avoid rect (normalized)' },
+    anchorIds: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'string', minLength: 1 } },
+    inputHash: { type: 'string', pattern: '^sha256:[0-9a-f]{64}$' },
+  },
+};
+
 export const PLATE_COLORS_SCHEMA: SchemaNode = {
   type: 'array',
   title: 'Plate colors',

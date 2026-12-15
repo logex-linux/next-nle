@@ -16,6 +16,7 @@ mod export_limits;
 pub use export_limits::ExportLimits;
 pub mod ffmpeg;
 pub mod mg;
+pub mod perception;
 pub mod quality;
 pub mod render;
 pub mod stream;

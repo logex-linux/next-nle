@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["schemaVersion", "id", "name", "revision", "createdAt", "updatedAt", "timebase", "canvases", "assets", "tracks", "semanticAnchors", "cueToSfx", "variants"],
   "properties": {
-    "schemaVersion": { "enum": ["1.0.0", "1.1.0"] },
+    "schemaVersion": { "enum": ["1.0.0", "1.1.0", "1.2.0"] },
     "id": { "$ref": "#/definitions/Uuid" },
     "name": { "$ref": "#/definitions/NonEmptyString" },
     "revision": { "type": "integer", "minimum": 0 },
@@ -41,6 +41,16 @@
     "checkpoints": {
       "type": "array",
       "items": { "$ref": "#/definitions/Checkpoint" }
+    },
+    "perceptionRuns": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/PerceptionRun" },
+      "description": "Immutable perception truth (v1.2). Absent means no runs; core rejects mutation except through perception.runs.record."
+    },
+    "perceptionReviewEvents": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/PerceptionReviewEvent" },
+      "description": "Append-only-at-that-revision review journal (v1.2) derived by core from intentional EditorCommands."
     }
   },
   "definitions": {
@@ -54,10 +64,10 @@
     },
     "I64Micros": {
       "type": "string",
-      "pattern": "^-?(0|[1-9][0-9]*)$",
+      "pattern": "^((0|[1-9][0-9]*)|-[1-9][0-9]*)$",
       "minLength": 1,
       "maxLength": 20,
-      "description": "Signed 64-bit integer microseconds encoded as a base-10 decimal string to preserve precision in JavaScript. Parsers must reject values outside i64 range."
+      "description": "Signed 64-bit integer microseconds encoded as a canonical base-10 decimal string to preserve precision in JavaScript. A leading plus, leading zeroes and negative zero are rejected; parsers must reject values outside i64 range."
     },
     "Rational": {
       "type": "object",
@@ -314,8 +324,25 @@
         "endMicros": { "$ref": "#/definitions/I64Micros" },
         "bbox": { "$ref": "#/definitions/NormalizedRect" },
         "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-        "metadata": { "type": "object" }
-      }
+        "metadata": { "type": "object" },
+        "source": { "$ref": "#/definitions/AnchorSource" },
+        "review": { "$ref": "#/definitions/AnchorReview" }
+      },
+      "if": { "required": ["source"] },
+      "then": {
+        "required": ["review"],
+        "properties": { "bbox": { "$ref": "#/definitions/PerceptionRect" } },
+        "allOf": [
+          {
+            "if": {
+              "required": ["source"],
+              "properties": { "kind": { "const": "subject" } }
+            },
+            "then": { "required": ["bbox"] }
+          }
+        ]
+      },
+      "description": "A sourced anchor (v1.2) carries both source and review, uses perception rectangle rules for its bbox, and a sourced subject requires a bbox. Confidence and source identity are immutable after commit; legacy unsourced anchors keep their original bbox semantics."
     },
     "CueToSfx": {
       "type": "object",
@@ -327,8 +354,13 @@
         "atMicros": { "$ref": "#/definitions/I64Micros" },
         "sfxAssetId": { "$ref": "#/definitions/Uuid" },
         "gainDb": { "type": "number" },
-        "reason": { "type": "string" }
-      }
+        "reason": { "type": "string" },
+        "source": { "$ref": "#/definitions/CueSource" },
+        "approval": { "$ref": "#/definitions/CueApproval" }
+      },
+      "if": { "required": ["source"] },
+      "then": { "required": ["approval"] },
+      "description": "A sourced cue (v1.2) records its approved anchor chain and actor; legacy manual cue.link_sfx entries carry neither."
     },
     "VariantOverride": {
       "type": "object",
@@ -336,8 +368,17 @@
       "required": ["op", "path"],
       "properties": {
         "op": { "enum": ["add", "remove", "replace", "move", "copy", "test"] },
-        "path": { "type": "string", "pattern": "^(/.*)?$" },
-        "from": { "type": "string", "pattern": "^/.*$" },
+        "path": {
+          "type": "string",
+          "pattern": "^(/.*)?$",
+          "not": { "pattern": "^/(perceptionRuns|perceptionReviewEvents)(?:/|$)" },
+          "$comment": "Prefix denial for immutable perception truth: no JSON Patch path or from may address /perceptionRuns or /perceptionReviewEvents (or their children). Unrelated paths, near-miss names such as /perceptionRunsX and the document root remain allowed. The denial uses not+pattern so the pattern stays inside the look-around-free vocabulary the Rust validator can compile."
+        },
+        "from": {
+          "type": "string",
+          "pattern": "^/.*$",
+          "not": { "pattern": "^/(perceptionRuns|perceptionReviewEvents)(?:/|$)" }
+        },
         "value": {}
       }
     },
@@ -354,6 +395,268 @@
           "type": "array",
           "items": { "$ref": "#/definitions/VariantOverride" }
         }
+      }
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "PerceptionPlatform": {
+      "enum": ["macos-arm64", "macos-x64", "linux-x64", "web"]
+    },
+    "PerceptionBackend": {
+      "enum": ["rgba-edge-saliency-v1", "apple-vision", "coreml"]
+    },
+    "PerceptionComputeUnit": {
+      "enum": ["cpu", "gpu", "ane", "cpu+gpu", "unknown"]
+    },
+    "PerceptionEnvironment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["osVersion", "osBuild", "hardware", "computeUnit"],
+      "properties": {
+        "osVersion": { "$ref": "#/definitions/NonEmptyString" },
+        "osBuild": { "$ref": "#/definitions/NonEmptyString" },
+        "sdk": { "type": "string" },
+        "hardware": { "$ref": "#/definitions/NonEmptyString" },
+        "computeUnit": { "$ref": "#/definitions/PerceptionComputeUnit" }
+      }
+    },
+    "PerceptionProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "environment"],
+      "properties": {
+        "platform": { "$ref": "#/definitions/PerceptionPlatform" },
+        "environment": { "$ref": "#/definitions/PerceptionEnvironment" }
+      }
+    },
+    "PerceptionTrial": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trialId", "processId", "payloadHash"],
+      "properties": {
+        "trialId": { "$ref": "#/definitions/NonEmptyString" },
+        "processId": { "$ref": "#/definitions/NonEmptyString" },
+        "payloadHash": { "$ref": "#/definitions/Sha256" }
+      }
+    },
+    "PerceptionCacheHit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["payloadHash", "matched"],
+      "properties": {
+        "payloadHash": { "$ref": "#/definitions/Sha256" },
+        "matched": { "type": "boolean" }
+      }
+    },
+    "PerceptionDeterminism": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "trials"],
+      "properties": {
+        "status": { "enum": ["deterministic", "non_deterministic", "unverified"] },
+        "trials": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/PerceptionTrial" }
+        },
+        "cacheHit": { "$ref": "#/definitions/PerceptionCacheHit" }
+      },
+      "if": { "properties": { "status": { "const": "deterministic" } }, "required": ["status"] },
+      "then": {
+        "required": ["cacheHit"],
+        "properties": {
+          "trials": { "minItems": 3 },
+          "cacheHit": { "properties": { "matched": { "const": true } } }
+        }
+      },
+      "description": "Determinism is declared only for the measured tuple: at least three fresh processes plus one matching cache hit. Unexecuted backends stay unverified."
+    },
+    "VariantSelection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": { "const": "base" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "variantId"],
+          "properties": {
+            "kind": { "const": "single" },
+            "variantId": { "$ref": "#/definitions/Uuid" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "variantIds"],
+          "properties": {
+            "kind": { "const": "matrix" },
+            "variantIds": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/definitions/Uuid" }
+            }
+          }
+        }
+      ],
+      "description": "Tagged variant selection. A one-element matrix is distinct from single; an empty matrix is invalid rather than another spelling of base."
+    },
+    "PerceptionRect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+      },
+      "description": "Normalized perception rectangle with positive size. Draft-07 cannot express x+width<=1 or y+height<=1; the shared runtime checker and nle-core enforce total bounds."
+    },
+    "PerceptionObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["observationId", "kind", "label", "startMicros", "endMicros", "confidence", "classification"],
+      "properties": {
+        "observationId": { "$ref": "#/definitions/Uuid" },
+        "kind": { "enum": ["subject", "object", "action", "beat", "transcript", "scene"] },
+        "label": { "$ref": "#/definitions/NonEmptyString" },
+        "startMicros": { "$ref": "#/definitions/I64Micros" },
+        "endMicros": { "$ref": "#/definitions/I64Micros" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "bbox": { "$ref": "#/definitions/PerceptionRect" },
+        "classification": { "enum": ["semantic", "saliency"] }
+      }
+    },
+    "PerceptionRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "projectId", "backend", "algorithmId", "algorithmVersion", "backendFingerprint", "inputFingerprint", "sourceRevision", "canvasId", "analysisMicros", "selection", "provenance", "determinism", "observations"],
+      "properties": {
+        "id": { "$ref": "#/definitions/Uuid" },
+        "projectId": { "$ref": "#/definitions/Uuid" },
+        "backend": { "$ref": "#/definitions/PerceptionBackend" },
+        "algorithmId": { "$ref": "#/definitions/NonEmptyString" },
+        "algorithmVersion": { "$ref": "#/definitions/NonEmptyString" },
+        "modelId": { "$ref": "#/definitions/NonEmptyString" },
+        "modelVersion": { "$ref": "#/definitions/NonEmptyString" },
+        "modelFingerprint": { "$ref": "#/definitions/Sha256" },
+        "backendFingerprint": { "$ref": "#/definitions/Sha256" },
+        "inputFingerprint": { "$ref": "#/definitions/Sha256" },
+        "sourceRevision": { "type": "integer", "minimum": 0 },
+        "canvasId": { "$ref": "#/definitions/Uuid" },
+        "analysisMicros": { "$ref": "#/definitions/I64Micros" },
+        "windowTimesMicros": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/I64Micros" },
+          "description": "Optional ordered contiguous frame times measured by a multi-frame Apple Vision run. Absent for single-frame runs; never inferred into legacy runs."
+        },
+        "selection": { "$ref": "#/definitions/VariantSelection" },
+        "provenance": { "$ref": "#/definitions/PerceptionProvenance" },
+        "determinism": { "$ref": "#/definitions/PerceptionDeterminism" },
+        "observations": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/PerceptionObservation" }
+        }
+      },
+      "description": "Immutable perception truth. The payload is read-only after perception.runs.record commits it."
+    },
+    "PerceptionAnchorField": {
+      "enum": ["label", "startMicros", "endMicros", "bbox"]
+    },
+    "AnchorReviewStatus": {
+      "enum": ["proposed", "approved", "rejected"]
+    },
+    "AnchorSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "observationId"],
+      "properties": {
+        "runId": { "$ref": "#/definitions/Uuid" },
+        "observationId": { "$ref": "#/definitions/Uuid" }
+      }
+    },
+    "AnchorReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "actor"],
+      "properties": {
+        "status": { "$ref": "#/definitions/AnchorReviewStatus" },
+        "actor": { "$ref": "#/definitions/NonEmptyString" },
+        "overriddenFields": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/PerceptionAnchorField" }
+        }
+      }
+    },
+    "PerceptionAnchorValues": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "startMicros", "endMicros"],
+      "properties": {
+        "label": { "$ref": "#/definitions/NonEmptyString" },
+        "startMicros": { "$ref": "#/definitions/I64Micros" },
+        "endMicros": { "$ref": "#/definitions/I64Micros" },
+        "bbox": { "$ref": "#/definitions/PerceptionRect" }
+      }
+    },
+    "PerceptionReviewEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["eventId", "anchorId", "runId", "observationId", "actor", "expectedRevision", "appliedRevision", "status", "fields", "before", "after"],
+      "properties": {
+        "eventId": { "$ref": "#/definitions/Uuid" },
+        "anchorId": { "$ref": "#/definitions/Uuid" },
+        "runId": { "$ref": "#/definitions/Uuid" },
+        "observationId": { "$ref": "#/definitions/Uuid" },
+        "actor": { "$ref": "#/definitions/NonEmptyString" },
+        "expectedRevision": { "type": "integer", "minimum": 0 },
+        "appliedRevision": { "type": "integer", "minimum": 0 },
+        "status": { "$ref": "#/definitions/AnchorReviewStatus" },
+        "fields": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/PerceptionAnchorField" }
+        },
+        "before": { "$ref": "#/definitions/PerceptionAnchorValues" },
+        "after": { "$ref": "#/definitions/PerceptionAnchorValues" },
+        "rationale": { "type": "string" }
+      },
+      "description": "Core-derived review journal entry. eventId equals the unique command ID that produced it."
+    },
+    "CueSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "observationId", "anchorId", "suggestionId", "canvasId", "selection", "suggestionHash", "confidence"],
+      "properties": {
+        "runId": { "$ref": "#/definitions/Uuid" },
+        "observationId": { "$ref": "#/definitions/Uuid" },
+        "anchorId": { "$ref": "#/definitions/Uuid" },
+        "suggestionId": { "$ref": "#/definitions/Uuid" },
+        "canvasId": { "$ref": "#/definitions/Uuid" },
+        "selection": { "$ref": "#/definitions/VariantSelection" },
+        "suggestionHash": { "$ref": "#/definitions/Sha256" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "CueApproval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor", "approvedRevision"],
+      "properties": {
+        "actor": { "$ref": "#/definitions/NonEmptyString" },
+        "approvedRevision": { "type": "integer", "minimum": 0 }
       }
     }
   }

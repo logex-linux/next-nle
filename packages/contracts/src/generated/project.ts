@@ -15,12 +15,36 @@ export type Uuid = string;
 export type NonEmptyString = string;
 export type AspectRatio = "16:9" | "9:16" | "1:1";
 /**
- * Signed 64-bit integer microseconds encoded as a base-10 decimal string to preserve precision in JavaScript. Parsers must reject values outside i64 range.
+ * Signed 64-bit integer microseconds encoded as a canonical base-10 decimal string to preserve precision in JavaScript. A leading plus, leading zeroes and negative zero are rejected; parsers must reject values outside i64 range.
  */
 export type I64Micros = string;
+export type AnchorReviewStatus = "proposed" | "approved" | "rejected";
+export type PerceptionAnchorField = "label" | "startMicros" | "endMicros" | "bbox";
+/**
+ * Tagged variant selection. A one-element matrix is distinct from single; an empty matrix is invalid rather than another spelling of base.
+ */
+export type VariantSelection =
+  | {
+      kind: "base";
+    }
+  | {
+      kind: "single";
+      variantId: Uuid;
+    }
+  | {
+      kind: "matrix";
+      /**
+       * @minItems 1
+       */
+      variantIds: [Uuid, ...Uuid[]];
+    };
+export type Sha256 = string;
+export type PerceptionBackend = "rgba-edge-saliency-v1" | "apple-vision" | "coreml";
+export type PerceptionPlatform = "macos-arm64" | "macos-x64" | "linux-x64" | "web";
+export type PerceptionComputeUnit = "cpu" | "gpu" | "ane" | "cpu+gpu" | "unknown";
 
 export interface NextNleProject {
-  schemaVersion: "1.0.0" | "1.1.0";
+  schemaVersion: "1.0.0" | "1.1.0" | "1.2.0";
   id: Uuid;
   name: NonEmptyString;
   revision: number;
@@ -37,6 +61,14 @@ export interface NextNleProject {
   cueToSfx: CueToSfx[];
   variants: VariantOverlay[];
   checkpoints?: Checkpoint[];
+  /**
+   * Immutable perception truth (v1.2). Absent means no runs; core rejects mutation except through perception.runs.record.
+   */
+  perceptionRuns?: PerceptionRun[];
+  /**
+   * Append-only-at-that-revision review journal (v1.2) derived by core from intentional EditorCommands.
+   */
+  perceptionReviewEvents?: PerceptionReviewEvent[];
 }
 export interface Timebase {
   unit: "microsecond";
@@ -171,6 +203,9 @@ export interface OverlayClip {
   linkGroupId?: Uuid;
   enabled: boolean;
 }
+/**
+ * A sourced anchor (v1.2) carries both source and review, uses perception rectangle rules for its bbox, and a sourced subject requires a bbox. Confidence and source identity are immutable after commit; legacy unsourced anchors keep their original bbox semantics.
+ */
 export interface SemanticAnchor {
   id: Uuid;
   kind: "subject" | "object" | "action" | "beat" | "transcript" | "scene";
@@ -182,7 +217,21 @@ export interface SemanticAnchor {
   metadata?: {
     [k: string]: unknown;
   };
+  source?: AnchorSource;
+  review?: AnchorReview;
 }
+export interface AnchorSource {
+  runId: Uuid;
+  observationId: Uuid;
+}
+export interface AnchorReview {
+  status: AnchorReviewStatus;
+  actor: NonEmptyString;
+  overriddenFields?: PerceptionAnchorField[];
+}
+/**
+ * A sourced cue (v1.2) records its approved anchor chain and actor; legacy manual cue.link_sfx entries carry neither.
+ */
 export interface CueToSfx {
   id: Uuid;
   cueId: NonEmptyString;
@@ -190,6 +239,22 @@ export interface CueToSfx {
   sfxAssetId: Uuid;
   gainDb: number;
   reason?: string;
+  source?: CueSource;
+  approval?: CueApproval;
+}
+export interface CueSource {
+  runId: Uuid;
+  observationId: Uuid;
+  anchorId: Uuid;
+  suggestionId: Uuid;
+  canvasId: Uuid;
+  selection: VariantSelection;
+  suggestionHash: Sha256;
+  confidence: number;
+}
+export interface CueApproval {
+  actor: NonEmptyString;
+  approvedRevision: number;
 }
 export interface VariantOverlay {
   id: Uuid;
@@ -211,4 +276,103 @@ export interface Checkpoint {
   metadata?: {
     [k: string]: unknown;
   };
+}
+/**
+ * Immutable perception truth. The payload is read-only after perception.runs.record commits it.
+ */
+export interface PerceptionRun {
+  id: Uuid;
+  projectId: Uuid;
+  backend: PerceptionBackend;
+  algorithmId: NonEmptyString;
+  algorithmVersion: NonEmptyString;
+  modelId?: NonEmptyString;
+  modelVersion?: NonEmptyString;
+  modelFingerprint?: Sha256;
+  backendFingerprint: Sha256;
+  inputFingerprint: Sha256;
+  sourceRevision: number;
+  canvasId: Uuid;
+  analysisMicros: I64Micros;
+  /**
+   * Optional ordered contiguous frame times measured by a multi-frame Apple Vision run. Absent for single-frame runs; never inferred into legacy runs.
+   *
+   * @minItems 2
+   * @maxItems 64
+   */
+  windowTimesMicros?: [I64Micros, I64Micros, ...I64Micros[]];
+  selection: VariantSelection;
+  provenance: PerceptionProvenance;
+  determinism: PerceptionDeterminism;
+  observations: PerceptionObservation[];
+}
+export interface PerceptionProvenance {
+  platform: PerceptionPlatform;
+  environment: PerceptionEnvironment;
+}
+export interface PerceptionEnvironment {
+  osVersion: NonEmptyString;
+  osBuild: NonEmptyString;
+  sdk?: string;
+  hardware: NonEmptyString;
+  computeUnit: PerceptionComputeUnit;
+}
+/**
+ * Determinism is declared only for the measured tuple: at least three fresh processes plus one matching cache hit. Unexecuted backends stay unverified.
+ */
+export interface PerceptionDeterminism {
+  status: "deterministic" | "non_deterministic" | "unverified";
+  trials: PerceptionTrial[];
+  cacheHit?: PerceptionCacheHit;
+}
+export interface PerceptionTrial {
+  trialId: NonEmptyString;
+  processId: NonEmptyString;
+  payloadHash: Sha256;
+}
+export interface PerceptionCacheHit {
+  payloadHash: Sha256;
+  matched: boolean;
+}
+export interface PerceptionObservation {
+  observationId: Uuid;
+  kind: "subject" | "object" | "action" | "beat" | "transcript" | "scene";
+  label: NonEmptyString;
+  startMicros: I64Micros;
+  endMicros: I64Micros;
+  confidence: number;
+  bbox?: PerceptionRect;
+  classification: "semantic" | "saliency";
+}
+/**
+ * Normalized perception rectangle with positive size. Draft-07 cannot express x+width<=1 or y+height<=1; the shared runtime checker and nle-core enforce total bounds.
+ */
+export interface PerceptionRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+/**
+ * Core-derived review journal entry. eventId equals the unique command ID that produced it.
+ */
+export interface PerceptionReviewEvent {
+  eventId: Uuid;
+  anchorId: Uuid;
+  runId: Uuid;
+  observationId: Uuid;
+  actor: NonEmptyString;
+  expectedRevision: number;
+  appliedRevision: number;
+  status: AnchorReviewStatus;
+  fields: PerceptionAnchorField[];
+  before: PerceptionAnchorValues;
+  after: PerceptionAnchorValues;
+  rationale?: string;
+}
+export interface PerceptionAnchorValues {
+  label: NonEmptyString;
+  startMicros: I64Micros;
+  endMicros: I64Micros;
+  bbox?: PerceptionRect;
 }

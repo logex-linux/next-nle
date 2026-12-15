@@ -107,7 +107,9 @@ fn startup_cli_overrides_env_and_default_targets_are_persistent_real_projects() 
             .service
             .project_snapshot(None)
             .unwrap()["schemaVersion"],
-        "1.1.0"
+        // New native projects consume the maximum supported contract surface; the
+        // reopened project below proves an existing file is never rewritten.
+        "1.2.0"
     );
     let reopened = ManagedBackend::default();
     startup::bootstrap(&default, &reopened, None).unwrap();

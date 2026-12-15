@@ -82,6 +82,11 @@ pub struct RenderSnapshot {
     pub canvas: Value,
     pub mg: BTreeMap<String, crate::mg::MgCache>,
     pub determinant: String,
+    /// Determinant of only the material that can change rendered picture bytes: project
+    /// timeline/assets/canvas, variant selector and bound MG caches. Perception truth,
+    /// review metadata, cue audio and revision bookkeeping are excluded, so recording a run
+    /// or approving an anchor never invalidates the picture a run was measured from.
+    pub picture_determinant: String,
     /// Normalized selector this snapshot was pinned to (`base:` or `variant:<id>`).
     pub variant: String,
     pub semantic_anchors: Arc<[Value]>,
@@ -333,6 +338,20 @@ impl RenderEngine {
                 )
             })
             .collect();
+        // Whitelist only material the renderer can read. Revision bookkeeping, perception
+        // truth, review metadata and cue audio are deliberately absent, so recording a run or
+        // approving an anchor cannot change the picture a run was measured from.
+        let picture_project = json!({
+            "id": project["id"],
+            "timebase": project["timebase"],
+            "canvases": project["canvases"],
+            "assets": project["assets"],
+            "tracks": project["tracks"],
+            "variants": project["variants"],
+        });
+        let picture_determinant = crate::digest(&crate::canonical_json(
+            &json!({"version":1,"variant":normalized_variant,"project":picture_project,"canvas":canvas,"mg":bindings.clone()}),
+        )?);
         let determinant = crate::digest(&crate::canonical_json(
             &json!({"version":3,"variant":normalized_variant,"project":project.as_ref(),"canvas":canvas,"mg":bindings}),
         )?);
@@ -347,6 +366,7 @@ impl RenderEngine {
             canvas,
             mg: selected_mg,
             determinant,
+            picture_determinant,
             variant: normalized_variant,
             semantic_anchors,
             cue_sfx,

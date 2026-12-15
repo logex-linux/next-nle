@@ -5,13 +5,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 pub mod anchors;
+pub mod digest;
 pub mod editor;
 pub mod patch;
 mod ripple;
 pub mod schema;
 pub mod timeline;
+pub mod truth;
+pub mod variants;
 pub use editor::{Editor, Event, Snapshot};
-pub const CONTRACT_VERSION: &str = "1.1.0";
+pub use truth::cue_suggestion_hash;
+/// Highest project contract version this kernel writes. Legacy negotiation responses are a
+/// bridge concern and are not derived from this constant.
+pub const CONTRACT_VERSION: &str = "1.2.0";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EditError {

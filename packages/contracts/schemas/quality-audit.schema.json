@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["schemaVersion", "auditId", "projectId", "revision", "createdAt", "renderer", "status", "summary", "representativeFrames", "motionWindows", "contactSheets", "finalFreezeFrame", "checks"],
   "properties": {
-    "schemaVersion": { "enum": ["1.0.0", "1.1.0"] },
+    "schemaVersion": { "enum": ["1.0.0", "1.1.0", "1.2.0"] },
     "auditId": { "type": "string", "format": "uuid" },
     "projectId": { "type": "string", "format": "uuid" },
     "revision": { "type": "integer", "minimum": 0 },
@@ -53,6 +53,7 @@
       "items": { "$ref": "#/definitions/ContactSheet" }
     },
     "finalFreezeFrame": { "$ref": "#/definitions/ArtifactFrame" },
+    "subjectEvidence": { "$ref": "#/definitions/SubjectEvidence" },
     "checks": {
       "type": "array",
       "minItems": 1,
@@ -60,10 +61,12 @@
     }
   },
   "definitions": {
+    "Uuid": { "type": "string", "format": "uuid" },
     "I64Micros": {
       "type": "string",
-      "pattern": "^-?(0|[1-9][0-9]*)$",
-      "maxLength": 20
+      "pattern": "^((0|[1-9][0-9]*)|-[1-9][0-9]*)$",
+      "maxLength": 20,
+      "description": "Signed 64-bit integer microseconds encoded as a canonical base-10 decimal string. A leading plus, leading zeroes and negative zero are rejected."
     },
     "Sha256": {
       "type": "string",
@@ -147,8 +150,50 @@
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
-        "windowId": { "type": "string" }
+        "windowId": { "type": "string" },
+        "subjectEvidence": { "$ref": "#/definitions/SubjectEvidenceMode" }
       }
+    },
+    "SubjectBox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+      },
+      "description": "Reviewed normalized subject box with positive size. The runtime checker and nle-core enforce x+width<=1 and y+height<=1."
+    },
+    "SubjectEvidenceMode": {
+      "enum": ["approved_anchor", "manual", "heuristic", "missing"],
+      "description": "Evidence class identified by a v1.2 quality check. Thresholds and severities are unchanged."
+    },
+    "SubjectEvidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "anchorId"],
+          "properties": {
+            "mode": { "const": "approved_anchor" },
+            "anchorId": { "$ref": "#/definitions/Uuid" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "box", "actor", "rationale"],
+          "properties": {
+            "mode": { "const": "manual" },
+            "box": { "$ref": "#/definitions/SubjectBox" },
+            "actor": { "type": "string", "minLength": 1 },
+            "rationale": { "type": "string", "minLength": 1 }
+          }
+        }
+      ],
+      "description": "Optional v1.2 provenance of the subject measurement consumed by this audit. Mutually exclusive with the legacy native-envelope subjectBox; the legacy manual form keeps its original report shape. Approved-anchor mode carries only an anchor ID; manual mode carries a reviewed human box with actor and rationale. Ambiguous auto-selection and heuristic substitution are forbidden."
     }
   }
 }

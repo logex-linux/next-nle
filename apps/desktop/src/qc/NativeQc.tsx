@@ -1,70 +1,71 @@
-/** Native QC binds its verdict to the current Program paint, clip and subject box. */
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+/** Native QC binds its verdict to the current Program paint, clip and subject evidence. */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { parseI64Micros, type MgClip, type Project } from '@next-nle/contracts';
 import { getProgramPaintId, subscribeProgramFrame, type ProgramPinQuery } from '../bridge/native-render';
 import { Icon } from '../design-system/Icon';
 import { Button } from '../design-system/components';
 import { locateClip } from '../inspector/clip-model';
-import { canvasFor, previewVariant } from '../preview/composition';
+import { loadAuthoritativeVariantProject } from '../perception/variant-project';
+import { canvasFor } from '../preview/composition';
 import { app, playhead, useStore } from '../state/store';
 import { snapToFrame } from '../timeline/geometry';
 import { runNativeQc, type NativeQcResult } from './native-audit';
 import { buildReceipt, RECEIPT_LABEL } from './receipt';
 import { freezeRevisionLog, type RevisionEntry } from './revision-log';
+import { SubjectEvidenceFields, type SubjectEvidenceSelection } from './SubjectEvidenceFields';
 
 type Phase = 'idle' | 'running' | 'done' | 'error';
 
-interface Box {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-const BOX_FIELDS: { key: keyof Box; label: string }[] = [
-  { key: 'x', label: '主体 X' },
-  { key: 'y', label: '主体 Y' },
-  { key: 'width', label: '主体宽' },
-  { key: 'height', label: '主体高' },
-];
-
-const DEFAULT_BOX: Box = { x: 0.3, y: 0.2, width: 0.4, height: 0.6 };
-
-function clamp01(v: number): number {
-  if (!Number.isFinite(v)) return 0;
-  return Math.min(1, Math.max(0, v));
-}
-
-/** Parse one normalized field; empty or malformed text is `null`. */
-function parseField(text: string): number | null {
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-  const n = Number(trimmed);
-  return Number.isFinite(n) ? clamp01(n) : null;
-}
-
-function boxError(box: Box): string | null {
-  if (box.width <= 0 || box.height <= 0) return '主体框宽高必须大于 0';
-  if (box.x + box.width > 1 || box.y + box.height > 1) return '主体框超出画面（归一化坐标 0–1）';
-  return null;
+/** The authoritative variant answer for one request key, or why there is none. */
+interface VariantSource {
+  reqKey: string;
+  project: Project | null;
+  error: string | null;
 }
 
 export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) {
   const aspect = useStore(app, (s) => s.aspect);
   const variantId = useStore(app, (s) => s.variantId);
   const micros = useStore(playhead, (p) => p.micros);
-  const { project: programProject, error: variantError } = useMemo(() => previewVariant(project, variantId, true), [project, variantId]);
-  const location = useMemo(() => locateClip(programProject, clip.id), [programProject, clip.id]);
+  /**
+   * The Program project this QC may prove anything about. The base Program is
+   * the caller's project; a variant exists only as the native evaluated answer
+   * for this exact `project.id:project.revision:variantId`. Until it arrives —
+   * or when it is rejected — `programProject` is null, so there is no query, no
+   * paint and no run; a late answer for an older key is never read.
+   */
+  const reqKey = `${project.id}:${project.revision}:${variantId}`;
+  const [variantSource, setVariantSource] = useState<VariantSource | null>(null);
+  useEffect(() => {
+    if (variantId === null) return;
+    const controller = new AbortController();
+    setVariantSource(null);
+    void loadAuthoritativeVariantProject({ project, variantId, signal: controller.signal }).then(
+      (evaluated) => {
+        if (!controller.signal.aborted) setVariantSource({ reqKey, project: evaluated, error: null });
+      },
+      (e: unknown) => {
+        if (!controller.signal.aborted) setVariantSource({ reqKey, project: null, error: (e as Error)?.message ?? String(e) });
+      },
+    );
+    return () => controller.abort();
+  }, [project, variantId, reqKey]);
+  const authoritative = variantSource?.reqKey === reqKey ? variantSource : null;
+  const variantPending = variantId !== null && authoritative === null;
+  const variantError = variantId === null ? null : authoritative?.error ?? null;
+  const programProject = variantId === null ? project : authoritative?.project ?? null;
+  const location = useMemo(() => (programProject ? locateClip(programProject, clip.id) : null), [programProject, clip.id]);
   const programClip = location?.track.muted ? null : location?.clip;
   const query = useMemo<ProgramPinQuery | null>(() => {
+    if (!programProject || variantError || variantPending) return null;
     try {
       const frameMicros = snapToFrame(micros, programProject.timebase.fps);
-      if (variantError || !Number.isSafeInteger(frameMicros)) return null;
+      if (!Number.isSafeInteger(frameMicros)) return null;
       return { projectId: programProject.id, revision: programProject.revision, canvasId: canvasFor(programProject, aspect).id, variantId, timeMicros: String(frameMicros) };
     } catch {
       return null;
     }
-  }, [programProject, variantError, variantId, micros, aspect]);
+  }, [programProject, variantError, variantPending, variantId, micros, aspect]);
   const readPaintId = () => query && getProgramPaintId(query);
   const paintId = useSyncExternalStore(subscribeProgramFrame, readPaintId, () => null);
   const clipInRange = useMemo(() => {
@@ -78,7 +79,6 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
     }
   }, [query, programClip]);
 
-  const [text, setText] = useState<Record<keyof Box, string>>({ x: '0.3', y: '0.2', width: '0.4', height: '0.6' });
   const [runPhase, setPhase] = useState<Phase>('idle');
   const [runProgress, setJobPhase] = useState<string>('');
   const [result, setResult] = useState<NativeQcResult | null>(null);
@@ -90,34 +90,24 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
   const [frozenRevisions, setFrozenRevisions] = useState<readonly RevisionEntry[]>([]);
   const [runKey, setRunKey] = useState<string | null>(null);
   const activeRun = useRef<AbortController | null>(null);
+  /** What the subject fields reported for one exact context; an older report is never kept as current. */
+  const [subjectSelection, setSubjectSelection] = useState<SubjectEvidenceSelection | null>(null);
+  const onSubjectChange = useCallback((selection: SubjectEvidenceSelection) => setSubjectSelection(selection), []);
 
-  const box = useMemo<Box>(
-    () => ({
-      x: parseField(text.x) ?? DEFAULT_BOX.x,
-      y: parseField(text.y) ?? DEFAULT_BOX.y,
-      width: parseField(text.width) ?? DEFAULT_BOX.width,
-      height: parseField(text.height) ?? DEFAULT_BOX.height,
-    }),
-    [text],
-  );
-  const invalid = useMemo(
-    () => BOX_FIELDS.some((f) => parseField(text[f.key]) === null) || boxError(box) !== null,
-    [text, box],
-  );
-  const boxMessage = useMemo(
-    () => BOX_FIELDS.map((f) => (parseField(text[f.key]) === null ? `${f.label} 需要 0–1 的数值` : null)).find(Boolean) ?? boxError(box),
-    [text, box],
-  );
+  const contextKey = `${reqKey}:${query?.canvasId ?? ''}:${query?.timeMicros ?? ''}`;
+  /** Evidence and raw request are read only from the report that names exactly this key. */
+  const currentSubject = subjectSelection?.contextKey === contextKey ? subjectSelection : null;
+  const subjectValid = currentSubject !== null && currentSubject.evidence !== null;
 
-  const identity = JSON.stringify([query, paintId, clip.id, programClip?.type, programClip?.startMicros, programClip?.durationMicros, box, invalid]);
+  const identity = JSON.stringify([query, paintId, clip.id, programClip?.type, programClip?.startMicros, programClip?.durationMicros, currentSubject?.evidence, currentSubject?.request]);
   const current = runKey === identity && clipInRange;
   const phase = current ? runPhase : 'idle';
   const jobPhase = current ? runProgress : '';
   const settled = current && result !== null;
-  const canRun = phase !== 'running' && paintId !== null && !invalid && clipInRange;
+  const canRun = phase !== 'running' && paintId !== null && subjectValid && clipInRange;
 
   useLayoutEffect(() => {
-    // Discard the old key even if the user later returns to the same clip and box.
+    // Discard the old key even if the user later returns to the same clip and evidence.
     setRunKey(null);
     return () => {
       activeRun.current?.abort();
@@ -126,7 +116,8 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
   }, [identity, project]);
 
   const start = async () => {
-    if (!canRun || !query || programClip?.type !== 'mg' || paintId === null || activeRun.current) return;
+    const subjectEvidence = currentSubject?.evidence ?? null;
+    if (!canRun || !query || !programProject || programClip?.type !== 'mg' || paintId === null || activeRun.current || subjectEvidence === null) return;
     const controller = new AbortController();
     const stillCurrent = () => {
       const currentApp = app.get();
@@ -147,7 +138,7 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
         clip: programClip,
         paintId,
         signal: controller.signal,
-        subjectBox: box,
+        subjectEvidence,
         pollOnly,
         onProgress: (p) => {
           if (stillCurrent()) setJobPhase(p);
@@ -192,13 +183,17 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
                   ? '原生作业进行中，尚未取得结论。'
                   : phase === 'error'
                     ? `未取得原生结论：${error ?? '未知错误'}`
-                    : paintId === null
-                      ? '等待节目画面完成当前帧。'
-                      : settled
-                        ? `原生质检受阻${evidence?.code ? `（${evidence.code}）` : ''}。`
-                        : result
-                          ? '画面、片段或主体框已变化，需要重新运行原生质检。'
-                          : '尚无原生结论：请核对主体框后运行。'}
+                    : variantError
+                      ? `未取得权威变体工程：${variantError}`
+                      : variantPending
+                        ? '正在获取原生变体工程，暂不可运行。'
+                        : paintId === null
+                          ? '等待节目画面完成当前帧。'
+                          : settled
+                            ? `原生质检受阻${evidence?.code ? `（${evidence.code}）` : ''}。`
+                            : result
+                              ? '画面、片段或主体证据已变化，需要重新运行原生质检。'
+                              : '尚无原生结论：请选择主体证据后运行。'}
           </span>
         </div>
 
@@ -214,34 +209,15 @@ export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) 
           </span>
         </div>
 
-        <div role="group" aria-label="主体框（归一化 0–1）" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-          {BOX_FIELDS.map((f) => (
-            <label key={f.key} className="qc-metric" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ flex: '0 0 auto' }}>{f.label}</span>
-              <input
-                type="number"
-                inputMode="decimal"
-                min={0}
-                max={1}
-                step={0.01}
-                className="tnum"
-                aria-label={`${f.label}（归一化 0–1）`}
-                aria-invalid={parseField(text[f.key]) === null}
-                value={text[f.key]}
-                disabled={phase === 'running'}
-                onChange={(e) => setText((s) => ({ ...s, [f.key]: e.target.value }))}
-                style={{ width: '100%', minWidth: 0 }}
-              />
-            </label>
-          ))}
-        </div>
-
-        {boxMessage && (
-          <div className="insp-note is-error">
-            <Icon name="warning" size={12} />
-            <span>{boxMessage}</span>
-          </div>
-        )}
+        <SubjectEvidenceFields
+          project={programProject}
+          canvasId={query?.canvasId ?? null}
+          micros={query?.timeMicros ?? null}
+          variantId={variantId}
+          contextKey={contextKey}
+          disabled={phase === 'running'}
+          onChange={onSubjectChange}
+        />
         {!clipInRange && (
           <div className="insp-note is-error">
             <Icon name="warning" size={12} />

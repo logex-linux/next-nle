@@ -1,4 +1,5 @@
 use crate::common::{AspectRatio, I64Micros, Uuid};
+use crate::perception::PerceptionRect;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -16,6 +17,8 @@ pub struct QualityAudit {
     pub motion_windows: Vec<MotionWindow>,
     pub contact_sheets: Vec<ContactSheet>,
     pub final_freeze_frame: ArtifactFrame,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject_evidence: Option<SubjectEvidence>,
     pub checks: Vec<QualityCheck>,
 }
 
@@ -161,5 +164,36 @@ pub struct QualityCheck {
     pub status: QualityCheckStatus,
     pub message: String,
     pub evidence_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject_evidence: Option<SubjectEvidenceClass>,
+}
+
+/// Evidence class identified by a v1.2 quality check. Thresholds and severities are
+/// unchanged from earlier contract versions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubjectEvidenceClass {
+    ApprovedAnchor,
+    Manual,
+    Heuristic,
+    Missing,
+}
+
+/// Provenance of the subject measurement consumed by an audit. Mutually exclusive with the
+/// legacy native-envelope `subjectBox`; the legacy manual form keeps its original shape.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum SubjectEvidence {
+    ApprovedAnchor {
+        #[serde(rename = "anchorId")]
+        anchor_id: Uuid,
+    },
+    Manual {
+        #[serde(rename = "box")]
+        bounds: PerceptionRect,
+        actor: String,
+        rationale: String,
+    },
 }

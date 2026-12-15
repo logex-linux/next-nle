@@ -28,6 +28,7 @@ const DTO: Record<string, { required: string[]; optional?: string[]; envelope?: 
   project_save: { required: ['locator', 'expectedRevision'], optional: ['expectedContentHash'], envelope: ['expectedSessionId'] },
   get_snapshot: { required: [], optional: ['variantId', 'includeSessionId', 'pinRender'] },
   dispatch: { required: ['command'] },
+  dispatch_v12: { required: ['command'], envelope: ['expectedSessionId', 'contractVersion'] },
   dispatch_batch: { required: ['commandId', 'expectedRevision', 'commands'] },
   undo: { required: ['commandId', 'expectedRevision'] },
   redo: { required: ['commandId', 'expectedRevision'] },
@@ -180,7 +181,14 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
         pins.set(pin.snapshotToken, { pin, sessionId });
         return { ...response, renderPin: pin };
       }
-      case 'dispatch': {
+      case 'dispatch':
+      case 'dispatch_v12': {
+        if (command === 'dispatch_v12') {
+          const expected = envelope.expectedSessionId;
+          if (typeof expected !== 'string' || !expected) return reject('VALIDATION_FAILED', 'expectedSessionId is required', { path: '/expectedSessionId' });
+          if (expected !== sessionId) return reject('SESSION_CONFLICT', 'expected session id is not the active session', { expectedSessionId: expected });
+          if (envelope.contractVersion !== '1.2.0') return reject('VALIDATION_FAILED', 'contractVersion must be 1.2.0', { path: '/contractVersion' });
+        }
         const cmd = input.command as EditorCommand;
         const result = kernel!.applySync(cmd);
         const error = fromKernel(result);

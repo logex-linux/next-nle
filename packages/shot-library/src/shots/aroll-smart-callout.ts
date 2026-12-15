@@ -16,6 +16,7 @@ import {
   getPalette,
   group,
   HANDOFF_SCHEMA,
+  intersectRect,
   lerp,
   pathNode,
   PALETTE_SCHEMA,
@@ -31,9 +32,16 @@ import {
   type ShotModule,
 } from '@next-nle/motion-engine';
 import { revealLines, shadowDef, typeRamp, eyebrow } from '../design/kit';
-import { ALL_ORIENTATIONS, DEFAULT_HANDOFF, PLATE_COLORS_SCHEMA, RECT_SCHEMA, STANDARD_QUALITY, type LibraryShot } from '../types';
+import { ADAPTIVE_SCHEMA, ALL_ORIENTATIONS, DEFAULT_HANDOFF, PLATE_COLORS_SCHEMA, RECT_SCHEMA, STANDARD_QUALITY, type LibraryShot } from '../types';
 
 type Placement = 'auto' | 'left' | 'right' | 'top' | 'bottom';
+
+/** Bounded avoidance props derived from approved anchors (never authored by hand). */
+export interface AdaptiveCalloutProps {
+  avoidRect: { x: number; y: number; width: number; height: number };
+  anchorIds: string[];
+  inputHash: string;
+}
 
 export interface ArollSmartCalloutProps {
   eyebrow: string;
@@ -44,6 +52,8 @@ export interface ArollSmartCalloutProps {
   plateColors: string[];
   placement: Placement;
   palette: string;
+  /** Optional; absent keeps the shot's own free-space placement byte for byte. */
+  adaptive?: AdaptiveCalloutProps;
 }
 
 const CARD_BG = '#0E1117';
@@ -153,7 +163,29 @@ function render(ctx: ShotContext<ArollSmartCalloutProps>) {
     return { textW, labelBlock, detailBlock, height, eyebrowH, narrow };
   };
   const preferredWidth = Math.min(ctx.isLandscape ? 540 * u : 620 * u, ctx.safe.width * (ctx.isLandscape ? 0.36 : 0.9));
-  const L = placeCallout(ctx.safe, target, { preferredWidth, minWidth: 230 * u, measure: (w) => blocks(w).height }, 40 * u, p.placement);
+  // Approved-subject avoidance (M3): when bounded `adaptive` props are present the
+  // card is placed only inside the derived avoid rectangle intersected with the
+  // canvas safe area, so the approved subject can never be covered. Without the
+  // props the placement is exactly the shot's own free-space placement.
+  const adaptive = p.adaptive;
+  const avoidPx: Rect | null = adaptive
+    ? { x: adaptive.avoidRect.x * ctx.width, y: adaptive.avoidRect.y * ctx.height, width: adaptive.avoidRect.width * ctx.width, height: adaptive.avoidRect.height * ctx.height }
+    : null;
+  const adaptiveRegion = avoidPx ? intersectRect(ctx.safe, avoidPx) : null;
+  const placeSafe: Rect = adaptiveRegion && adaptiveRegion.width > 0 && adaptiveRegion.height > 0 ? adaptiveRegion : ctx.safe;
+  const L = placeCallout(placeSafe, target, { preferredWidth: Math.min(preferredWidth, placeSafe.width), minWidth: Math.min(230 * u, placeSafe.width), measure: (w) => blocks(w).height }, 40 * u, p.placement);
+  if (placeSafe !== ctx.safe) {
+    const w = Math.max(1, Math.min(L.card.width, placeSafe.width));
+    const h = Math.max(1, Math.min(L.card.height, placeSafe.height));
+    const x = Math.min(Math.max(L.card.x, placeSafe.x), placeSafe.x + placeSafe.width - w);
+    const y = Math.min(Math.max(L.card.y, placeSafe.y), placeSafe.y + placeSafe.height - h);
+    L.card = { x, y, width: w, height: h };
+    L.cardEdge =
+      L.side === 'right' ? { x: L.card.x, y: L.card.y + 40 }
+        : L.side === 'left' ? { x: L.card.x + L.card.width, y: L.card.y + 40 }
+          : L.side === 'bottom' ? { x: L.card.x + L.card.width / 2, y: L.card.y }
+            : { x: L.card.x + L.card.width / 2, y: L.card.y + L.card.height };
+  }
   const { textW, labelBlock, detailBlock, eyebrowH, narrow } = blocks(L.card.width);
   const cardBackdrop = compositeHex(CARD_BG, lightest, 0.88);
 
@@ -260,6 +292,7 @@ export const arollSmartCallout: LibraryShot<ArollSmartCalloutProps> = {
         label: { type: 'string', minLength: 1, maxLength: 36, title: 'Label' },
         detail: { type: 'string', maxLength: 80, default: '', title: 'Detail', 'x-control': 'textarea' },
         target: { ...RECT_SCHEMA, title: 'Subject box (normalized)' },
+        adaptive: { ...ADAPTIVE_SCHEMA },
         shape: { type: 'string', enum: ['spotlight', 'ring', 'bracket'], default: 'spotlight', title: 'Shape' },
         plateColors: { ...PLATE_COLORS_SCHEMA, default: [] },
         placement: { type: 'string', enum: ['auto', 'left', 'right', 'top', 'bottom'], default: 'auto', title: 'Placement' },

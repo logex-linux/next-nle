@@ -2658,6 +2658,65 @@
             },
             "title": "Subject box (normalized)"
           },
+          "adaptive": {
+            "type": "object",
+            "title": "Approved-subject avoidance (derived, read-only)",
+            "description": "Bounded avoid rectangle inside the safe area, derived from approved anchors only",
+            "additionalProperties": false,
+            "required": [
+              "avoidRect",
+              "anchorIds",
+              "inputHash"
+            ],
+            "properties": {
+              "avoidRect": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "properties": {
+                  "x": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "y": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "width": {
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 1
+                  },
+                  "height": {
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 1
+                  }
+                },
+                "title": "Avoid rect (normalized)"
+              },
+              "anchorIds": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "inputHash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          },
           "shape": {
             "type": "string",
             "enum": [

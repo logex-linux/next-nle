@@ -7,6 +7,7 @@
  * `nle://job-progress` events. The UI still mutates only via EditorCommand.
  */
 import { CONTRACT_VERSION, formatI64Micros, type CommandError, type EditorCommand, type Project } from '@next-nle/contracts';
+import { createPerceptionClient, type PerceptionClient } from '../perception/native-perception';
 import { clearProgramFrame } from './native-render';
 import {
   checkProxyReceipt,
@@ -37,6 +38,8 @@ type InvokeEnvelope = {
   expectedSessionId?: string;
   expectedSourceHash?: string;
   snapshotToken?: string;
+  /** v1.2 surface selector; only the M3 perception commands use it. */
+  contractVersion?: string;
 };
 
 /** Native transport with a strict input DTO and command-specific envelope fields. */
@@ -121,6 +124,23 @@ function protocolError(message: string): NativeError {
   return /command .+ not found/i.test(message)
     ? { code: 'UNSUPPORTED', message, data: { nativeCode: 'COMMAND_NOT_FOUND' } }
     : { code: 'INTERNAL', message, data: { nativeCode: 'PROTOCOL' } };
+}
+
+/** v1.2 command bodies (including nested transactions) use the explicit 1.2.0 native lane. */
+function requiresV12Command(body: EditorCommand['body']): boolean {
+  switch (body.type) {
+    case 'perception.runs.record':
+    case 'anchors.propose':
+    case 'anchors.review':
+    case 'anchors.override':
+    case 'cue.accept_suggestion':
+    case 'variants.rebase':
+      return true;
+    case 'transaction.apply':
+      return Array.isArray(body.commands) && body.commands.some(requiresV12Command);
+    default:
+      return false;
+  }
 }
 
 /** Maps a native rejection onto the contract `CommandError`; non-contract codes keep their name in `data.nativeCode`. */
@@ -270,6 +290,15 @@ export class TauriNativeBridge implements EditorBridge {
     return this.sessionId;
   }
 
+  /**
+   * The narrow, read-only M3 perception surface. It only ever sends the four
+   * documented v1.2 commands with a session-confined, versioned envelope; every
+   * mutation still travels as an `EditorCommand` through `apply`.
+   */
+  perception(): PerceptionClient {
+    return createPerceptionClient({ invoke: this.invoke, sessionId: () => this.sessionId, projectId: () => this.projectId ?? '' });
+  }
+
   fileInfo(): ProjectFileInfo | null {
     return this.file;
   }
@@ -399,8 +428,23 @@ export class TauriNativeBridge implements EditorBridge {
     this.inFlight.add(command.commandId);
     try {
       const { body } = command;
+      if (body.type === 'perception.runs.record') {
+        // The v1.2 admitted-run lane is the only surface that accepts this body:
+        // it is session-confined, explicitly versioned, and answers with the
+        // authoritative snapshot itself, so no second read is issued here.
+        if (!this.sessionId) throw { code: 'SESSION_CONFLICT', message: '没有活动的原生会话，无法记录感知运行', data: {} };
+        const snapshot = await this.call<Snapshot>('perception_runs_record', { command }, { expectedSessionId: this.sessionId, contractVersion: '1.2.0' });
+        this.applied += 1;
+        this.setStatus({ state: 'connected', revision: snapshot.revision });
+        return { ok: true, revision: snapshot.revision, project: snapshot.project };
+      }
       if (body.type === 'history.undo' || body.type === 'history.redo') {
         await this.call(body.type === 'history.undo' ? 'undo' : 'redo', { commandId: command.commandId, expectedRevision: command.expectedRevision });
+      } else if (requiresV12Command(body)) {
+        // v1.2 bodies are refused on the legacy 1.1 surface; route them through the
+        // session-confined, explicitly versioned `core.command.apply` wrapper.
+        if (!this.sessionId) throw { code: 'SESSION_CONFLICT', message: '没有活动的原生会话，无法提交 v1.2 命令', data: {} };
+        await this.call('dispatch_v12', { command }, { expectedSessionId: this.sessionId, contractVersion: '1.2.0' });
       } else {
         await this.call('dispatch', { command });
       }

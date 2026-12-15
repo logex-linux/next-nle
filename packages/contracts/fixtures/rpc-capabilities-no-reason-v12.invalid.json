@@ -1,0 +1,28 @@
+{
+  "contractVersion": "1.2.0",
+  "capabilities": [
+    {
+      "backend": "rgba-edge-saliency-v1",
+      "available": true,
+      "determinism": "deterministic",
+      "platform": "macos-arm64"
+    },
+    {
+      "backend": "apple-vision",
+      "available": false,
+      "determinism": "unverified",
+      "platform": "macos-arm64",
+      "fallback": {
+        "backend": "rgba-edge-saliency-v1",
+        "reason": "Fall back to the deterministic Rust analysis backend."
+      }
+    },
+    {
+      "backend": "coreml",
+      "available": false,
+      "reason": "CoreML model bytes and binding are not shipped in Sprint 1.",
+      "determinism": "unverified",
+      "platform": "macos-arm64"
+    }
+  ]
+}

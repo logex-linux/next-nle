@@ -2,7 +2,7 @@
 use crate::{EditError, Result};
 use serde_json::Value;
 
-fn tokens(path: &str) -> Result<Vec<String>> {
+pub(crate) fn tokens(path: &str) -> Result<Vec<String>> {
     if path.is_empty() {
         return Ok(Vec::new());
     }
@@ -49,6 +49,10 @@ fn index(token: &str, len: usize, append: bool, path: &str) -> Result<usize> {
         return Err(error(path, "array index out of bounds"));
     }
     Ok(i)
+}
+/// Read-only array index used by stable-identity resolution: no append form.
+pub(crate) fn index_of(token: &str, len: usize) -> Result<usize> {
+    index(token, len, false, "")
 }
 fn parent<'a>(value: &'a mut Value, parts: &[String], path: &str) -> Result<&'a mut Value> {
     let mut cursor = value;

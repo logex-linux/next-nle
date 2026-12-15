@@ -17,7 +17,7 @@ import { MockBridge } from '../bridge/mock-bridge';
 import { TauriNativeBridge, nativeCode, type Invoke, type Listen } from '../bridge/tauri-bridge';
 import type { ApplyResult, EditorBridge, ExportOptions, ExportPreset, ExportProfile, Job, ProjectTarget } from '../bridge/types';
 import { buildDemoProject, buildEmptyProject, buildStressProject } from '../mock/demo-project';
-import { canvasFor, nativeVariantAvailable, previewVariant, projectDuration } from '../preview/composition';
+import { canvasFor, nativeVariantAvailable, projectDuration } from '../preview/composition';
 import { readNativeEnv } from '../shell/native-env';
 import { snapToFrame } from '../timeline/geometry';
 import { ACTIVE_STAGES, newTask, planReconnect, runImport, verifyAssets, type AssetTask } from './asset-pipeline';
@@ -334,7 +334,7 @@ export const EXPORT_PRESETS: Record<Aspect, ExportPreset> = {
 };
 
 /** Queue an export through the bridge; limits and failures are the backend's, shown verbatim. */
-export function startExport(aspect: Aspect = app.get().aspect, profile: ExportProfile = app.get().exportProfile): Job | null {
+export async function startExport(aspect: Aspect = app.get().aspect, profile: ExportProfile = app.get().exportProfile): Promise<Job | null> {
   const b = getBridge();
   const project = app.get().project;
   if (!project) return null;
@@ -345,15 +345,30 @@ export function startExport(aspect: Aspect = app.get().aspect, profile: ExportPr
   const options: ExportOptions = { profile };
   if (b.kind === 'tauri') {
     const { variantId } = app.get();
-    const view = previewVariant(project, variantId, true);
-    const canvas = canvasFor(view.project, aspect);
-    const micros = snapToFrame(playhead.get().micros, view.project.timebase.fps);
-    const pin = !view.error && getProgramPin({ projectId: project.id, revision: project.revision, canvasId: canvas.id, variantId, timeMicros: formatI64Micros(BigInt(micros)) });
+    let programProject = project;
+    if (variantId !== null) {
+      // A native export consumes the authoritative evaluated snapshot, never a local patch.
+      try {
+        const { loadAuthoritativeVariantProject } = await import('../perception/variant-project');
+        programProject = await loadAuthoritativeVariantProject({ project, variantId });
+      } catch (e) {
+        notify('error', `未取得权威变体工程，无法导出：${(e as Error)?.message ?? String(e)}`);
+        return null;
+      }
+      const latest = app.get();
+      if (!latest.project || latest.project.id !== project.id || latest.project.revision !== project.revision || latest.variantId !== variantId) {
+        notify('error', '工程或变体在获取权威快照期间变化，导出已取消');
+        return null;
+      }
+    }
+    const canvas = canvasFor(programProject, aspect);
+    const micros = snapToFrame(playhead.get().micros, programProject.timebase.fps);
+    const pin = getProgramPin({ projectId: project.id, revision: project.revision, canvasId: canvas.id, variantId, timeMicros: formatI64Micros(BigInt(micros)) });
     if (!pin) {
       notify('error', '当前 Program 帧尚未就绪，无法导出');
       return null;
     }
-    options.program = { pin, durationMicros: projectDuration(view.project) };
+    options.program = { pin, durationMicros: projectDuration(programProject) };
   }
   const job = b.startExport(EXPORT_PRESETS[aspect], options);
   app.set((s) => ({ ...s, jobs: [job, ...s.jobs.filter((j) => j.id !== job.id)], leftTab: 'jobs' }));

@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { CONTRACT_VERSION } from '@next-nle/contracts';
+import { CONTRACT_VERSION, MIN_COMPATIBLE_CONTRACT_VERSION } from '@next-nle/contracts';
 
 describe('desktop shell baseline', () => {
   it('loads the shared contract version', () => {
-    assert.equal(CONTRACT_VERSION, '1.1.0');
+    // M3 Sprint 1 (SYNC-M3-C01) raised the shared contract from 1.1.0 to 1.2.0.
+    // The desktop lane targets the required bump; it is not disabled or relaxed.
+    assert.equal(CONTRACT_VERSION, '1.2.0');
+    assert.equal(MIN_COMPATIBLE_CONTRACT_VERSION, '1.0.0');
   });
 });

@@ -1,11 +1,14 @@
 /** Program monitor: proxy footage plate, MG layers (shared render entry), captions, guides and transport. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Project } from '@next-nle/contracts';
+import { formatI64Micros, type Project, type VariantSelection } from '@next-nle/contracts';
 import { safeRect, type Orientation } from '@next-nle/motion-engine';
 import { IconButton } from '../design-system/components';
+import { AnchorOverlay } from '../perception/AnchorOverlay';
+import { loadAuthoritativeVariantProject } from '../perception/variant-project';
+import { overlayAnchorViews } from '../perception/view';
 import { app, persistUi, playhead, useStore } from '../state/store';
 import { frameAt, frameStart, snapToFrame, timecode } from '../timeline/geometry';
-import { compose, previewVariant, projectDuration } from './composition';
+import { canvasFor, compose, previewVariant, projectDuration } from './composition';
 import { MotionFrame } from './MotionFrame';
 import { NativeProgramFrame, type NativeProgramStatus } from './NativeProgramFrame';
 import { TransitionStrip } from './TransitionStrip';
@@ -106,7 +109,49 @@ export function PreviewPanel() {
   const [nativeStatus, setNativeStatus] = useState<NativeProgramStatus | null>(null);
   const onError = useCallback((m: string | null) => setRenderError(m), []);
   const onNativeStatus = useCallback((s: NativeProgramStatus) => setNativeStatus(s), []);
-  const { project, error: variantError } = useMemo(() => (rawProject ? previewVariant(rawProject, variantId, native) : { project: null, error: null }), [rawProject, variantId, native]);
+  /** Native Program variants are only the authoritative evaluated snapshot, never a local patch. */
+  const variantReqKey = rawProject ? `${rawProject.id}:${rawProject.revision}:${variantId}` : '';
+  const [variantSource, setVariantSource] = useState<{ reqKey: string; project: Project | null; error: string | null } | null>(null);
+  useEffect(() => {
+    if (!native || !rawProject || variantId === null) {
+      setVariantSource(null);
+      return;
+    }
+    const controller = new AbortController();
+    setVariantSource(null);
+    void loadAuthoritativeVariantProject({ project: rawProject, variantId, signal: controller.signal }).then(
+      (evaluated) => {
+        if (!controller.signal.aborted) setVariantSource({ reqKey: variantReqKey, project: evaluated, error: null });
+      },
+      (e: unknown) => {
+        if (!controller.signal.aborted) setVariantSource({ reqKey: variantReqKey, project: null, error: (e as Error)?.message ?? String(e) });
+      },
+    );
+    return () => controller.abort();
+  }, [native, rawProject, variantId, variantReqKey]);
+  const nativeVariant = variantSource?.reqKey === variantReqKey ? variantSource : null;
+  const variantPending = native && variantId !== null && nativeVariant === null;
+  const localPreview = useMemo(() => (rawProject && !native ? previewVariant(rawProject, variantId, false) : null), [rawProject, native, variantId]);
+  const project = native ? (variantId === null ? rawProject : nativeVariant?.project ?? null) : localPreview?.project ?? null;
+  const variantError = native ? (variantId === null ? null : nativeVariant?.error ?? null) : localPreview?.error ?? null;
+  const programSelection = useMemo<VariantSelection>(() => (variantId ? { kind: 'single', variantId } : { kind: 'base' }), [variantId]);
+  /** Display-only anchor overlay: sourced anchors on this exact canvas/selection/frame. */
+  const anchorViews = useMemo(() => {
+    if (!rawProject) return [];
+    try {
+      const snapped = snapToFrame(micros, rawProject.timebase.fps);
+      if (!Number.isSafeInteger(snapped) || snapped < 0) return [];
+      const overlayProject = project ?? rawProject;
+      const canvas = canvasFor(overlayProject, aspect);
+      return overlayAnchorViews(rawProject, {
+        micros: formatI64Micros(BigInt(snapped)),
+        canvasId: canvas.id,
+        selection: programSelection,
+      });
+    } catch {
+      return [];
+    }
+  }, [rawProject, project, micros, aspect, programSelection]);
   usePlayback(rawProject);
 
   useEffect(() => {
@@ -120,7 +165,17 @@ export function PreviewPanel() {
     return () => ro.disconnect();
   }, []);
 
-  if (!project) return <section className="viewer" aria-label="Preview" />;
+  if (!project) {
+    return (
+      <section className="viewer" aria-label="Preview">
+        {variantError !== null ? (
+          <p className="insp-note is-error">未取得权威变体工程：{variantError}</p>
+        ) : variantPending ? (
+          <p className="insp-note">正在获取原生权威变体工程…</p>
+        ) : null}
+      </section>
+    );
+  }
   const fps = project.timebase.fps;
   const frameMicros = snapToFrame(micros, fps);
   const comp = compose(project, frameMicros, aspect as Orientation, drafts);
@@ -165,7 +220,7 @@ export function PreviewPanel() {
         />
       </div>
       <div ref={stageRef} className="viewer-stage">
-        <div className="frame" style={{ width: fw, height: fh }} data-preview-source={native ? 'native' : 'browser'}>
+        <div className="frame" style={{ width: fw, height: fh }} data-preview-source={native ? 'native' : 'browser'} data-anchor-overlay-count={anchorViews.length}>
           {native ? (
             !variantError && <NativeProgramFrame projectId={project.id} revision={project.revision} canvasId={comp.canvas.id} variantId={variantId} timeMicros={frameMicros} onStatus={onNativeStatus} />
           ) : (
@@ -207,6 +262,7 @@ export function PreviewPanel() {
               )}
             </>
           )}
+          <AnchorOverlay views={anchorViews} />
         </div>
       </div>
       {view.transition && !native && <TransitionStrip />}

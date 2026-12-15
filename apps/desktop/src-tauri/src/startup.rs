@@ -169,7 +169,11 @@ pub fn bootstrap(
             &hash[20..32]
         )
         .into();
-        project["schemaVersion"] = "1.1.0".into();
+        // New native projects declare the highest supported contract surface so
+        // they can carry v1.2 members later. This never rewrites an existing
+        // saved project: `existing_project` below only checks the file, so an
+        // opened v1.1.0 document keeps its own `schemaVersion` untouched.
+        project["schemaVersion"] = "1.2.0".into();
         project["name"] = "默认工程".into();
         let date = std::process::Command::new("/bin/date")
             .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])

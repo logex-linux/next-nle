@@ -413,11 +413,34 @@ impl RenderEngine {
             &json!({"algorithm":1,"sources":source_hashes,"frame":frame.hash(),"timeMicros":time_us.to_string()}),
         )?);
         let path = self.root.output(&format!(".analysis/{key}.frame.json"))?;
-        if path.exists() {
-            return Ok(serde_json::from_slice(&std::fs::read(path)?)?);
+        if path.try_exists()? {
+            // The payload file is content addressed by the immutable input; its checksum
+            // sidecar makes a tampered or truncated measurement corruption, not a measurement.
+            let sidecar = path.with_extension("json.sha256");
+            if sidecar.try_exists()? {
+                return cache::read_receipt(&path);
+            }
+            // Pre-sidecar (M2) caches remain readable: recompute the deterministic measurement
+            // and adopt the legacy bytes only when they match, then establish the sidecar.
+            let bytes = std::fs::read(&path)?;
+            let legacy: Value = serde_json::from_slice(&bytes).map_err(|_| {
+                MediaError::new("CACHE_CORRUPT", "invalid legacy analysis cache receipt")
+            })?;
+            let fresh = analyze_frame(&frame);
+            if legacy != fresh {
+                return Err(MediaError::new(
+                    "CACHE_CORRUPT",
+                    "legacy analysis cache does not match the recomputed measurement",
+                ));
+            }
+            let checksum = format!("sha256:{}", crate::digest(&bytes));
+            cache::atomic_write(&sidecar, checksum.as_bytes())?;
+            return Ok(fresh);
         }
         let result = analyze_frame(&frame);
-        cache::atomic_write(&path, &serde_json::to_vec(&result)?)?;
+        if let Some(winner) = cache::publish_receipt(&path, &result)? {
+            return Ok(winner);
+        }
         Ok(result)
     }
     pub fn analyze_audio(

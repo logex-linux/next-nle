@@ -10,9 +10,9 @@
     "Uuid": { "type": "string", "format": "uuid" },
     "I64Micros": {
       "type": "string",
-      "pattern": "^-?(0|[1-9][0-9]*)$",
+      "pattern": "^((0|[1-9][0-9]*)|-[1-9][0-9]*)$",
       "maxLength": 20,
-      "description": "Signed 64-bit integer microseconds encoded as a base-10 decimal string."
+      "description": "Signed 64-bit integer microseconds encoded as a canonical base-10 decimal string. A leading plus, leading zeroes and negative zero are rejected."
     },
     "Rational": {
       "type": "object",
@@ -62,7 +62,9 @@
     },
     "JsonPointer": {
       "type": "string",
-      "pattern": "^(/.*)?$"
+      "pattern": "^(/.*)?$",
+      "not": { "pattern": "^/(perceptionRuns|perceptionReviewEvents)(?:/|$)" },
+      "$comment": "Prefix denial for immutable perception truth: no JSON Patch path or from may address /perceptionRuns or /perceptionReviewEvents (or their children). Unrelated paths, near-miss names such as /perceptionRunsX and the document root remain allowed. The denial uses not+pattern so the pattern stays inside the look-around-free vocabulary the Rust validator can compile."
     },
     "JsonPatchOperation": {
       "type": "object",
@@ -131,20 +133,27 @@
         "label": { "type": "string", "minLength": 1 },
         "startMicros": { "$ref": "#/definitions/I64Micros" },
         "endMicros": { "$ref": "#/definitions/I64Micros" },
-        "bbox": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["x", "y", "width", "height"],
-          "properties": {
-            "x": { "type": "number", "minimum": 0, "maximum": 1 },
-            "y": { "type": "number", "minimum": 0, "maximum": 1 },
-            "width": { "type": "number", "minimum": 0, "maximum": 1 },
-            "height": { "type": "number", "minimum": 0, "maximum": 1 }
-          }
-        },
+        "bbox": { "$ref": "#/definitions/NormalizedRect" },
         "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-        "metadata": { "type": "object" }
-      }
+        "metadata": { "type": "object" },
+        "source": { "$ref": "#/definitions/AnchorSource" },
+        "review": { "$ref": "#/definitions/AnchorReview" }
+      },
+      "if": { "required": ["source"] },
+      "then": {
+        "required": ["review"],
+        "properties": { "bbox": { "$ref": "#/definitions/PerceptionRect" } },
+        "allOf": [
+          {
+            "if": {
+              "required": ["source"],
+              "properties": { "kind": { "const": "subject" } }
+            },
+            "then": { "required": ["bbox"] }
+          }
+        ]
+      },
+      "description": "A sourced anchor carries both source and review, uses perception rectangle rules for its bbox, and a sourced subject requires a bbox. Legacy unsourced anchors keep their original bbox semantics."
     },
     "CueToSfx": {
       "type": "object",
@@ -156,8 +165,12 @@
         "atMicros": { "$ref": "#/definitions/I64Micros" },
         "sfxAssetId": { "$ref": "#/definitions/Uuid" },
         "gainDb": { "type": "number" },
-        "reason": { "type": "string" }
-      }
+        "reason": { "type": "string" },
+        "source": { "$ref": "#/definitions/CueSource" },
+        "approval": { "$ref": "#/definitions/CueApproval" }
+      },
+      "if": { "required": ["source"] },
+      "then": { "required": ["approval"] }
     },
     "VariantOverlay": {
       "type": "object",
@@ -171,6 +184,331 @@
         "overrides": {
           "type": "array",
           "items": { "$ref": "#/definitions/JsonPatchOperation" }
+        }
+      }
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "PerceptionPlatform": {
+      "enum": ["macos-arm64", "macos-x64", "linux-x64", "web"]
+    },
+    "PerceptionBackend": {
+      "enum": ["rgba-edge-saliency-v1", "apple-vision", "coreml"]
+    },
+    "PerceptionComputeUnit": {
+      "enum": ["cpu", "gpu", "ane", "cpu+gpu", "unknown"]
+    },
+    "PerceptionEnvironment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["osVersion", "osBuild", "hardware", "computeUnit"],
+      "properties": {
+        "osVersion": { "type": "string", "minLength": 1 },
+        "osBuild": { "type": "string", "minLength": 1 },
+        "sdk": { "type": "string" },
+        "hardware": { "type": "string", "minLength": 1 },
+        "computeUnit": { "$ref": "#/definitions/PerceptionComputeUnit" }
+      }
+    },
+    "PerceptionProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "environment"],
+      "properties": {
+        "platform": { "$ref": "#/definitions/PerceptionPlatform" },
+        "environment": { "$ref": "#/definitions/PerceptionEnvironment" }
+      }
+    },
+    "PerceptionTrial": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trialId", "processId", "payloadHash"],
+      "properties": {
+        "trialId": { "type": "string", "minLength": 1 },
+        "processId": { "type": "string", "minLength": 1 },
+        "payloadHash": { "$ref": "#/definitions/Sha256" }
+      }
+    },
+    "PerceptionCacheHit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["payloadHash", "matched"],
+      "properties": {
+        "payloadHash": { "$ref": "#/definitions/Sha256" },
+        "matched": { "type": "boolean" }
+      }
+    },
+    "PerceptionDeterminism": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "trials"],
+      "properties": {
+        "status": { "enum": ["deterministic", "non_deterministic", "unverified"] },
+        "trials": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/PerceptionTrial" }
+        },
+        "cacheHit": { "$ref": "#/definitions/PerceptionCacheHit" }
+      },
+      "if": { "properties": { "status": { "const": "deterministic" } }, "required": ["status"] },
+      "then": {
+        "required": ["cacheHit"],
+        "properties": {
+          "trials": { "minItems": 3 },
+          "cacheHit": { "properties": { "matched": { "const": true } } }
+        }
+      }
+    },
+    "VariantSelection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": { "const": "base" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "variantId"],
+          "properties": {
+            "kind": { "const": "single" },
+            "variantId": { "$ref": "#/definitions/Uuid" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "variantIds"],
+          "properties": {
+            "kind": { "const": "matrix" },
+            "variantIds": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/definitions/Uuid" }
+            }
+          }
+        }
+      ]
+    },
+    "PerceptionRect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+      }
+    },
+    "PerceptionObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["observationId", "kind", "label", "startMicros", "endMicros", "confidence", "classification"],
+      "properties": {
+        "observationId": { "$ref": "#/definitions/Uuid" },
+        "kind": { "enum": ["subject", "object", "action", "beat", "transcript", "scene"] },
+        "label": { "type": "string", "minLength": 1 },
+        "startMicros": { "$ref": "#/definitions/I64Micros" },
+        "endMicros": { "$ref": "#/definitions/I64Micros" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "bbox": { "$ref": "#/definitions/PerceptionRect" },
+        "classification": { "enum": ["semantic", "saliency"] }
+      }
+    },
+    "PerceptionRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "projectId", "backend", "algorithmId", "algorithmVersion", "backendFingerprint", "inputFingerprint", "sourceRevision", "canvasId", "analysisMicros", "selection", "provenance", "determinism", "observations"],
+      "properties": {
+        "id": { "$ref": "#/definitions/Uuid" },
+        "projectId": { "$ref": "#/definitions/Uuid" },
+        "backend": { "$ref": "#/definitions/PerceptionBackend" },
+        "algorithmId": { "type": "string", "minLength": 1 },
+        "algorithmVersion": { "type": "string", "minLength": 1 },
+        "modelId": { "type": "string", "minLength": 1 },
+        "modelVersion": { "type": "string", "minLength": 1 },
+        "modelFingerprint": { "$ref": "#/definitions/Sha256" },
+        "backendFingerprint": { "$ref": "#/definitions/Sha256" },
+        "inputFingerprint": { "$ref": "#/definitions/Sha256" },
+        "sourceRevision": { "type": "integer", "minimum": 0 },
+        "canvasId": { "$ref": "#/definitions/Uuid" },
+        "analysisMicros": { "$ref": "#/definitions/I64Micros" },
+        "windowTimesMicros": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/I64Micros" },
+          "description": "Optional ordered contiguous frame times measured by a multi-frame Apple Vision run; absent for single-frame runs."
+        },
+        "selection": { "$ref": "#/definitions/VariantSelection" },
+        "provenance": { "$ref": "#/definitions/PerceptionProvenance" },
+        "determinism": { "$ref": "#/definitions/PerceptionDeterminism" },
+        "observations": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/PerceptionObservation" }
+        }
+      }
+    },
+    "PerceptionAnchorField": {
+      "enum": ["label", "startMicros", "endMicros", "bbox"]
+    },
+    "AnchorReviewStatus": {
+      "enum": ["proposed", "approved", "rejected"]
+    },
+    "AnchorSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "observationId"],
+      "properties": {
+        "runId": { "$ref": "#/definitions/Uuid" },
+        "observationId": { "$ref": "#/definitions/Uuid" }
+      }
+    },
+    "AnchorReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "actor"],
+      "properties": {
+        "status": { "$ref": "#/definitions/AnchorReviewStatus" },
+        "actor": { "type": "string", "minLength": 1 },
+        "overriddenFields": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/PerceptionAnchorField" }
+        }
+      }
+    },
+    "CueSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "observationId", "anchorId", "suggestionId", "canvasId", "selection", "suggestionHash", "confidence"],
+      "properties": {
+        "runId": { "$ref": "#/definitions/Uuid" },
+        "observationId": { "$ref": "#/definitions/Uuid" },
+        "anchorId": { "$ref": "#/definitions/Uuid" },
+        "suggestionId": { "$ref": "#/definitions/Uuid" },
+        "canvasId": { "$ref": "#/definitions/Uuid" },
+        "selection": { "$ref": "#/definitions/VariantSelection" },
+        "suggestionHash": { "$ref": "#/definitions/Sha256" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "CueApproval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor", "approvedRevision"],
+      "properties": {
+        "actor": { "type": "string", "minLength": 1 },
+        "approvedRevision": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "CueSfxSuggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["suggestionId", "projectId", "sourceRevision", "runId", "observationId", "anchorId", "cueId", "atMicros", "sfxAssetId", "gainDb", "reason", "confidence", "canvasId", "selection", "suggestionHash"],
+      "properties": {
+        "suggestionId": { "$ref": "#/definitions/Uuid" },
+        "projectId": { "$ref": "#/definitions/Uuid" },
+        "sourceRevision": { "type": "integer", "minimum": 0 },
+        "runId": { "$ref": "#/definitions/Uuid" },
+        "observationId": { "$ref": "#/definitions/Uuid" },
+        "anchorId": { "$ref": "#/definitions/Uuid" },
+        "cueId": { "type": "string", "minLength": 1 },
+        "atMicros": { "$ref": "#/definitions/I64Micros" },
+        "sfxAssetId": { "$ref": "#/definitions/Uuid" },
+        "gainDb": { "type": "number", "minimum": -60, "maximum": 12 },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Sprint 1 uses the fixed algorithm id approved-anchor-audio-v1."
+        },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "canvasId": { "$ref": "#/definitions/Uuid" },
+        "selection": { "$ref": "#/definitions/VariantSelection" },
+        "suggestionHash": { "$ref": "#/definitions/Sha256" }
+      }
+    },
+    "AnchorOverrideOperation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "path", "value"],
+          "properties": {
+            "op": { "const": "replace" },
+            "path": { "const": "/label" },
+            "value": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "path", "value"],
+          "properties": {
+            "op": { "const": "replace" },
+            "path": { "const": "/startMicros" },
+            "value": { "$ref": "#/definitions/I64Micros" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "path", "value"],
+          "properties": {
+            "op": { "const": "replace" },
+            "path": { "const": "/endMicros" },
+            "value": { "$ref": "#/definitions/I64Micros" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "path", "value"],
+          "properties": {
+            "op": { "const": "replace" },
+            "path": { "const": "/bbox" },
+            "value": { "$ref": "#/definitions/PerceptionRect" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "path", "value"],
+          "properties": {
+            "op": { "const": "add" },
+            "path": { "const": "/bbox" },
+            "value": { "$ref": "#/definitions/PerceptionRect" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "path"],
+          "properties": {
+            "op": { "const": "remove" },
+            "path": { "const": "/bbox" }
+          }
+        }
+      ],
+      "description": "Typed anchor override patch: only label, startMicros, endMicros and bbox are writable; confidence, source identity, observation kind and run data never change."
+    },
+    "AnchorOverridePatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operations"],
+      "properties": {
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/AnchorOverrideOperation" }
         }
       }
     },
@@ -336,6 +674,80 @@
               "type": "array",
               "minItems": 1,
               "items": { "$ref": "#/definitions/CommandBody" }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "run"],
+          "properties": {
+            "type": { "const": "perception.runs.record" },
+            "run": { "$ref": "#/definitions/PerceptionRun" },
+            "runHandle": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Opaque admitted-run reference checked by the bridge before emitting this command. Never persisted; core does not trust it."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "runId", "observationId", "actor"],
+          "properties": {
+            "type": { "const": "anchors.propose" },
+            "runId": { "$ref": "#/definitions/Uuid" },
+            "observationId": { "$ref": "#/definitions/Uuid" },
+            "actor": { "type": "string", "minLength": 1 },
+            "anchorId": { "$ref": "#/definitions/Uuid" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "anchorId", "actor", "status"],
+          "properties": {
+            "type": { "const": "anchors.review" },
+            "anchorId": { "$ref": "#/definitions/Uuid" },
+            "actor": { "type": "string", "minLength": 1 },
+            "status": { "enum": ["approved", "rejected"] },
+            "rationale": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "anchorId", "actor", "patch"],
+          "properties": {
+            "type": { "const": "anchors.override" },
+            "anchorId": { "$ref": "#/definitions/Uuid" },
+            "actor": { "type": "string", "minLength": 1 },
+            "patch": { "$ref": "#/definitions/AnchorOverridePatch" },
+            "rationale": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "suggestion", "actor"],
+          "properties": {
+            "type": { "const": "cue.accept_suggestion" },
+            "suggestion": { "$ref": "#/definitions/CueSfxSuggestion" },
+            "actor": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "variantIds"],
+          "properties": {
+            "type": { "const": "variants.rebase" },
+            "variantIds": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/definitions/Uuid" }
             }
           }
         }

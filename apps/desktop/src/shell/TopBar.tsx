@@ -161,7 +161,7 @@ export function TopBar() {
             persistUi();
           }}
         />
-        <Button variant="primary" icon="export" disabled={!project} onClick={() => startExport(aspect)}>
+        <Button variant="primary" icon="export" disabled={!project} onClick={() => void startExport(aspect)}>
           导出
         </Button>
       </div>
