@@ -316,11 +316,11 @@ C05 passed eight delivery comparisons and native Full QC passed all three orient
 
 ## M3 — Perception, anchors, and variant matrix
 
-**Status:** `in_progress`
+**Status:** `done`
 
 Sprint 1 architecture and additive v1.2 contract are frozen in `SYNC-M3-C01` after independent a6api GPT-6.2 Sol design review. Sprint 1 does not claim real-material semantic model certification, multi-matrix native Program/export identity, final `.app` acceptance or M3 completion.
 
-Sprint 2 delivered the packaged Apple Vision helper and real-material capability/fallback matrix, approved-anchor native QC positive/negative evidence in 16:9 / 9:16 / 1:1, adaptive props + FFV1 frame-hash parity, shot-library evidence and real-backend cue/variant regressions (`SYNC-M3-C04`). The local gate suite is green (Node 327; Rust 229 default / 270 external-tools). Phase 3 resumed after unlock on 2026-12-15; the packaged app click-through was executed on rebuilt SHA `7ce04892...`. It exposed one real deferred blocker: NativeQc samples adjacent global frames while an approved Vision observation covers one frame, so approved-anchor UI QC remains `blocked` (`only 1/3 … missing frames stay blocked`) despite the backend explicit-capture three-orientation pass. Final M3 remains `in_progress`; Phase 4 final Sol review and Phase 5 merge/tag are intentionally not executed.
+Sprint 2 delivered the packaged Apple Vision helper and real-material capability/fallback matrix, approved-anchor native QC positive/negative evidence in 16:9 / 9:16 / 1:1, adaptive props + FFV1 frame-hash parity, shot-library evidence and real-backend cue/variant regressions (`SYNC-M3-C04`). The local gate suite is green (Node 327; Rust 229 default / 270 external-tools). M3 is complete under `SYNC-M3-C05`. The multi-frame Apple Vision window (`windowTimesMicros`, contiguous global frame times) measures every sampled frame, merges only subjects present in the entire window with a measured union bbox and minimum confidence, and spans the full observation interval; `ApprovedSubject::covers` keeps fail-closed semantics, so a single-frame observation cannot be stretched by `endMicros` over later frames. NativeQc keeps its 3-adjacent-frame capture window. The packaged unsigned arm64 `.app` SHA-256 `f4003175…` passed the real WKWebView click-through (capabilities, window Vision run, explicit override with raw-truth disk proof, Cue accept/undo/redo, variant conflict/atomic rebase/stale rejection, adaptive preview, Director QC negative `blocked` and positive `pass` with approved anchor, same-pin hash parity). M3 five red lines are backed by real receipts; no new lint suppression; v1.2 stays additive and v1.0/v1.1 fixtures remain frozen.
 
 ### Agent A
 

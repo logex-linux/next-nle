@@ -1387,6 +1387,49 @@ fn input_fingerprint_value(
     ))
 }
 
+fn window_input_fingerprint_value(
+    identity: &FingerprintIdentity<'_>,
+    backend: &FingerprintBackend<'_>,
+    frames: &[(i64, &Frame)],
+) -> Result<String> {
+    if frames.len() < 2 {
+        return Err(MediaError::new(
+            "INVALID_ARGUMENTS",
+            "a window fingerprint needs at least two frames",
+        ));
+    }
+    let mut times = Vec::with_capacity(frames.len());
+    let mut frame_values = Vec::with_capacity(frames.len());
+    for (time, frame) in frames {
+        times.push(time.to_string());
+        frame_values.push(json!({
+            "time": time.to_string(),
+            "width": frame.width,
+            "height": frame.height,
+            "contentHash": frame.hash(),
+        }));
+    }
+    let value = json!({
+        "schema": 3,
+        "projectId": identity.project_id,
+        "sourceRevision": identity.source_revision,
+        "snapshot": identity.picture_snapshot,
+        "canvasId": identity.canvas_id,
+        "selection": identity.selection,
+        "analysisMicros": identity.analysis_micros.to_string(),
+        "windowTimesMicros": times,
+        "backend": backend.backend,
+        "algorithmId": backend.algorithm_id,
+        "algorithmVersion": backend.algorithm_version,
+        "backendFingerprint": backend.backend_fingerprint,
+        "frames": frame_values,
+    });
+    Ok(format!(
+        "sha256:{}",
+        crate::digest(&crate::canonical_json(&value)?)
+    ))
+}
+
 impl Scope {
     /// Bound into every derived identity: never a clock, never a random source. The snapshot
     /// term is the picture-only determinant, so recording truth or approving an anchor does
@@ -1493,6 +1536,94 @@ pub fn recorded_run_input_fingerprint(
         },
         frame,
     )
+}
+
+/// Recompute the input fingerprint a recorded run must carry, including a full Vision window
+/// when the run carries `windowTimesMicros`. Every window frame is re-rendered and re-hashed.
+pub fn recorded_run_input_fingerprint_with_engine(
+    engine: &RenderEngine,
+    snapshot: &RenderSnapshot,
+    run: &Value,
+) -> Result<String> {
+    let invalid = |field: &str| {
+        MediaError::new(
+            "PERCEPTION_RUN_INVALID",
+            format!("recorded run {field} is invalid"),
+        )
+    };
+    let project_id = run["projectId"]
+        .as_str()
+        .ok_or_else(|| invalid("projectId"))?;
+    let source_revision = run["sourceRevision"]
+        .as_u64()
+        .ok_or_else(|| invalid("sourceRevision"))?;
+    let canvas_id = run["canvasId"]
+        .as_str()
+        .ok_or_else(|| invalid("canvasId"))?;
+    let selection: VariantSelection =
+        serde_json::from_value(run["selection"].clone()).map_err(|_| invalid("selection"))?;
+    let analysis_micros = run["analysisMicros"]
+        .as_str()
+        .and_then(|text| text.parse::<i64>().ok())
+        .ok_or_else(|| invalid("analysisMicros"))?;
+    let backend: PerceptionBackend =
+        serde_json::from_value(run["backend"].clone()).map_err(|_| invalid("backend"))?;
+    let algorithm_id = run["algorithmId"]
+        .as_str()
+        .ok_or_else(|| invalid("algorithmId"))?;
+    let algorithm_version = run["algorithmVersion"]
+        .as_str()
+        .ok_or_else(|| invalid("algorithmVersion"))?;
+    let backend_fingerprint = run["backendFingerprint"]
+        .as_str()
+        .ok_or_else(|| invalid("backendFingerprint"))?;
+    let identity = FingerprintIdentity {
+        project_id,
+        source_revision,
+        picture_snapshot: &snapshot.picture_determinant,
+        canvas_id,
+        selection: &selection,
+        analysis_micros,
+    };
+    let backend_identity = FingerprintBackend {
+        backend,
+        algorithm_id,
+        algorithm_version,
+        backend_fingerprint,
+    };
+    match run.get("windowTimesMicros") {
+        None => {
+            let frame = engine.render_frame(snapshot, analysis_micros)?;
+            input_fingerprint_value(&identity, &backend_identity, &frame)
+        }
+        Some(Value::Array(items)) => {
+            let frame_duration = frame_micros(snapshot)?;
+            let mut times = Vec::with_capacity(items.len());
+            for item in items {
+                let time = item
+                    .as_str()
+                    .and_then(|text| text.parse::<i64>().ok())
+                    .ok_or_else(|| invalid("windowTimesMicros"))?;
+                times.push(time);
+            }
+            if times.len() < 2 || times.first() != Some(&analysis_micros) {
+                return Err(invalid("windowTimesMicros"));
+            }
+            for pair in times.windows(2) {
+                if pair[1] <= pair[0] || pair[1] - pair[0] != frame_duration {
+                    return Err(invalid("windowTimesMicros"));
+                }
+            }
+            let mut frames = Vec::with_capacity(times.len());
+            for time in &times {
+                frames.push((*time, engine.render_frame(snapshot, *time)?));
+            }
+            let timed: Vec<(i64, &Frame)> =
+                frames.iter().map(|(time, frame)| (*time, frame)).collect();
+            window_input_fingerprint_value(&identity, &backend_identity, &timed)
+        }
+        Some(_) => Err(invalid("windowTimesMicros")),
+    }
 }
 
 fn cache_key(
@@ -1838,6 +1969,7 @@ impl RenderEngine {
             source_revision: scope.source_revision,
             canvas_id: scope.canvas_id.clone(),
             analysis_micros: I64Micros::from_i64(scope.analysis_micros),
+            window_times_micros: None,
             selection: scope.selection.clone(),
             provenance: PerceptionProvenance {
                 platform: platform(),
@@ -1939,12 +2071,23 @@ impl RenderEngine {
             snapshot: snapshot.picture_determinant.clone(),
             input_fingerprint: String::new(),
         };
-        scope.input_fingerprint = scope.input_fingerprint_for(
-            &frames[0],
-            PerceptionBackend::AppleVision,
-            VISION_ALGORITHM_ID,
-            VISION_ALGORITHM_VERSION,
-            &backend_fingerprint,
+        let timed_frames: Vec<(i64, &Frame)> = times.iter().copied().zip(frames.iter()).collect();
+        scope.input_fingerprint = window_input_fingerprint_value(
+            &FingerprintIdentity {
+                project_id: &scope.project_id,
+                source_revision: scope.source_revision,
+                picture_snapshot: &scope.snapshot,
+                canvas_id: &scope.canvas_id,
+                selection: &scope.selection,
+                analysis_micros: scope.analysis_micros,
+            },
+            &FingerprintBackend {
+                backend: PerceptionBackend::AppleVision,
+                algorithm_id: VISION_ALGORITHM_ID,
+                algorithm_version: VISION_ALGORITHM_VERSION,
+                backend_fingerprint: &backend_fingerprint,
+            },
+            &timed_frames,
         )?;
         let first = run_vision_helper(&frames[0])?;
         let measured_hash = payload_hash(&first.payload)?;
@@ -1996,6 +2139,12 @@ impl RenderEngine {
             source_revision: scope.source_revision,
             canvas_id: scope.canvas_id,
             analysis_micros: I64Micros::from_i64(scope.analysis_micros),
+            window_times_micros: Some(
+                times
+                    .iter()
+                    .map(|time| I64Micros::from_i64(*time))
+                    .collect(),
+            ),
             selection: scope.selection,
             provenance: PerceptionProvenance {
                 platform: platform(),
@@ -2089,6 +2238,7 @@ impl RenderEngine {
             source_revision: scope.source_revision,
             canvas_id: scope.canvas_id,
             analysis_micros: I64Micros::from_i64(scope.analysis_micros),
+            window_times_micros: None,
             selection: scope.selection,
             provenance: PerceptionProvenance {
                 platform: platform(),
@@ -2151,5 +2301,45 @@ mod window_perception_tests {
         let observations =
             vision_window_observations(&payloads, &times, 2_000_000, "sha256:seed").unwrap();
         assert!(observations.is_empty());
+    }
+    #[test]
+    fn window_fingerprint_binds_every_frame_and_the_window_times() {
+        let identity = FingerprintIdentity {
+            project_id: "11111111-0000-4000-8000-000000000001",
+            source_revision: 1,
+            picture_snapshot: "sha256:snapshot",
+            canvas_id: "22222222-0000-4000-8000-000000000001",
+            selection: &VariantSelection::Base,
+            analysis_micros: 0,
+        };
+        let backend = FingerprintBackend {
+            backend: PerceptionBackend::AppleVision,
+            algorithm_id: VISION_ALGORITHM_ID,
+            algorithm_version: VISION_ALGORITHM_VERSION,
+            backend_fingerprint: "sha256:helper",
+        };
+        let first = Frame::new(2, 1, vec![0, 0, 0, 255, 10, 20, 30, 255]).unwrap();
+        let second = Frame::new(2, 1, vec![0, 0, 0, 255, 40, 50, 60, 255]).unwrap();
+        let changed = Frame::new(2, 1, vec![0, 0, 0, 255, 90, 50, 60, 255]).unwrap();
+        let a = window_input_fingerprint_value(
+            &identity,
+            &backend,
+            &[(0, &first), (2_000_000, &second)],
+        )
+        .unwrap();
+        let b = window_input_fingerprint_value(
+            &identity,
+            &backend,
+            &[(0, &first), (2_000_000, &changed)],
+        )
+        .unwrap();
+        let c = window_input_fingerprint_value(
+            &identity,
+            &backend,
+            &[(0, &first), (4_000_000, &second)],
+        )
+        .unwrap();
+        assert_ne!(a, b, "later frame content must change the fingerprint");
+        assert_ne!(a, c, "window times must change the fingerprint");
     }
 }

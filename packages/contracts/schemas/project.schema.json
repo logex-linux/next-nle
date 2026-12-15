@@ -553,6 +553,14 @@
         "sourceRevision": { "type": "integer", "minimum": 0 },
         "canvasId": { "$ref": "#/definitions/Uuid" },
         "analysisMicros": { "$ref": "#/definitions/I64Micros" },
+        "windowTimesMicros": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/I64Micros" },
+          "description": "Optional ordered contiguous frame times measured by a multi-frame Apple Vision run. Absent for single-frame runs; never inferred into legacy runs."
+        },
         "selection": { "$ref": "#/definitions/VariantSelection" },
         "provenance": { "$ref": "#/definitions/PerceptionProvenance" },
         "determinism": { "$ref": "#/definitions/PerceptionDeterminism" },

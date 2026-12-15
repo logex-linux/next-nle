@@ -224,13 +224,8 @@ fn resolve_approved_subject(
     }
     // Bind the run to the picture it claims to have measured. A different MG source changes
     // the picture determinant even when project/canvas/selection/time are unchanged.
-    let Some(run_time) = micros_of(&run["analysisMicros"]) else {
-        return Ok(None);
-    };
-    let Ok(frame) = engine.render_frame(snapshot, run_time) else {
-        return Ok(None);
-    };
-    let Ok(expected) = crate::perception::recorded_run_input_fingerprint(snapshot, run, &frame)
+    let Ok(expected) =
+        crate::perception::recorded_run_input_fingerprint_with_engine(engine, snapshot, run)
     else {
         return Ok(None);
     };

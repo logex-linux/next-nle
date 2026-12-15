@@ -245,6 +245,8 @@ pub struct PerceptionRun {
     pub source_revision: u64,
     pub canvas_id: Uuid,
     pub analysis_micros: I64Micros,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_times_micros: Option<Vec<I64Micros>>,
     pub selection: VariantSelection,
     pub provenance: PerceptionProvenance,
     pub determinism: PerceptionDeterminism,
