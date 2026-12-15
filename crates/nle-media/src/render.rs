@@ -349,9 +349,23 @@ impl RenderEngine {
             "tracks": project["tracks"],
             "variants": project["variants"],
         });
-        let picture_determinant = crate::digest(&crate::canonical_json(
-            &json!({"version":1,"variant":normalized_variant,"project":picture_project,"canvas":canvas,"mg":bindings.clone()}),
-        )?);
+        let has_depth_layers = project["tracks"]
+            .as_array()
+            .map(|tracks| {
+                tracks.iter().any(|track| {
+                    track["clips"].as_array().is_some_and(|clips| {
+                        clips.iter().any(|clip| {
+                            clip["type"] == "mg" && clip["depthLayer"] == "behind_subject"
+                        })
+                    })
+                })
+            })
+            .unwrap_or(false);
+        let mut picture_identity = json!({"version":1,"variant":normalized_variant,"project":picture_project,"canvas":canvas,"mg":bindings.clone()});
+        if has_depth_layers {
+            picture_identity["depthCompositing"] = crate::matte::segmentation_identity();
+        }
+        let picture_determinant = crate::digest(&crate::canonical_json(&picture_identity)?);
         let determinant = crate::digest(&crate::canonical_json(
             &json!({"version":3,"variant":normalized_variant,"project":project.as_ref(),"canvas":canvas,"mg":bindings}),
         )?);
@@ -484,6 +498,13 @@ impl RenderEngine {
                 !foreground_only || matches!(l.clip["type"].as_str(), Some("mg") | Some("subtitle"))
             })
             .collect();
+        if !foreground_only
+            && active.iter().any(|layer| {
+                layer.clip["type"] == "mg" && layer.clip["depthLayer"] == "behind_subject"
+            })
+        {
+            return self.render_depth_layers(snapshot, time_us, &active, width, height);
+        }
         let mut output = None;
         for layer in &active {
             let clip = &layer.clip;
@@ -577,6 +598,135 @@ impl RenderEngine {
             output.unwrap_or_else(|| vec![0; (width * height * 4) as usize]),
         )
     }
+    /// Shared depth-layered composite used by preview, capture, audit and export:
+    /// background footage -> behind_subject MG -> masked subject foreground -> above_subject MG.
+    fn render_depth_layers(
+        &self,
+        snapshot: &RenderSnapshot,
+        time_us: i64,
+        active: &[&RenderLayer],
+        width: u32,
+        height: u32,
+    ) -> Result<Frame> {
+        let mut base = vec![0u8; crate::render::frame_bytes(width, height)?];
+        let mut has_footage = false;
+        for layer in active {
+            let clip = &layer.clip;
+            let kind = clip["type"].as_str().unwrap_or("");
+            if kind == "mg" {
+                continue;
+            }
+            let (frame, x, y) = self.depth_layer_frame(snapshot, layer, time_us, width, height)?;
+            if kind == "footage" {
+                has_footage = true;
+            }
+            composite(&mut base, width, height, &frame, x, y);
+        }
+        if !has_footage {
+            return Err(MediaError::new(
+                "SEGMENTATION_UNAVAILABLE",
+                "behind_subject compositing requires an active footage background",
+            ));
+        }
+        let mut behind = base.clone();
+        for layer in active {
+            if layer.clip["type"] == "mg" && layer.clip["depthLayer"] == "behind_subject" {
+                let (frame, x, y) =
+                    self.depth_layer_frame(snapshot, layer, time_us, width, height)?;
+                composite(&mut behind, width, height, &frame, x, y);
+            }
+        }
+        let base_frame = Frame::new(width, height, base)?;
+        let mask = crate::matte::segment_person_mask(
+            &self.root,
+            &base_frame,
+            crate::matte::SEGMENT_QUALITY,
+        )?;
+        let subject = crate::matte::masked_subject_frame(&base_frame, &mask)?;
+        composite(&mut behind, width, height, &subject, 0, 0);
+        for layer in active {
+            if layer.clip["type"] == "mg" && layer.clip["depthLayer"] != "behind_subject" {
+                let (frame, x, y) =
+                    self.depth_layer_frame(snapshot, layer, time_us, width, height)?;
+                composite(&mut behind, width, height, &frame, x, y);
+            }
+        }
+        Frame::new(width, height, behind)
+    }
+
+    fn depth_layer_frame(
+        &self,
+        snapshot: &RenderSnapshot,
+        layer: &RenderLayer,
+        time_us: i64,
+        width: u32,
+        height: u32,
+    ) -> Result<(Frame, u32, u32)> {
+        let clip = &layer.clip;
+        match clip["type"].as_str().unwrap_or("") {
+            "footage" => {
+                let rate = &clip["playbackRate"];
+                let source = i128::from(nle_core::timeline::micros(&clip["sourceInMicros"])?)
+                    + i128::from(time_us - layer.start)
+                        * i128::from(rate["numerator"].as_i64().unwrap())
+                        / i128::from(rate["denominator"].as_i64().unwrap());
+                let source = i64::try_from(source)
+                    .map_err(|_| MediaError::new("INVALID_TIME", "source overflow"))?;
+                let rect = clip.get("transform");
+                let rw = rect.map_or(width, |r| {
+                    (r["width"].as_f64().unwrap() * f64::from(width)).round() as u32
+                });
+                let rh = rect.map_or(height, |r| {
+                    (r["height"].as_f64().unwrap() * f64::from(height)).round() as u32
+                });
+                if rw == 0 || rh == 0 {
+                    return Err(MediaError::new(
+                        "INVALID_CANVAS",
+                        "footage transform is empty",
+                    ));
+                }
+                let frame = self.decode_planned(layer, source, (rw, rh))?;
+                let x = rect.map_or(0, |r| {
+                    (r["x"].as_f64().unwrap() * f64::from(width)).round() as u32
+                });
+                let y = rect.map_or(0, |r| {
+                    (r["y"].as_f64().unwrap() * f64::from(height)).round() as u32
+                });
+                Ok((frame, x, y))
+            }
+            "mg" => {
+                let cache = snapshot
+                    .mg
+                    .get(clip["id"].as_str().unwrap())
+                    .ok_or_else(|| {
+                        MediaError::new(
+                            "MG_CACHE_MISSING",
+                            "B must bake and bind deterministic RGBA output before rendering",
+                        )
+                    })?;
+                let fps = &snapshot.project["timebase"]["fps"];
+                let index = (i128::from(time_us - layer.start)
+                    * i128::from(fps["numerator"].as_i64().unwrap())
+                    / (1_000_000 * i128::from(fps["denominator"].as_i64().unwrap())))
+                    as u64;
+                Ok((cache.frame(&self.root, index)?, 0, 0))
+            }
+            "overlay" if clip["enabled"] == false => Err(MediaError::new(
+                "OVERLAY_EVALUATION_REQUIRED",
+                "disabled overlay should not be active",
+            )),
+            "subtitle" => Err(MediaError::new(
+                "SUBTITLE_RENDERER_REQUIRED",
+                "supply B raster output",
+            )),
+            "overlay" => Err(MediaError::new(
+                "OVERLAY_EVALUATION_REQUIRED",
+                "evaluate variant explicitly before rendering overlay",
+            )),
+            _ => Err(MediaError::new("INVALID_CLIP", "unsupported layer type")),
+        }
+    }
+
     fn decode_planned(&self, layer: &RenderLayer, time: i64, size: (u32, u32)) -> Result<Frame> {
         let asset = layer.asset.as_ref().unwrap();
         let source = layer.source.as_ref().unwrap();

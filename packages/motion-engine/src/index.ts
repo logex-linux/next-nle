@@ -20,6 +20,7 @@ export * from './scene/build';
 export * from './scene/svg';
 export * from './layout/viewport';
 export * from './perception/adaptive';
+export * from './perception/tracking';
 export * from './stage/palettes';
 export * from './stage/continuous-stage';
 export * from './handoff/protocol';

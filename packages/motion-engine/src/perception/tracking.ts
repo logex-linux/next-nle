@@ -1,0 +1,97 @@
+/**
+ * Deterministic temporal anchor tracking (M4 Hybrid Fusion).
+ *
+ * Pure by construction: no clock, random source, network or ambient state. Samples are
+ * canonical i64 microsecond strings; interpolation is linear inside a continuous segment and
+ * stops at explicit low-confidence breakpoints. Invalid input throws instead of borrowing a
+ * neighboring sample.
+ */
+export interface TrackingRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface TrackingSample {
+  readonly micros: string;
+  readonly bbox: TrackingRect;
+  readonly confidence: number;
+  /** Explicit discontinuity before this sample; the previous segment never interpolates across it. */
+  readonly breakBefore?: boolean;
+}
+
+export interface TrackingResult {
+  readonly bbox: TrackingRect;
+  readonly confidence: number;
+  readonly segmentStartMicros: string;
+  readonly segmentEndMicros: string;
+  readonly interpolated: boolean;
+  readonly lowConfidence: boolean;
+}
+
+const CANONICAL = /^(0|[1-9][0-9]*)$/;
+const EPSILON = 1e-9;
+
+function canonicalMicros(value: string): bigint {
+  if (typeof value !== 'string' || !CANONICAL.test(value)) throw new Error('TRACKING_INVALID_TIME');
+  return BigInt(value);
+}
+
+function validRect(rect: TrackingRect): void {
+  if (!rect || ![rect.x, rect.y, rect.width, rect.height].every((v) => Number.isFinite(v)) || rect.width <= 0 || rect.height <= 0 || rect.x < 0 || rect.y < 0 || rect.x + rect.width > 1 + EPSILON || rect.y + rect.height > 1 + EPSILON) {
+    throw new Error('TRACKING_INVALID_RECT');
+  }
+}
+
+export function normalizeTrackingSamples(samples: readonly TrackingSample[]): readonly TrackingSample[] {
+  const sorted = [...samples].sort((a, b) => {
+    const ta = canonicalMicros(a.micros);
+    const tb = canonicalMicros(b.micros);
+    return ta < tb ? -1 : ta > tb ? 1 : 0;
+  });
+  let previous: bigint | null = null;
+  for (const sample of sorted) {
+    const time = canonicalMicros(sample.micros);
+    if (previous !== null && time <= previous) throw new Error('TRACKING_DUPLICATE_TIME');
+    if (!Number.isFinite(sample.confidence) || sample.confidence < 0 || sample.confidence > 1) throw new Error('TRACKING_INVALID_CONFIDENCE');
+    validRect(sample.bbox);
+    previous = time;
+  }
+  return sorted;
+}
+
+/** Interpolate the subject bbox at an exact canonical microsecond time. */
+export function interpolateTracking(samples: readonly TrackingSample[], micros: string): TrackingResult | null {
+  const target = canonicalMicros(micros);
+  const ordered = normalizeTrackingSamples(samples);
+  if (ordered.length === 0) return null;
+  let index = ordered.findIndex((sample) => canonicalMicros(sample.micros) > target);
+  if (index === -1) index = ordered.length;
+  // Find the segment containing target, never crossing a breakBefore boundary.
+  const exact = ordered.findIndex((sample) => canonicalMicros(sample.micros) === target);
+  if (exact !== -1) {
+    const sample = ordered[exact]!;
+    return { bbox: sample.bbox, confidence: sample.confidence, segmentStartMicros: sample.micros, segmentEndMicros: sample.micros, interpolated: false, lowConfidence: sample.confidence < 0.5 };
+  }
+  const leftIndex = index - 1;
+  if (leftIndex < 0 || index >= ordered.length) return null;
+  const left = ordered[leftIndex]!;
+  const right = ordered[index]!;
+  if (right.breakBefore === true) return null;
+  const leftTime = Number(canonicalMicros(left.micros));
+  const rightTime = Number(canonicalMicros(right.micros));
+  const targetTime = Number(target);
+  const span = rightTime - leftTime;
+  if (!(span > 0) || targetTime <= leftTime || targetTime >= rightTime) return null;
+  const t = (targetTime - leftTime) / span;
+  const mix = (a: number, b: number) => a + (b - a) * t;
+  const bbox: TrackingRect = {
+    x: mix(left.bbox.x, right.bbox.x),
+    y: mix(left.bbox.y, right.bbox.y),
+    width: mix(left.bbox.width, right.bbox.width),
+    height: mix(left.bbox.height, right.bbox.height),
+  };
+  const confidence = Math.min(left.confidence, right.confidence);
+  return { bbox, confidence, segmentStartMicros: left.micros, segmentEndMicros: right.micros, interpolated: true, lowConfidence: confidence < 0.5 };
+}

@@ -265,6 +265,20 @@ function MgSections({ project, clip }: { project: Project; clip: MgClip }) {
             </Field>
             <IconButton icon="redo" label="下一个 seed" onClick={() => void dispatch(setSeedBody(clip.id, nextSeed(clip.seed)))} />
           </div>
+          <label className="field">
+            <span className="field-label">景深层级</span>
+            <span className="field-control">
+              <select
+                className="input"
+                aria-label="景深层级"
+                value={clip.depthLayer ?? 'above_subject'}
+                onChange={(e) => void dispatch(setClipFieldBody(clip.id, '/depthLayer', e.target.value))}
+              >
+                <option value="above_subject">画面前景（above_subject）</option>
+                <option value="behind_subject">人物背后（behind_subject）</option>
+              </select>
+            </span>
+          </label>
           <div className={`insp-note${carries ? '' : ' is-error'}`}>
             <Icon name={carries ? 'check' : 'warning'} size={12} />
             <span>

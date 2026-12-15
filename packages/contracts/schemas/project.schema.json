@@ -287,6 +287,10 @@
         "shotId": { "$ref": "#/definitions/NonEmptyString" },
         "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "linkGroupId": { "$ref": "#/definitions/Uuid" },
+        "depthLayer": {
+          "enum": ["above_subject", "behind_subject"],
+          "description": "M4 hybrid depth layer. Absent means above_subject for full backward compatibility; behind_subject is composited before the subject matte and excluded from subject-occlusion QC."
+        },
         "anchorRefs": {
           "type": "array",
           "items": { "$ref": "#/definitions/AnchorRef" }

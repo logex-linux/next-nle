@@ -1,6 +1,7 @@
 import Foundation
 import Vision
 import AppKit
+import CoreVideo
 
 /// Bounded Apple Vision semantic analyzer for the next-nle perception lane.
 ///
@@ -89,10 +90,44 @@ func analyze(_ image: CGImage) {
     print(text)
 }
 
+func segment(_ image: CGImage, qualityName: String) {
+    let request = VNGeneratePersonSegmentationRequest()
+    request.qualityLevel = qualityName == "accurate" ? .accurate : .balanced
+    request.outputPixelFormat = kCVPixelFormatType_OneComponent8
+    let handler = VNImageRequestHandler(cgImage: image, options: [:])
+    do {
+        try handler.perform([request])
+    } catch {
+        fail("Vision segmentation failed: \(error)")
+    }
+    guard let observation = request.results?.first else { fail("no segmentation result") }
+    let buffer = observation.pixelBuffer
+    CVPixelBufferLockBaseAddress(buffer, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+    guard let base = CVPixelBufferGetBaseAddress(buffer) else { fail("no mask base address") }
+    let width = CVPixelBufferGetWidth(buffer)
+    let height = CVPixelBufferGetHeight(buffer)
+    let stride = CVPixelBufferGetBytesPerRow(buffer)
+    guard width > 0, height > 0, width <= 8192, height <= 8192 else { fail("mask dimensions out of budget") }
+    var mask = Data(capacity: width * height)
+    for y in 0..<height {
+        mask.append(base.advanced(by: y * stride).assumingMemoryBound(to: UInt8.self), count: width)
+    }
+    let header = "{\"width\":\(width),\"height\":\(height),\"format\":\"gray8\",\"quality\":\"\(qualityName)\"}\n"
+    FileHandle.standardOutput.write(Data(header.utf8))
+    FileHandle.standardOutput.write(mask)
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 if args.contains("--health") {
-    print("{\"ok\":true,\"model\":\"VNDetectHumanRectangles\"}")
+    print("{\"ok\":true,\"model\":\"VNDetectHumanRectangles\",\"segmentation\":true,\"segmentationModel\":\"VNGeneratePersonSegmentationRequest\"}")
     exit(0)
+}
+var segmentationQuality: String? = nil
+if let segmentIndex = args.firstIndex(of: "--segment") {
+    let quality = segmentIndex + 1 < args.count ? args[segmentIndex + 1] : "balanced"
+    guard quality == "balanced" || quality == "accurate" else { fail("unsupported segmentation quality") }
+    segmentationQuality = quality
 }
 if let fileIndex = args.firstIndex(of: "--file"), fileIndex + 1 < args.count {
     let path = args[fileIndex + 1]
@@ -128,4 +163,8 @@ guard let provider = CGDataProvider(data: pixels as CFData),
       ) else {
     fail("RGBA image could not be created")
 }
-analyze(image)
+if let quality = segmentationQuality {
+    segment(image, qualityName: quality)
+} else {
+    analyze(image)
+}

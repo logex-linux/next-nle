@@ -174,6 +174,10 @@ export interface MgClip {
   shotId: NonEmptyString;
   seed: number;
   linkGroupId?: Uuid;
+  /**
+   * M4 hybrid depth layer. Absent means above_subject for full backward compatibility; behind_subject is composited before the subject matte and excluded from subject-occlusion QC.
+   */
+  depthLayer?: "above_subject" | "behind_subject";
   anchorRefs?: AnchorRef[];
   props: {
     [k: string]: unknown;

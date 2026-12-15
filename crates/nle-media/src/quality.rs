@@ -839,7 +839,7 @@ impl RenderEngine {
             .iter()
             .filter(|t| t["muted"] != true)
             .flat_map(|t| t["clips"].as_array().unwrap())
-            .filter(|c| c["type"] == "mg")
+            .filter(|c| c["type"] == "mg" && mg_occludes_subject(c))
         {
             let start = nle_core::timeline::micros(&clip["startMicros"])?;
             let end = start + nle_core::timeline::micros(&clip["durationMicros"])?;
@@ -987,8 +987,27 @@ mod layout_tests {
     }
 }
 
+/// `behind_subject` graphics are composited beneath the reviewed subject matte; they
+/// still pass safe-area checks but must not be counted as subject occlusion. `above_subject`
+/// (and the legacy absent value) remain subject-occluding. Subject evidence is still required
+/// for every evaluated frame even when only behind layers exist (fail-closed).
+fn mg_occludes_subject(clip: &Value) -> bool {
+    clip["depthLayer"] != "behind_subject"
+}
+
 #[cfg(test)]
 mod subject_evidence_tests {
+    #[test]
+    fn behind_subject_layers_do_not_escape_subject_evidence_requirements() {
+        assert!(!mg_occludes_subject(
+            &serde_json::json!({"type":"mg","depthLayer":"behind_subject"})
+        ));
+        assert!(mg_occludes_subject(
+            &serde_json::json!({"type":"mg","depthLayer":"above_subject"})
+        ));
+        assert!(mg_occludes_subject(&serde_json::json!({"type":"mg"})));
+    }
+
     use super::*;
 
     #[test]

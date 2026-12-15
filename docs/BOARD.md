@@ -344,9 +344,16 @@ Sprint 2 delivered the packaged Apple Vision helper and real-material capability
 - UI cannot silently alter perception truth.
 - macOS capability and fallback behavior is documented and tested.
 
-## M4 — Performance and macOS release
+### M4 Hybrid Fusion programme (SYNC-M4-C01)
 
-**Status:** `planned`
+- Product line: **Real-Virtual Hybrid NLE** — live-action footage, Apple Vision person segmentation/tracking, deterministic motion graphics, and variant matrix in one macOS production tool.
+- Sprint 1 scope: additive `depthLayer` on MG clips (`above_subject` default / `behind_subject`); packaged `nle-vision-helper --segment balanced|accurate` producing SHA-256-verified project-relative gray8 matte cache; one shared `RenderEngine::render_frame` path `background footage → behind_subject MG → masked subject foreground → above_subject MG` used by preview and FFV1/export; Director QC excludes `behind_subject` from subject-occlusion while `above_subject` remains fail-closed; deterministic cross-frame tracking interpolation; explicit depth / matte / tracking controls in Inspector; one-key hybrid director pipeline compiling audited intent into atomic EditorCommands; updated `skills/vibe-motion-director/SKILL.md`.
+- Sprint 2 retained red lines: p50/p95/p99 + peak memory baselines; large-project UI latency; final application icon; security/privacy/rollback review; a real 16:9 + 9:16 hybrid flagship film produced by `next-nle` itself and packaged `.app` click-through.
+- Determinism honesty: segmentation/tracking carry `unverified` with repeated-run evidence; deterministic local fallback or explicit error (`SEGMENTATION_UNAVAILABLE`) — never fabricated masks. Contract stays v1.2 additive; v1.0/v1.1/v1.2 fixtures frozen.
+
+## M4 legacy performance and release requirements — Real-Virtual Hybrid NLE performance and macOS release
+
+**Status:** `in_progress`
 
 ### Agent A
 
