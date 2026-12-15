@@ -1,8 +1,16 @@
 const I64_MIN = -(1n << 63n);
 const I64_MAX = (1n << 63n) - 1n;
 
+/**
+ * Canonical signed i64 microsecond wire format: `0`, `-12`, `12`.
+ *
+ * A leading plus, leading zeroes and negative zero (`-0`) are rejected so the same value has
+ * exactly one wire spelling in JSON Schema, Rust and TypeScript.
+ */
+const CANONICAL_I64 = /^(?:0|-?[1-9][0-9]*)$/;
+
 export function parseI64Micros(value: string): bigint {
-  if (!/^-?(0|[1-9][0-9]*)$/.test(value)) {
+  if (!CANONICAL_I64.test(value)) {
     throw new Error(`Invalid i64 microsecond encoding: ${value}`);
   }
   const parsed = BigInt(value);

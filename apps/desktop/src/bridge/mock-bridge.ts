@@ -8,7 +8,7 @@
  *    tracks, asset references, project-relative POSIX paths.
  * It is a development double, not a second source of truth: the real kernel owns state.
  */
-import { CONTRACT_VERSION, parseI64Micros, type CommandBody, type CommandError, type EditorCommand, type Project } from '@next-nle/contracts';
+import { CONTRACT_VERSION, isPerceptionRect, parseI64Micros, type CommandBody, type CommandError, type EditorCommand, type PerceptionAnchorField, type Project, type SemanticAnchor } from '@next-nle/contracts';
 import { applyPatch, PatchError, type PatchOp } from './json-patch';
 import { applyRipple, RippleConflict } from './ripple';
 import { SAFE_LOCATOR } from './types';
@@ -68,9 +68,10 @@ class CommandFailure extends Error {
   }
 }
 
-const fail = (code: Exclude<CommandError['code'], 'REVISION_CONFLICT'>, message: string, data?: Record<string, unknown>): never => {
+/** Declared as a function so TypeScript applies never-returning control flow to its calls. */
+function fail(code: Exclude<CommandError['code'], 'REVISION_CONFLICT'>, message: string, data?: Record<string, unknown>): never {
   throw new CommandFailure({ code, message, ...(data ? { data } : {}) });
-};
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SAFE_PATH = /^(?!\/)(?!.*[A-Za-z]:)(?!.*\\)(?!.*(?:^|\/)\.\.(?:\/|$))(?!.*\/\/).+$/;
@@ -155,14 +156,156 @@ function patchOrFail<T>(doc: T, ops: PatchOp[]): T {
   }
 }
 
-function mutate(p: Project, body: CommandBody, coords: number[], depth: number): Project {
+/** Identity the mock needs to derive a core-shaped review journal entry. */
+interface MutateContext {
+  newId: () => string;
+  commandId: string;
+  expectedRevision: number;
+}
+
+const ANCHOR_FIELDS: readonly PerceptionAnchorField[] = ['label', 'startMicros', 'endMicros', 'bbox'];
+
+function anchorValues(anchor: SemanticAnchor) {
+  return {
+    label: anchor.label,
+    startMicros: anchor.startMicros,
+    endMicros: anchor.endMicros,
+    ...(anchor.bbox ? { bbox: structuredClone(anchor.bbox) } : {}),
+  };
+}
+
+function requireActor(actor: unknown): string {
+  if (typeof actor !== 'string' || actor.trim().length === 0) fail('VALIDATION_FAILED', 'a perception command needs a non-empty actor', { path: '/body/actor' });
+  return actor.trim();
+}
+
+function selectionKey(value: unknown): string {
+  return JSON.stringify(value ?? null);
+}
+
+/**
+ * What a command body is allowed to change in the protected perception truth.
+ * Everything not listed here must stay byte-identical across the mutation.
+ */
+interface PerceptionAllowance {
+  runs?: 'append';
+  journal?: 'append';
+  anchorReview?: string;
+  anchorFields?: string;
+  newSourcedAnchor?: boolean;
+  newSourcedCue?: boolean;
+}
+
+function allowanceFor(body: CommandBody): PerceptionAllowance {
+  switch (body.type) {
+    case 'perception.runs.record':
+      return { runs: 'append' };
+    case 'anchors.propose':
+      return { journal: 'append', newSourcedAnchor: true };
+    case 'anchors.review':
+      return { journal: 'append', anchorReview: body.anchorId };
+    case 'anchors.override':
+      return { journal: 'append', anchorReview: body.anchorId, anchorFields: body.anchorId };
+    case 'cue.accept_suggestion':
+      return { newSourcedCue: true };
+    default:
+      return {};
+  }
+}
+
+/**
+ * Post-mutation guard for the immutable perception truth (C01 §"Immutable
+ * perception truth versus review state"). Runs and the review journal are
+ * append-only through their one authorized command; a sourced anchor's source
+ * identity and confidence never change; a generic patch, upsert, removal or
+ * timeline command can never reach any of it.
+ */
+function assertPerceptionTruth(before: Project, after: Project, body: CommandBody): void {
+  const allow = allowanceFor(body);
+  const runsBefore = before.perceptionRuns ?? [];
+  const runsAfter = after.perceptionRuns ?? [];
+  if (allow.runs === 'append') {
+    if (runsAfter.length !== runsBefore.length + 1 || JSON.stringify(runsAfter.slice(0, runsBefore.length)) !== JSON.stringify(runsBefore)) {
+      fail('VALIDATION_FAILED', 'perception.runs.record may only append one immutable run', { path: '/perceptionRuns' });
+    }
+  } else if (JSON.stringify(runsBefore) !== JSON.stringify(runsAfter)) {
+    fail('VALIDATION_FAILED', 'perceptionRuns is immutable except through perception.runs.record', { path: '/perceptionRuns' });
+  }
+
+  const eventsBefore = before.perceptionReviewEvents ?? [];
+  const eventsAfter = after.perceptionReviewEvents ?? [];
+  if (allow.journal === 'append') {
+    if (eventsAfter.length !== eventsBefore.length + 1 || JSON.stringify(eventsAfter.slice(0, eventsBefore.length)) !== JSON.stringify(eventsBefore)) {
+      fail('VALIDATION_FAILED', 'the review journal is append-only at this revision', { path: '/perceptionReviewEvents' });
+    }
+  } else if (JSON.stringify(eventsBefore) !== JSON.stringify(eventsAfter)) {
+    fail('VALIDATION_FAILED', 'the review journal is core-derived and may not be written by this command', { path: '/perceptionReviewEvents' });
+  }
+
+  const afterAnchors = new Map(after.semanticAnchors.map((anchor) => [anchor.id, anchor]));
+  const beforeIds = new Set(before.semanticAnchors.map((anchor) => anchor.id));
+  for (const anchor of before.semanticAnchors) {
+    const next = afterAnchors.get(anchor.id);
+    if (!anchor.source) {
+      // Legacy / manual anchors keep legacy rules; they may never become sourced.
+      if (next && (next.source || next.review)) fail('VALIDATION_FAILED', 'a manual anchor may not acquire perception provenance or review state', { path: '/semanticAnchors' });
+      continue;
+    }
+    if (!next) fail('VALIDATION_FAILED', 'a sourced anchor may not be removed', { path: '/semanticAnchors', anchorId: anchor.id });
+    if (JSON.stringify(next.source) !== JSON.stringify(anchor.source)) fail('VALIDATION_FAILED', 'a sourced anchor keeps its source identity', { path: '/semanticAnchors', anchorId: anchor.id });
+    if (next.confidence !== anchor.confidence) fail('VALIDATION_FAILED', 'a sourced anchor keeps its committed confidence', { path: '/semanticAnchors', anchorId: anchor.id });
+    if (next.kind !== anchor.kind) fail('VALIDATION_FAILED', 'a sourced anchor keeps its observation kind', { path: '/semanticAnchors', anchorId: anchor.id });
+    if (allow.anchorReview !== anchor.id && JSON.stringify(next.review) !== JSON.stringify(anchor.review)) {
+      fail('VALIDATION_FAILED', 'review state changes only through anchors.review / anchors.override', { path: '/semanticAnchors', anchorId: anchor.id });
+    }
+    if (allow.anchorFields !== anchor.id) {
+      for (const field of ANCHOR_FIELDS) {
+        if (JSON.stringify(next[field]) !== JSON.stringify(anchor[field])) {
+          fail('VALIDATION_FAILED', `${field} changes only through anchors.override`, { path: '/semanticAnchors', anchorId: anchor.id });
+        }
+      }
+    }
+  }
+  if (!allow.newSourcedAnchor) {
+    for (const anchor of after.semanticAnchors) {
+      if (!beforeIds.has(anchor.id) && anchor.source) fail('VALIDATION_FAILED', 'a sourced anchor is created only by anchors.propose', { path: '/semanticAnchors', anchorId: anchor.id });
+    }
+  }
+
+  const afterCues = new Map(after.cueToSfx.map((cue) => [cue.id, cue]));
+  const beforeCueIds = new Set(before.cueToSfx.map((cue) => cue.id));
+  for (const cue of before.cueToSfx) {
+    const next = afterCues.get(cue.id);
+    if (!cue.source) {
+      if (next && next.source) fail('VALIDATION_FAILED', 'a manual cue may not acquire suggestion provenance', { path: '/cueToSfx' });
+      continue;
+    }
+    if (!next) fail('VALIDATION_FAILED', 'a sourced cue may not be removed', { path: '/cueToSfx', cueId: cue.id });
+    if (JSON.stringify(next.source) !== JSON.stringify(cue.source) || JSON.stringify(next.approval) !== JSON.stringify(cue.approval)) {
+      fail('VALIDATION_FAILED', 'a sourced cue keeps its approved source chain', { path: '/cueToSfx', cueId: cue.id });
+    }
+  }
+  if (!allow.newSourcedCue) {
+    for (const cue of after.cueToSfx) {
+      if (!beforeCueIds.has(cue.id) && cue.source) fail('VALIDATION_FAILED', 'a sourced cue is created only by cue.accept_suggestion', { path: '/cueToSfx', cueId: cue.id });
+    }
+  }
+}
+
+function mutate(p: Project, body: CommandBody, coords: number[], depth: number, ctx: MutateContext): Project {
   if (depth > 32) fail('VALIDATION_FAILED', 'transaction nesting limit');
+  const next = mutateUnguarded(p, body, coords, depth, ctx);
+  assertPerceptionTruth(p, next, body);
+  return next;
+}
+
+function mutateUnguarded(p: Project, body: CommandBody, coords: number[], depth: number, ctx: MutateContext): Project {
   switch (body.type) {
     case 'transaction.apply': {
       let cur = p;
       body.commands.forEach((sub, i) => {
         try {
-          cur = mutate(cur, sub, [...coords, i], depth + 1);
+          cur = mutate(cur, sub, [...coords, i], depth + 1, ctx);
         } catch (e) {
           if (e instanceof CommandFailure && e.error.code !== 'TRANSACTION_CONFLICT' && e.error.code !== 'REVISION_CONFLICT') {
             throw new CommandFailure({ code: 'TRANSACTION_CONFLICT', message: e.error.message, data: { ...(e.error.data ?? {}), causeCode: e.error.code, commandPath: [...coords, i] } });
@@ -252,6 +395,191 @@ function mutate(p: Project, body: CommandBody, coords: number[], depth: number):
     case 'history.undo':
     case 'history.redo':
       return fail('UNSUPPORTED', 'history commands may not appear inside a transaction', { path: '/body/type' });
+    case 'perception.runs.record':
+      // The in-process mock has no server-side admitted-run receipt, so it cannot
+      // admit a run. Admission belongs to the bridge, never to a self-asserted payload.
+      return fail('UNSUPPORTED', 'the in-process mock kernel has no admitted-run receipt; record an admitted run through the native bridge', { path: '/body/runHandle' });
+    case 'variants.rebase':
+      // Atomic rebase needs the base snapshot the kernel owns; the mock has none.
+      return fail('UNSUPPORTED', 'atomic variant rebase is owned by the kernel; the in-process mock cannot compute it', { path: '/body/variantIds' });
+    case 'anchors.propose': {
+      const run = (p.perceptionRuns ?? []).find((candidate) => candidate.id === body.runId);
+      if (!run) fail('NOT_FOUND', 'perception run missing', { runId: body.runId });
+      const observation = run.observations.find((candidate) => candidate.observationId === body.observationId);
+      if (!observation) fail('NOT_FOUND', 'observation missing', { observationId: body.observationId });
+      const actor = requireActor(body.actor);
+      const anchorId = body.anchorId ?? ctx.newId();
+      if (p.semanticAnchors.some((anchor) => anchor.id === anchorId)) fail('VALIDATION_FAILED', 'anchor id already exists', { anchorId });
+      if (observation.kind === 'subject' && !isPerceptionRect(observation.bbox)) {
+        fail('VALIDATION_FAILED', 'a sourced subject anchor needs a bounded positive bbox', { observationId: observation.observationId });
+      }
+      const next = structuredClone(p);
+      const values = {
+        label: observation.label,
+        startMicros: observation.startMicros,
+        endMicros: observation.endMicros,
+        ...(observation.bbox ? { bbox: structuredClone(observation.bbox) } : {}),
+      };
+      next.semanticAnchors.push({
+        id: anchorId,
+        kind: observation.kind,
+        label: observation.label,
+        startMicros: observation.startMicros,
+        endMicros: observation.endMicros,
+        ...(observation.bbox ? { bbox: structuredClone(observation.bbox) } : {}),
+        confidence: observation.confidence,
+        source: { runId: body.runId, observationId: body.observationId },
+        review: { status: 'proposed', actor },
+      });
+      (next.perceptionReviewEvents ??= []).push({
+        eventId: ctx.commandId,
+        anchorId,
+        runId: body.runId,
+        observationId: body.observationId,
+        actor,
+        expectedRevision: ctx.expectedRevision,
+        appliedRevision: ctx.expectedRevision + 1,
+        status: 'proposed',
+        fields: [],
+        before: values,
+        after: structuredClone(values),
+      });
+      return next;
+    }
+    case 'anchors.review': {
+      const index = p.semanticAnchors.findIndex((anchor) => anchor.id === body.anchorId);
+      if (index < 0) fail('NOT_FOUND', 'anchor missing', { anchorId: body.anchorId });
+      const anchor = p.semanticAnchors[index]!;
+      if (!anchor.source) fail('VALIDATION_FAILED', 'only a sourced anchor can be reviewed', { anchorId: body.anchorId });
+      const actor = requireActor(body.actor);
+      const next = structuredClone(p);
+      const before = anchorValues(anchor);
+      next.semanticAnchors[index]!.review = { status: body.status, actor };
+      (next.perceptionReviewEvents ??= []).push({
+        eventId: ctx.commandId,
+        anchorId: body.anchorId,
+        runId: anchor.source.runId,
+        observationId: anchor.source.observationId,
+        actor,
+        expectedRevision: ctx.expectedRevision,
+        appliedRevision: ctx.expectedRevision + 1,
+        status: body.status,
+        fields: [],
+        before,
+        after: anchorValues(next.semanticAnchors[index]!),
+        ...(body.rationale ? { rationale: body.rationale } : {}),
+      });
+      return next;
+    }
+    case 'anchors.override': {
+      const index = p.semanticAnchors.findIndex((anchor) => anchor.id === body.anchorId);
+      if (index < 0) fail('NOT_FOUND', 'anchor missing', { anchorId: body.anchorId });
+      const anchor = p.semanticAnchors[index]!;
+      if (!anchor.source || !anchor.review) fail('VALIDATION_FAILED', 'only a sourced, reviewed anchor can be overridden', { anchorId: body.anchorId });
+      const actor = requireActor(body.actor);
+      const next = structuredClone(p);
+      const target = next.semanticAnchors[index]!;
+      const before = anchorValues(target);
+      const changed = new Set<PerceptionAnchorField>();
+      for (const op of body.patch.operations) {
+        const path: string = op.path;
+        if (op.path === '/label') {
+          if (op.op !== 'replace') fail('VALIDATION_FAILED', '/label only supports replace', { path });
+          target.label = op.value;
+          changed.add('label');
+        } else if (op.path === '/startMicros' || op.path === '/endMicros') {
+          if (op.op !== 'replace') fail('VALIDATION_FAILED', `${path} only supports replace`, { path });
+          if (op.path === '/startMicros') {
+            target.startMicros = op.value;
+            changed.add('startMicros');
+          } else {
+            target.endMicros = op.value;
+            changed.add('endMicros');
+          }
+        } else if (op.path === '/bbox') {
+          if (op.op === 'remove') delete target.bbox;
+          else target.bbox = structuredClone(op.value);
+          changed.add('bbox');
+        } else {
+          fail('VALIDATION_FAILED', 'an override may only touch label, startMicros, endMicros or bbox', { path });
+        }
+      }
+      if (micros(target.endMicros, '/endMicros') < micros(target.startMicros, '/startMicros')) {
+        fail('VALIDATION_FAILED', 'inverted anchor interval', { anchorId: body.anchorId });
+      }
+      if (target.kind === 'subject' && !isPerceptionRect(target.bbox)) {
+        fail('VALIDATION_FAILED', 'a sourced subject anchor keeps a bounded positive bbox', { anchorId: body.anchorId });
+      }
+      const previous = target.review?.overriddenFields ?? [];
+      target.review = {
+        status: target.review!.status,
+        actor: target.review!.actor,
+        ...(previous.length + changed.size > 0 ? { overriddenFields: [...new Set([...previous, ...changed])] } : {}),
+      };
+      (next.perceptionReviewEvents ??= []).push({
+        eventId: ctx.commandId,
+        anchorId: body.anchorId,
+        runId: anchor.source.runId,
+        observationId: anchor.source.observationId,
+        actor,
+        expectedRevision: ctx.expectedRevision,
+        appliedRevision: ctx.expectedRevision + 1,
+        status: target.review.status,
+        fields: [...changed],
+        before,
+        after: anchorValues(target),
+        ...(body.rationale ? { rationale: body.rationale } : {}),
+      });
+      return next;
+    }
+    case 'cue.accept_suggestion': {
+      const suggestion = body.suggestion;
+      const actor = requireActor(body.actor);
+      if (suggestion.projectId !== p.id) fail('VALIDATION_FAILED', 'the suggestion belongs to another project', { path: '/body/suggestion/projectId' });
+      if (suggestion.sourceRevision !== ctx.expectedRevision) {
+        fail('TRANSACTION_CONFLICT', 'the suggestion was computed against another source revision', { expectedRevision: suggestion.sourceRevision, actualRevision: ctx.expectedRevision });
+      }
+      const anchor = p.semanticAnchors.find((candidate) => candidate.id === suggestion.anchorId);
+      if (!anchor || !anchor.source || anchor.review?.status !== 'approved') {
+        fail('VALIDATION_FAILED', 'the suggestion is not bound to an approved sourced anchor', { anchorId: suggestion.anchorId });
+      }
+      if (anchor.source.runId !== suggestion.runId || anchor.source.observationId !== suggestion.observationId) {
+        fail('VALIDATION_FAILED', 'the suggestion does not match the anchor source chain', { anchorId: suggestion.anchorId });
+      }
+      if (suggestion.cueId !== anchor.id) fail('VALIDATION_FAILED', 'a sourced cue follows the approved anchor id', { cueId: suggestion.cueId });
+      const run = (p.perceptionRuns ?? []).find((candidate) => candidate.id === suggestion.runId);
+      if (!run || run.canvasId !== suggestion.canvasId || selectionKey(run.selection) !== selectionKey(suggestion.selection)) {
+        fail('VALIDATION_FAILED', 'the suggestion was computed on another canvas or selection', { runId: suggestion.runId });
+      }
+      const at = micros(suggestion.atMicros, '/body/suggestion/atMicros');
+      if (at < micros(anchor.startMicros, '/startMicros') || at >= micros(anchor.endMicros, '/endMicros')) {
+        fail('VALIDATION_FAILED', 'the suggestion time is outside the approved anchor interval', { anchorId: anchor.id });
+      }
+      if (!p.assets.some((asset) => asset.id === suggestion.sfxAssetId && asset.kind === 'audio')) {
+        fail('NOT_FOUND', 'SFX asset missing', { sfxAssetId: suggestion.sfxAssetId });
+      }
+      const next = structuredClone(p);
+      next.cueToSfx.push({
+        id: ctx.newId(),
+        cueId: suggestion.cueId,
+        atMicros: suggestion.atMicros,
+        sfxAssetId: suggestion.sfxAssetId,
+        gainDb: suggestion.gainDb,
+        reason: suggestion.reason,
+        source: {
+          runId: suggestion.runId,
+          observationId: suggestion.observationId,
+          anchorId: suggestion.anchorId,
+          suggestionId: suggestion.suggestionId,
+          canvasId: suggestion.canvasId,
+          selection: structuredClone(suggestion.selection),
+          suggestionHash: suggestion.suggestionHash,
+          confidence: suggestion.confidence,
+        },
+        approval: { actor, approvedRevision: ctx.expectedRevision + 1 },
+      });
+      return next;
+    }
     default: {
       const unknown: never = body;
       return fail('UNSUPPORTED', 'unknown command body', { type: (unknown as { type?: unknown }).type });
@@ -400,7 +728,7 @@ export class MockBridge implements EditorBridge {
         if (!next) return { ok: false, error: { code: 'NOT_FOUND', message: 'nothing to redo' } };
         candidate = structuredClone(next);
       } else {
-        candidate = mutate(this.project, command.body, [], 0);
+        candidate = mutate(this.project, command.body, [], 0, { newId: this.newId, commandId: command.commandId, expectedRevision: command.expectedRevision });
         for (const field of ['id', 'schemaVersion', 'createdAt', 'revision'] as const) {
           if (candidate[field] !== this.project[field]) fail('VALIDATION_FAILED', 'immutable project metadata', { path: `/${field}` });
         }

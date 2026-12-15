@@ -6,6 +6,8 @@ mod commands;
 mod startup;
 use tauri::Manager;
 #[cfg(test)]
+mod m3_native_tests;
+#[cfg(test)]
 mod startup_tests;
 #[cfg(test)]
 mod tests;
@@ -19,6 +21,7 @@ fn main() {
             commands::project_save,
             commands::get_snapshot,
             commands::dispatch,
+            commands::dispatch_v12,
             commands::dispatch_batch,
             commands::undo,
             commands::redo,
@@ -30,7 +33,12 @@ fn main() {
             commands::job_status,
             commands::capture_motion_window,
             commands::quality_audit,
-            commands::media_cache_ingest
+            commands::media_cache_ingest,
+            commands::perception_capabilities_get,
+            commands::perception_runs_analyze,
+            commands::perception_cues_suggest,
+            commands::perception_variants_evaluate_matrix,
+            commands::perception_runs_record
         ])
         .setup(|app| {
             let startup_error = |error: backend::NativeError| {

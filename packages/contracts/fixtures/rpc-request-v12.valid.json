@@ -1,0 +1,19 @@
+{
+  "jsonrpc": "2.0",
+  "id": "req-v12-1",
+  "method": "perception.runs.analyze",
+  "params": {
+    "expectedRevision": 4,
+    "analysisMicros": "1000000",
+    "canvasId": "22222222-2222-4222-8222-222222222222",
+    "backend": "rgba-edge-saliency-v1",
+    "selection": {
+      "kind": "matrix",
+      "variantIds": [
+        "aaaaaaaa-0000-4000-8000-000000000001",
+        "aaaaaaaa-0000-4000-8000-000000000002"
+      ]
+    }
+  },
+  "contractVersion": "1.2.0"
+}

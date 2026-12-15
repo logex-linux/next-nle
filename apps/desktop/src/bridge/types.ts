@@ -6,6 +6,7 @@
  * services or native project-file operations.
  */
 import type { CommandError, EditorCommand, Project } from '@next-nle/contracts';
+import type { PerceptionClient } from '../perception/native-perception';
 import type { RenderPin } from './native-render';
 
 export type BridgeKind = 'mock' | 'tauri';
@@ -208,6 +209,12 @@ export interface EditorBridge {
 
   /** Opaque identity of the native activation currently observed by the bridge. */
   sessionIdentity?(): string | null;
+  /**
+   * Narrow, read-only M3 perception surface (v1.2). Absent when the backend has
+   * no perception lane; the client itself reports an explicit `UNSUPPORTED`
+   * when the shell does not register a command. There is no local fallback.
+   */
+  perception?(): PerceptionClient;
   fileInfo?(): ProjectFileInfo | null;
   saveProject?(locator?: string): Promise<ProjectFileInfo>;
   openProject?(target: Required<ProjectTarget>): Promise<Project>;

@@ -1,9 +1,13 @@
 //! Deterministic diagnostic evidence, not semantic segmentation or text/OCR certification.
 use crate::capture::CaptureOptions;
 use crate::{MediaError, RenderEngine, RenderSnapshot, Result};
-use next_nle_contracts::I64Micros;
-use serde::{Deserialize, Serialize};
+use next_nle_contracts::{
+    I64Micros, PerceptionRect, SubjectEvidence, SubjectEvidenceClass, VariantSelection,
+};
+use serde::de::Error as DeError;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 fn jump() -> f64 {
     0.12
 }
@@ -27,6 +31,14 @@ pub struct QualityOptions {
     pub export_times_micros: Option<Vec<I64Micros>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subject_box: Option<Value>,
+    /// v1.2 discriminated subject evidence: an approved anchor id, or an explicit reviewed
+    /// manual box with actor and rationale. Mutually exclusive with the legacy `subjectBox`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "strict_subject_evidence"
+    )]
+    pub subject_evidence: Option<SubjectEvidence>,
     #[serde(default = "jump")]
     pub max_layout_jump: f64,
     #[serde(default = "overlap")]
@@ -42,6 +54,268 @@ impl QualityOptions {
         serde_json::from_value(json!({})).unwrap()
     }
 }
+/// Strict parse of the discriminated evidence field: the exact key set of the selected mode is
+/// required, manual evidence needs a non-empty actor and rationale, and nothing else is
+/// accepted next to it.
+fn strict_subject_evidence<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<SubjectEvidence>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let Some(value) = Option::<Value>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    let object = value
+        .as_object()
+        .ok_or_else(|| D::Error::custom("subjectEvidence must be an object"))?;
+    let keys: BTreeSet<&str> = object.keys().map(String::as_str).collect();
+    let expected: BTreeSet<&str> = match object.get("mode").and_then(Value::as_str) {
+        Some("approved_anchor") => ["anchorId", "mode"].into_iter().collect(),
+        Some("manual") => ["actor", "box", "mode", "rationale"].into_iter().collect(),
+        _ => {
+            return Err(D::Error::custom(
+                "subjectEvidence mode must be approved_anchor or manual",
+            ))
+        }
+    };
+    if keys != expected {
+        return Err(D::Error::custom(
+            "subjectEvidence carries unknown, missing or conflicting fields",
+        ));
+    }
+    let evidence: SubjectEvidence =
+        serde_json::from_value(value).map_err(|error| D::Error::custom(error.to_string()))?;
+    if let SubjectEvidence::Manual {
+        actor, rationale, ..
+    } = &evidence
+    {
+        if actor.trim().is_empty() || rationale.trim().is_empty() {
+            return Err(D::Error::custom(
+                "manual subject evidence requires a non-empty actor and rationale",
+            ));
+        }
+    }
+    Ok(Some(evidence))
+}
+
+/// Which subject measurement an audit actually consumed.
+#[derive(Debug, Clone)]
+enum SubjectSource {
+    /// No v1.2 evidence field: the legacy `subjectBox` and the legacy heuristic fallback.
+    Legacy { box_value: Option<Value> },
+    Approved {
+        anchor_id: String,
+        resolved: ApprovedSubject,
+    },
+    Manual {
+        bounds: Value,
+        actor: String,
+        rationale: String,
+    },
+    /// Evidence was requested but cannot be resolved. Blocked; never substituted.
+    Unresolved { reason: String },
+}
+
+fn micros_of(value: &Value) -> Option<i64> {
+    value.as_str().and_then(|text| text.parse::<i64>().ok())
+}
+
+/// A reviewed rectangle is only measurement when it is a real, bounded perception rectangle.
+fn checked_bounds(value: &Value) -> Option<Value> {
+    let rect = PerceptionRect::new(
+        value["x"].as_f64()?,
+        value["y"].as_f64()?,
+        value["width"].as_f64()?,
+        value["height"].as_f64()?,
+    )
+    .ok()?;
+    serde_json::to_value(rect).ok()
+}
+
+/// The audit target's tagged selection comes from the pinned snapshot itself:
+/// `base:` is the base program and `variant:<id>` is the single-variant program.
+/// The native Program/QC/export lane has no matrix identity (Sprint 1), so a
+/// matrix target is not evidence for it and a matrix run never aliases a single
+/// variant. A run recorded under any other selection identity stays blocked.
+fn snapshot_selection(snapshot: &RenderSnapshot) -> Option<VariantSelection> {
+    if snapshot.variant == "base:" {
+        return Some(VariantSelection::Base);
+    }
+    snapshot
+        .variant
+        .strip_prefix("variant:")
+        .filter(|id| !id.is_empty())
+        .map(|id| VariantSelection::Single {
+            variant_id: id.to_owned(),
+        })
+}
+
+#[derive(Debug, Clone)]
+struct ApprovedSubject {
+    anchor_start: i64,
+    anchor_end: i64,
+    observation_start: i64,
+    observation_end: i64,
+    bounds: Value,
+}
+
+impl ApprovedSubject {
+    /// The reviewed rectangle applies only to a frame time that is inside both the approved
+    /// anchor interval and the recorded observation interval.
+    fn covers(&self, time: i64) -> bool {
+        let start = self.anchor_start.max(self.observation_start);
+        let end = self.anchor_end.min(self.observation_end);
+        start < end && time >= start && time < end
+    }
+}
+
+/// Resolve an approved, same-context semantic subject anchor to its reviewed rectangle and
+/// bind it to the actual rendered picture. Anything short of complete evidence returns `None`
+/// (blocked), never a heuristic or zero-area substitute.
+fn resolve_approved_subject(
+    engine: &RenderEngine,
+    snapshot: &RenderSnapshot,
+    anchor_id: &str,
+) -> Result<Option<ApprovedSubject>> {
+    let Some(anchor) = snapshot
+        .semantic_anchors
+        .iter()
+        .find(|anchor| anchor["id"] == anchor_id)
+    else {
+        return Ok(None);
+    };
+    if anchor["review"]["status"] != "approved"
+        || anchor["kind"] != "subject"
+        || !anchor["review"]["actor"]
+            .as_str()
+            .is_some_and(|actor| !actor.trim().is_empty())
+    {
+        return Ok(None);
+    }
+    let (Some(run_id), Some(observation_id)) = (
+        anchor["source"]["runId"].as_str(),
+        anchor["source"]["observationId"].as_str(),
+    ) else {
+        return Ok(None);
+    };
+    let Some(run) = snapshot.project["perceptionRuns"]
+        .as_array()
+        .and_then(|runs| runs.iter().find(|run| run["id"] == run_id))
+    else {
+        return Ok(None);
+    };
+    if run["projectId"] != snapshot.project["id"] || run["canvasId"] != snapshot.canvas["id"] {
+        return Ok(None);
+    }
+    // A recorded run may be older than the current revision, but it may never be from the
+    // future of the project that is being audited.
+    let source_revision = run["sourceRevision"].as_u64();
+    let project_revision = snapshot.project["revision"].as_u64();
+    if source_revision
+        .zip(project_revision)
+        .map_or(true, |(source, project)| source > project)
+    {
+        return Ok(None);
+    }
+    let selection = serde_json::from_value::<VariantSelection>(run["selection"].clone()).ok();
+    if selection.is_none() || selection != snapshot_selection(snapshot) {
+        return Ok(None);
+    }
+    // Bind the run to the picture it claims to have measured. A different MG source changes
+    // the picture determinant even when project/canvas/selection/time are unchanged.
+    let Some(run_time) = micros_of(&run["analysisMicros"]) else {
+        return Ok(None);
+    };
+    let Ok(frame) = engine.render_frame(snapshot, run_time) else {
+        return Ok(None);
+    };
+    let Ok(expected) = crate::perception::recorded_run_input_fingerprint(snapshot, run, &frame)
+    else {
+        return Ok(None);
+    };
+    if run["inputFingerprint"].as_str() != Some(expected.as_str()) {
+        return Ok(None);
+    }
+    let Some(observation) = run["observations"].as_array().and_then(|observations| {
+        observations
+            .iter()
+            .find(|observation| observation["observationId"] == observation_id)
+    }) else {
+        return Ok(None);
+    };
+    if observation["classification"] != "semantic" || checked_bounds(&observation["bbox"]).is_none()
+    {
+        return Ok(None);
+    }
+    let (Some(observation_start), Some(observation_end)) = (
+        micros_of(&observation["startMicros"]),
+        micros_of(&observation["endMicros"]),
+    ) else {
+        return Ok(None);
+    };
+    let (Some(anchor_start), Some(anchor_end)) = (
+        micros_of(&anchor["startMicros"]),
+        micros_of(&anchor["endMicros"]),
+    ) else {
+        return Ok(None);
+    };
+    if observation_end <= observation_start || anchor_end <= anchor_start {
+        return Ok(None);
+    }
+    let Some(bounds) = checked_bounds(&anchor["bbox"]) else {
+        return Ok(None);
+    };
+    Ok(Some(ApprovedSubject {
+        anchor_start,
+        anchor_end,
+        observation_start,
+        observation_end,
+        bounds,
+    }))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SubjectVerdict {
+    Pass,
+    Fail,
+    Blocked,
+}
+
+/// A subject check may only pass when every evaluated frame carried the same approved/manual
+/// evidence. A heuristic saliency box is never an approved subject, even with zero overlap.
+fn subject_verdict(
+    source: &SubjectSource,
+    measured_frames: usize,
+    total_frames: usize,
+    occlusions: usize,
+) -> SubjectVerdict {
+    let complete = total_frames > 0 && measured_frames == total_frames;
+    if !complete {
+        return SubjectVerdict::Blocked;
+    }
+    match source {
+        SubjectSource::Approved { .. } | SubjectSource::Manual { .. } => {
+            if occlusions == 0 {
+                SubjectVerdict::Pass
+            } else {
+                SubjectVerdict::Fail
+            }
+        }
+        // The legacy supplied box keeps M2's manual-measurement behavior.
+        SubjectSource::Legacy { box_value: Some(_) } => {
+            if occlusions == 0 {
+                SubjectVerdict::Pass
+            } else {
+                SubjectVerdict::Fail
+            }
+        }
+        // Legacy auto-saliency is a heuristic candidate, never an approved subject.
+        SubjectSource::Legacy { box_value: None } => SubjectVerdict::Blocked,
+        SubjectSource::Unresolved { .. } => SubjectVerdict::Blocked,
+    }
+}
+
 fn audit_time() -> Result<String> {
     let date = std::process::Command::new("/bin/date")
         .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
@@ -122,6 +396,37 @@ impl RenderEngine {
         if std::env::consts::ARCH != "aarch64" {
             return Err(MediaError::new("UNSUPPORTED_AUDIT_PLATFORM", "approved quality schema has no macOS Intel renderer platform; no fabricated arm64 tag"));
         }
+        if options.subject_evidence.is_some() && options.subject_box.is_some() {
+            return Err(MediaError::new(
+                "SUBJECT_EVIDENCE_CONFLICT",
+                "subjectEvidence and the legacy subjectBox are mutually exclusive",
+            ));
+        }
+        let subject = match &options.subject_evidence {
+            None => SubjectSource::Legacy {
+                box_value: options.subject_box.clone(),
+            },
+            Some(SubjectEvidence::ApprovedAnchor { anchor_id }) => {
+                match resolve_approved_subject(self, snapshot, anchor_id)? {
+                    Some(resolved) => SubjectSource::Approved {
+                        anchor_id: anchor_id.clone(),
+                        resolved,
+                    },
+                    None => SubjectSource::Unresolved {
+                        reason: "approved-anchor subject evidence could not be resolved against this project/run/canvas/selection/time or the recorded picture snapshot".into(),
+                    },
+                }
+            }
+            Some(SubjectEvidence::Manual {
+                bounds,
+                actor,
+                rationale,
+            }) => SubjectSource::Manual {
+                bounds: serde_json::to_value(bounds)?,
+                actor: actor.clone(),
+                rationale: rationale.clone(),
+            },
+        };
         if let Some(rect) = &options.subject_box {
             if rect.as_object().map_or(true, |r| r.len() != 4)
                 || rect["width"].as_f64().map_or(true, |n| n <= 0.0)
@@ -159,7 +464,7 @@ impl RenderEngine {
             .map(|p| crate::hash_file(&self.root.resolve(p)?))
             .transpose()?;
         let key = crate::digest(&crate::canonical_json(
-            &json!({"version":6,"snapshot":snapshot.determinant,"options":options,"exportHash":export_hash}),
+            &json!({"version":7,"snapshot":snapshot.determinant,"options":options,"exportHash":export_hash}),
         )?);
         let path = format!(".analysis/{}/audit-{key}.json", snapshot.determinant);
         let output = self.root.output(&path)?;
@@ -170,6 +475,8 @@ impl RenderEngine {
         }
         let mut checks = Vec::new();
         let mut windows = Vec::new();
+        let mut subject_checks = 0usize;
+        let mut subject_blocks = 0usize;
         let has_footage = snapshot.project["tracks"]
             .as_array()
             .unwrap()
@@ -181,10 +488,11 @@ impl RenderEngine {
             let evidence = vec![window["contactSheetPath"].clone()];
             let mut metrics = window["metrics"].clone();
             let mut max_overlap = 0.0f64;
-            let mut measured = false;
+            let mut measured_frames = 0usize;
             let mut occlusions = 0;
             let mut safe_violations = 0u64;
-            for frame in window["frames"].as_array().unwrap() {
+            let frames = window["frames"].as_array().unwrap();
+            for frame in frames {
                 let time = nle_core::timeline::micros(&frame["timeMicros"])?;
                 let foreground = self.render_foreground_frame(snapshot, time)?;
                 let outside = crate::capture::foreground_safe_outside_ratio(
@@ -193,20 +501,38 @@ impl RenderEngine {
                     options.capture.thumbnail_width,
                 )?;
                 safe_violations += u64::from(outside > 0.001);
-                let bbox = options.subject_box.as_ref().or_else(|| {
-                    if has_footage {
-                        frame["visual"]["salientRegion"]
-                            .get("bbox")
-                            .filter(|b| !b.is_null())
-                    } else {
-                        None
+                let bbox = match &subject {
+                    SubjectSource::Legacy {
+                        box_value: Some(value),
+                    } => Some(value.clone()),
+                    SubjectSource::Legacy { box_value: None } => {
+                        if has_footage {
+                            frame["visual"]["salientRegion"]
+                                .get("bbox")
+                                .filter(|b| !b.is_null())
+                                .cloned()
+                        } else {
+                            None
+                        }
                     }
-                });
+                    // The approved rectangle only applies where both the recorded anchor and
+                    // observation intervals really cover the evaluated frame time. No frame
+                    // borrows another frame's evidence.
+                    SubjectSource::Approved { resolved, .. } => {
+                        if resolved.covers(time) {
+                            Some(resolved.bounds.clone())
+                        } else {
+                            None
+                        }
+                    }
+                    SubjectSource::Manual { bounds, .. } => Some(bounds.clone()),
+                    SubjectSource::Unresolved { .. } => None,
+                };
                 if let Some(bbox) = bbox {
-                    let score = self.mg_subject_overlap(snapshot, time, bbox)?;
+                    let score = self.mg_subject_overlap(snapshot, time, &bbox)?;
                     max_overlap = max_overlap.max(score);
                     occlusions += usize::from(score > options.max_subject_overlap);
-                    measured = true;
+                    measured_frames += 1;
                 }
             }
             metrics["subjectOverlapScore"] = max_overlap.into();
@@ -241,27 +567,78 @@ impl RenderEngine {
                 &evidence,
                 id,
             ));
-            checks.push(check(
+            let total_frames = frames.len();
+            let (evidence_class, message) = match (&subject, measured_frames, total_frames) {
+                (SubjectSource::Approved { .. }, 0, _) => (
+                    Some(SubjectEvidenceClass::Missing),
+                    format!("MG alpha overlap={max_overlap:.6}; no evaluated frame had approved-anchor subject evidence matching this project/run/canvas/selection/time, so no subject box was substituted"),
+                ),
+                (SubjectSource::Approved { .. }, measured, total) if measured < total => (
+                    Some(SubjectEvidenceClass::Missing),
+                    format!("MG alpha overlap={max_overlap:.6}; only {measured}/{total} evaluated frames had matching approved-anchor subject evidence; missing frames stay blocked"),
+                ),
+                (SubjectSource::Approved { .. }, _, _) => (
+                    Some(SubjectEvidenceClass::ApprovedAnchor),
+                    format!("MG alpha overlap={max_overlap:.6}; approved review-anchored subject bounds from a recorded perception run, not semantic segmentation"),
+                ),
+                (SubjectSource::Manual { .. }, 0, _) => (
+                    Some(SubjectEvidenceClass::Missing),
+                    format!("MG alpha overlap={max_overlap:.6}; reviewed manual subject bounds could not be measured on any evaluated frame"),
+                ),
+                (SubjectSource::Manual { .. }, measured, total) if measured < total => (
+                    Some(SubjectEvidenceClass::Missing),
+                    format!("MG alpha overlap={max_overlap:.6}; only {measured}/{total} evaluated frames carried reviewed manual subject bounds"),
+                ),
+                (SubjectSource::Manual { .. }, _, _) => (
+                    Some(SubjectEvidenceClass::Manual),
+                    format!("MG alpha overlap={max_overlap:.6}; reviewed manual subject evidence, not approved perception"),
+                ),
+                (SubjectSource::Unresolved { reason }, _, _) => (
+                    Some(SubjectEvidenceClass::Missing),
+                    format!("MG alpha overlap={max_overlap:.6}; approved-anchor subject evidence could not be resolved: {reason}; no subject box was substituted"),
+                ),
+                (SubjectSource::Legacy { box_value: Some(_) }, 0, _) => (
+                    None,
+                    format!("MG alpha overlap={max_overlap:.6}; supplied subject candidate could not be measured on any evaluated frame"),
+                ),
+                (SubjectSource::Legacy { box_value: Some(_) }, measured, total) if measured < total => (
+                    None,
+                    format!("MG alpha overlap={max_overlap:.6}; supplied subject candidate covered only {measured}/{total} evaluated frames"),
+                ),
+                (SubjectSource::Legacy { box_value: Some(_) }, _, _) => (
+                    None,
+                    format!("MG alpha overlap={max_overlap:.6}; supplied or contrast-saliency subject candidate, not semantic segmentation"),
+                ),
+                (SubjectSource::Legacy { box_value: None }, 0, _) => (
+                    Some(SubjectEvidenceClass::Missing),
+                    format!("MG alpha overlap={max_overlap:.6}; no footage subject evidence or supplied subjectBox"),
+                ),
+                (SubjectSource::Legacy { box_value: None }, measured, total) => (
+                    Some(SubjectEvidenceClass::Heuristic),
+                    format!("MG alpha overlap={max_overlap:.6}; heuristic RGBA saliency on {measured}/{total} evaluated frames is not an approved subject; blocked"),
+                ),
+            };
+            let verdict = subject_verdict(&subject, measured_frames, total_frames, occlusions);
+            let mut subject_check = check(
                 "subject_occlusion",
-                if !measured {
-                    "blocked"
-                } else if occlusions == 0 {
-                    "pass"
-                } else {
-                    "fail"
+                match verdict {
+                    SubjectVerdict::Pass => "pass",
+                    SubjectVerdict::Fail => "fail",
+                    SubjectVerdict::Blocked => "blocked",
                 },
                 "warning",
-                format!(
-                    "MG alpha overlap={max_overlap:.6}; {}",
-                    if measured {
-                        "supplied or contrast-saliency subject candidate, not semantic segmentation"
-                    } else {
-                        "no footage subject evidence or supplied subjectBox"
-                    }
-                ),
+                message,
                 &evidence,
                 id,
-            ));
+            );
+            if let Some(class) = evidence_class {
+                subject_check["subjectEvidence"] = json!(class);
+            }
+            subject_checks += 1;
+            if subject_check["status"] == "blocked" {
+                subject_blocks += 1;
+            }
+            checks.push(subject_check);
             windows.push(json!({"windowId":window["windowId"],"startFrame":window["startFrame"],"endFrame":window["endFrame"],"startTimeMicros":window["startTimeMicros"],"endTimeMicros":window["endTimeMicros"],"contactSheetPath":window["contactSheetPath"],"metrics":metrics}));
         }
         let mut representatives = capture["representativeFrames"].as_array().unwrap().clone();
@@ -366,7 +743,33 @@ impl RenderEngine {
             .flat_map(|t| t["clips"].as_array().unwrap())
             .find_map(|c| c["seed"].as_u64())
             .unwrap_or(0);
-        let report = json!({"schemaVersion":"1.1.0","auditId":audit_id(&key),"projectId":snapshot.project["id"],"revision":snapshot.project["revision"],"createdAt":created.trim(),"renderer":{"version":"next-nle-media-m2","platform":"macos-arm64","fpsNumerator":fps["numerator"],"fpsDenominator":fps["denominator"],"seed":seed,"handoffDigest":format!("sha256:{}",snapshot.determinant),"pipeline":"preview-frame-export-shared"},"status":if failed>0{"fail"}else if blocked>0{"blocked"}else{"pass"},"summary":{"passed":passed,"failed":failed,"warnings":warnings,"score":100.0*passed as f64/checks.len()as f64},"representativeFrames":representatives,"motionWindows":windows,"contactSheets":capture["contactSheets"],"finalFreezeFrame":capture["finalFreezeFrame"],"checks":checks});
+        let mut report = json!({"schemaVersion":"1.1.0","auditId":audit_id(&key),"projectId":snapshot.project["id"],"revision":snapshot.project["revision"],"createdAt":created.trim(),"renderer":{"version":"next-nle-media-m2","platform":"macos-arm64","fpsNumerator":fps["numerator"],"fpsDenominator":fps["denominator"],"seed":seed,"handoffDigest":format!("sha256:{}",snapshot.determinant),"pipeline":"preview-frame-export-shared"},"status":if failed>0{"fail"}else if blocked>0{"blocked"}else{"pass"},"summary":{"passed":passed,"failed":failed,"warnings":warnings,"score":100.0*passed as f64/checks.len()as f64},"representativeFrames":representatives,"motionWindows":windows,"contactSheets":capture["contactSheets"],"finalFreezeFrame":capture["finalFreezeFrame"],"checks":checks});
+        // The audit names the evidence it actually consumed, and only that.
+        match &subject {
+            SubjectSource::Approved { anchor_id, .. }
+                if subject_checks > 0 && subject_blocks == 0 =>
+            {
+                report["subjectEvidence"] =
+                    json!({"mode": "approved_anchor", "anchorId": anchor_id});
+            }
+            SubjectSource::Manual {
+                bounds,
+                actor,
+                rationale,
+            } if subject_checks > 0 && subject_blocks == 0 => {
+                report["subjectEvidence"] = json!({
+                    "mode": "manual",
+                    "box": bounds,
+                    "actor": actor,
+                    "rationale": rationale,
+                });
+            }
+            _ => {}
+        }
+        // A report that names the v1.2 discriminated evidence is a v1.2 document.
+        if report.get("subjectEvidence").is_some() {
+            report["schemaVersion"] = json!("1.2.0");
+        }
         let result = json!({"audit":report,"snapshotHash":snapshot.determinant,"relativePath":path,"capture":capture,"exportParity":parity,"methodology":"thumbnail-alpha-safe-area + sampled-RGB-jump + nonblack-opening + optional supplied/contrast subject candidate; no OCR or semantic subject model"});
         if let Some(winner) = crate::cache::publish_receipt(&output, &result)? {
             self.validate_audit_receipt(&winner, snapshot, &result["capture"], &key, &path)?;
@@ -586,5 +989,50 @@ mod layout_tests {
     fn two_or_more_distinct_samples_measure_the_window() {
         assert!(layout_is_measured(2));
         assert!(layout_is_measured(24));
+    }
+}
+
+#[cfg(test)]
+mod subject_evidence_tests {
+    use super::*;
+
+    #[test]
+    fn heuristic_saliency_never_passes_even_with_zero_occlusions() {
+        let source = SubjectSource::Legacy { box_value: None };
+        assert_eq!(subject_verdict(&source, 3, 3, 0), SubjectVerdict::Blocked);
+    }
+
+    #[test]
+    fn approved_and_manual_evidence_pass_only_when_every_frame_is_measured() {
+        let approved = SubjectSource::Approved {
+            anchor_id: "55555555-5555-4555-8555-555555555555".into(),
+            resolved: ApprovedSubject {
+                anchor_start: 0,
+                anchor_end: 1_000_000,
+                observation_start: 0,
+                observation_end: 1_000_000,
+                bounds: serde_json::json!({"x":0.1,"y":0.1,"width":0.2,"height":0.2}),
+            },
+        };
+        let manual = SubjectSource::Manual {
+            bounds: serde_json::json!({"x":0.1,"y":0.1,"width":0.2,"height":0.2}),
+            actor: "reviewer".into(),
+            rationale: "measured".into(),
+        };
+        assert_eq!(subject_verdict(&approved, 2, 2, 0), SubjectVerdict::Pass);
+        assert_eq!(subject_verdict(&manual, 2, 2, 0), SubjectVerdict::Pass);
+        assert_eq!(subject_verdict(&approved, 1, 2, 0), SubjectVerdict::Blocked);
+        assert_eq!(subject_verdict(&manual, 0, 2, 0), SubjectVerdict::Blocked);
+        assert_eq!(subject_verdict(&approved, 2, 2, 1), SubjectVerdict::Fail);
+    }
+
+    #[test]
+    fn the_legacy_supplied_box_keeps_its_manual_pass_and_fail_behavior() {
+        let supplied = SubjectSource::Legacy {
+            box_value: Some(serde_json::json!({"x":0.1,"y":0.1,"width":0.2,"height":0.2})),
+        };
+        assert_eq!(subject_verdict(&supplied, 2, 2, 0), SubjectVerdict::Pass);
+        assert_eq!(subject_verdict(&supplied, 2, 2, 1), SubjectVerdict::Fail);
+        assert_eq!(subject_verdict(&supplied, 1, 2, 0), SubjectVerdict::Blocked);
     }
 }

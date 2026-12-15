@@ -60,6 +60,7 @@ pub struct ContinuityContract {
     pub reset_policy: String,
     pub accepts_handoff: bool,
     pub produces_handoff: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
 }
 
@@ -68,8 +69,11 @@ pub struct ContinuityContract {
 pub struct RenderHints {
     pub default_duration_micros: I64Micros,
     pub renderer: Renderer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion_style: Option<MotionStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<Camera>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette: Option<Vec<String>>,
 }
 

@@ -45,7 +45,7 @@ export function JobsPanel() {
           onChange={(v) => app.set((s) => ({ ...s, aspect: v as Aspect }))}
         />
         <Segmented<ExportProfile> label="导出格式" value={profile} options={PROFILES} onChange={(v) => app.set((s) => ({ ...s, exportProfile: v }))} />
-        <Button variant="primary" icon="export" disabled={!status?.capabilities.jobs} onClick={() => startExport(aspect, profile)}>
+        <Button variant="primary" icon="export" disabled={!status?.capabilities.jobs} onClick={() => void startExport(aspect, profile)}>
           开始导出
         </Button>
         <div className="insp-note">

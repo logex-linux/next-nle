@@ -277,6 +277,10 @@ impl ManagedBackend {
                     "/project",
                 ));
             }
+            drop(saved);
+            // The replaced activation is closed: it keeps no admitted run handle, so a
+            // receipt measured for the old document can never be recorded afterwards.
+            current.service.reset_perception_scope();
         }
         let service = Arc::new(Service::new(
             root.clone(),
@@ -290,6 +294,12 @@ impl ManagedBackend {
         if let Some(observer) = observer {
             service.set_job_observer(observer)?;
         }
+        // Bind the process-local run admission store to this activation before any
+        // perception call can mint a handle, so every admitted run belongs to the
+        // session that measured it and to nothing else. The binding is the native
+        // activation identity itself, never a caller-supplied value.
+        let activation = opaque_activation_id();
+        service.activate_perception_scope(&activation)?;
         let params = match (project, locator.as_ref()) {
             (Some(project), None) => json!({"project":project}),
             (None, Some(locator)) => json!({"locator":locator}),
@@ -321,7 +331,7 @@ impl ManagedBackend {
             service,
             project_id,
             root,
-            activation: opaque_activation_id(),
+            activation,
             saved: Mutex::new(saved),
             pins: Mutex::new(PinStore::default()),
         });
@@ -556,8 +566,227 @@ impl Session {
     }
 }
 
+/// Versioned contract surface selected by the perception native wrappers.
+/// The version is always explicit: a missing or older selection never silently
+/// reaches a newer method, so the wrapper refuses to infer it.
+pub(crate) const PERCEPTION_CONTRACT_VERSION: &str = "1.2.0";
+
+/// The exact perception native envelope accepted from the renderer:
+/// `{ input, expectedSessionId, contractVersion: "1.2.0" }`. There is no
+/// optional/snapshot key and no default version.
+pub(crate) struct PerceptionEnvelope {
+    pub input: Value,
+    pub session_id: String,
+}
+
+/// Parse and strictly validate a perception invoke envelope.
+///
+/// Missing, wrong-typed or extra keys fail with `VALIDATION_FAILED` rather than
+/// being coerced; `contractVersion` must be explicitly `1.2.0`, so a legacy
+/// caller can never be treated as a v1.2 surface by default.
+pub(crate) fn perception_envelope(body: &Value) -> Result<PerceptionEnvelope> {
+    if serde_json::to_vec(body)
+        .map(|bytes| bytes.len() > nle_bridge::MAX_RPC_BYTES)
+        .unwrap_or(true)
+    {
+        return Err(NativeError::new(
+            "RESOURCE_LIMIT",
+            "native input exceeds 16 MiB",
+            "/",
+        ));
+    }
+    let Value::Object(body) = body else {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            "expected a JSON object envelope",
+            "/",
+        ));
+    };
+    for key in body.keys() {
+        if !matches!(
+            key.as_str(),
+            "input" | "expectedSessionId" | "contractVersion"
+        ) {
+            return Err(NativeError::new(
+                "VALIDATION_FAILED",
+                format!("unknown envelope field `{key}`"),
+                &format!("/{key}"),
+            ));
+        }
+    }
+    let input = body
+        .get("input")
+        .ok_or_else(|| NativeError::new("VALIDATION_FAILED", "input is required", "/input"))?;
+    if !input.is_object() {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            "input must be an object",
+            "/input",
+        ));
+    }
+    let session_id = match body.get("expectedSessionId") {
+        Some(Value::String(id)) if !id.is_empty() => id.clone(),
+        _ => {
+            return Err(NativeError::new(
+                "VALIDATION_FAILED",
+                "expectedSessionId is required",
+                "/expectedSessionId",
+            ))
+        }
+    };
+    match body.get("contractVersion") {
+        Some(Value::String(version)) if version == PERCEPTION_CONTRACT_VERSION => {}
+        Some(Value::String(_)) => {
+            return Err(NativeError::new(
+                "VALIDATION_FAILED",
+                "perception commands require contractVersion 1.2.0",
+                "/contractVersion",
+            ))
+        }
+        _ => {
+            return Err(NativeError::new(
+                "VALIDATION_FAILED",
+                "contractVersion is required",
+                "/contractVersion",
+            ))
+        }
+    }
+    Ok(PerceptionEnvelope {
+        input: input.clone(),
+        session_id,
+    })
+}
+
+/// Normalize a `perception_runs_record` input into a single `EditorCommand`.
+///
+/// Two shapes are accepted, both carrying the admitted `runHandle` and the
+/// `expectedRevision`: a full command under `command`, or the flat runs-record
+/// params. Only `perception.runs.record` is allowed through this native lane,
+/// so no other command body can ride the run-admission path. The bridge is the
+/// authority that rebinds the handle to its admitted run; this layer never
+/// fabricates truth or writes a project/state/file directly.
+pub(crate) fn runs_record_command(input: &Value) -> Result<Value> {
+    let command = match input.get("command") {
+        Some(command) => command.clone(),
+        None => {
+            let field = |name: &str| {
+                input.get(name).cloned().ok_or_else(|| {
+                    NativeError::new(
+                        "VALIDATION_FAILED",
+                        format!("{name} is required"),
+                        &format!("/{name}"),
+                    )
+                })
+            };
+            json!({
+                "commandId": field("commandId")?,
+                "expectedRevision": field("expectedRevision")?,
+                "body": {
+                    "type": "perception.runs.record",
+                    "run": field("run")?,
+                    "runHandle": field("runHandle")?,
+                },
+            })
+        }
+    };
+    let body = command
+        .get("body")
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
+            NativeError::new(
+                "VALIDATION_FAILED",
+                "command body is required",
+                "/command/body",
+            )
+        })?;
+    if body.get("type").and_then(Value::as_str) != Some("perception.runs.record") {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            "perception_runs_record only accepts perception.runs.record",
+            "/command/body/type",
+        ));
+    }
+    if !body
+        .get("runHandle")
+        .and_then(Value::as_str)
+        .is_some_and(|handle| !handle.is_empty())
+    {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            "runHandle is required",
+            "/command/body/runHandle",
+        ));
+    }
+    if !body.get("run").is_some_and(Value::is_object) {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            "run is required",
+            "/command/body/run",
+        ));
+    }
+    if command
+        .get("expectedRevision")
+        .and_then(Value::as_u64)
+        .is_none()
+    {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            "expectedRevision is required",
+            "/command/expectedRevision",
+        ));
+    }
+    if command.get("commandId").and_then(Value::as_str).is_none() {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            "commandId is required",
+            "/command/commandId",
+        ));
+    }
+    Ok(command)
+}
+
+/// Validate a read-only perception request against its frozen v1.2 params
+/// schema, then forward it on the explicit `1.2.0` surface. Validation runs
+/// here so a malformed request never reaches the bridge and always reports
+/// `VALIDATION_FAILED` rather than a transport-level error.
+pub(crate) fn perception_read(session: &Session, method: &str, input: Value) -> Result<Value> {
+    let definition = match method {
+        "perception.capabilities.get" => "PerceptionCapabilitiesParams",
+        "perception.runs.analyze" => "PerceptionRunsAnalyzeParams",
+        "perception.cues.suggest" => "PerceptionCuesSuggestParams",
+        "perception.variants.evaluate_matrix" => "PerceptionVariantsEvaluateMatrixParams",
+        _ => {
+            return Err(NativeError::new(
+                "UNSUPPORTED",
+                "unknown perception method",
+                "/method",
+            ))
+        }
+    };
+    nle_core::schema::contract(nle_core::schema::Contract::Rpc).definition(definition, &input)?;
+    rpc_versioned(&session.service, method, input, PERCEPTION_CONTRACT_VERSION)
+}
+
 pub fn rpc(service: &Service, method: &str, params: Value) -> Result<Value> {
-    let response = service.handle(nle_bridge::request(json!(1), method, params));
+    respond(service, nle_bridge::request(json!(1), method, params))
+}
+
+/// RPC on an explicit contract surface. Used only by the v1.2 perception
+/// wrappers; legacy callers keep `rpc`, which omits `contractVersion` and so
+/// keeps the frozen 1.1.0 behavior.
+pub(crate) fn rpc_versioned(
+    service: &Service,
+    method: &str,
+    params: Value,
+    contract_version: &str,
+) -> Result<Value> {
+    let mut request = nle_bridge::request(json!(1), method, params);
+    request["contractVersion"] = json!(contract_version);
+    respond(service, request)
+}
+
+fn respond(service: &Service, request: Value) -> Result<Value> {
+    let response = service.handle(request);
     if let Some(result) = response.get("result") {
         return Ok(result.clone());
     }

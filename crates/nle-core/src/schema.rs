@@ -164,6 +164,25 @@ impl Validator {
                 self.check(child, v, path, depth + 1)?;
             }
         }
+        // `not` and `if`/`then`/`else` are applicators: they never change the reported
+        // path, and a failed branch reports the original path of the tested value.
+        if let Some(spec) = s.get("not") {
+            if self.check(spec, v, path, depth + 1).is_ok() {
+                return Err(bad("not schema matched"));
+            }
+        }
+        if let Some(cond) = s.get("if") {
+            // Short circuit: only the selected branch runs, so an optional `then` carrying
+            // `required` cannot reject the values its `if` did not select.
+            let branch = if self.check(cond, v, path, depth + 1).is_ok() {
+                "then"
+            } else {
+                "else"
+            };
+            if let Some(spec) = s.get(branch) {
+                self.check(spec, v, path, depth + 1)?;
+            }
+        }
         if let Some(c) = s.get("const") {
             if v != c {
                 return Err(bad("const mismatch"));
@@ -193,6 +212,10 @@ impl Validator {
             for (key, valid) in [
                 ("minimum", s["minimum"].as_f64().map_or(true, |x| n >= x)),
                 ("maximum", s["maximum"].as_f64().map_or(true, |x| n <= x)),
+                (
+                    "exclusiveMinimum",
+                    s["exclusiveMinimum"].as_f64().map_or(true, |x| n > x),
+                ),
             ] {
                 if !valid {
                     return Err(bad(key));

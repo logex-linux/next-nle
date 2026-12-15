@@ -27,6 +27,8 @@ import { ControlField } from './ControlField';
 import { HandoffDebugger } from './HandoffDebugger';
 import { NativeMgIngest } from './NativeMgIngest';
 import { DirectorQcPanel } from '../qc/DirectorQcPanel';
+import { AdaptiveMotionPanel } from '../perception/AdaptiveMotionPanel';
+import { PerceptionWorkspace } from '../perception/PerceptionWorkspace';
 import { fieldsFor } from './schema-controls';
 
 const EMPTY_DRAFT: Record<string, unknown> = {};
@@ -77,7 +79,10 @@ export function InspectorPanel() {
   return (
     <aside className="inspector" aria-label="Inspector">
       {project && loc ? <ClipHeader project={project} loc={loc} /> : <div className="insp-head"><span className="insp-title">检查器</span><span className="insp-sub">Inspector</span></div>}
-      <div className="insp-body">{project && loc ? <ClipInspector project={project} loc={loc} /> : project ? <ProjectOverview project={project} /> : null}</div>
+      <div className="insp-body">
+        {project && loc ? <ClipInspector project={project} loc={loc} /> : project ? <ProjectOverview project={project} /> : null}
+        {project && <PerceptionWorkspace project={project} />}
+      </div>
     </aside>
   );
 }
@@ -211,7 +216,10 @@ function MgSections({ project, clip }: { project: Project; clip: MgClip }) {
   const out = useMemo(() => outgoingHandoff(project, clip), [project, clip]);
   const values = { ...clip.props, ...drafts };
   const schema = shot?.definition.propsSchema as SchemaNode | undefined;
-  const fields = useMemo(() => (schema ? fieldsFor(schema) : []), [schema]);
+  // `adaptive` is derived, read-only props owned by AdaptiveMotionPanel; it is
+  // persisted only through that panel's explicit EditorCommand.
+  const fields = useMemo(() => (schema ? fieldsFor(schema).filter((field) => field.key !== 'adaptive') : []), [schema]);
+  const consumesAdaptive = useMemo(() => !!schema?.properties && Object.prototype.hasOwnProperty.call(schema.properties, 'adaptive'), [schema]);
 
   const commitProp = async (key: string, value: unknown) => {
     const next = { ...clip.props, [key]: value };
@@ -285,6 +293,8 @@ function MgSections({ project, clip }: { project: Project; clip: MgClip }) {
           ))}
         </div>
       </Section>
+
+      {consumesAdaptive && <AdaptiveMotionPanel project={project} clip={clip} />}
 
       <Section title="Handoff" tail={out.handoff ? 'outgoing ready' : 'outgoing missing'}>
         <HandoffDebugger clip={clip} />

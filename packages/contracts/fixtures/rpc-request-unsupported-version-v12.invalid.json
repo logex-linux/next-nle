@@ -1,0 +1,7 @@
+{
+  "jsonrpc": "2.0",
+  "id": "req-v12-2",
+  "method": "perception.capabilities.get",
+  "params": {},
+  "contractVersion": "1.3.0"
+}

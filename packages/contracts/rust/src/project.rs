@@ -1,5 +1,10 @@
-use crate::common::{AspectRatio, I64Micros, JsonObject, Rational, Uuid};
-use serde::{Deserialize, Serialize};
+use crate::common::{AspectRatio, ContractValueError, I64Micros, JsonObject, Rational, Uuid};
+use crate::perception::{
+    AnchorReview, AnchorSource, CueApproval, CueSource, PerceptionRect, PerceptionReviewEvent,
+    PerceptionRun,
+};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +24,10 @@ pub struct Project {
     pub variants: Vec<VariantOverlay>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoints: Option<Vec<Checkpoint>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perception_runs: Option<Vec<PerceptionRun>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perception_review_events: Option<Vec<PerceptionReviewEvent>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +101,7 @@ pub struct Asset {
     pub kind: AssetKind,
     pub relative_path: String,
     pub content_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe: Option<MediaProbe>,
 }
 
@@ -109,9 +119,13 @@ pub struct MediaStream {
     pub index: u32,
     pub kind: MediaStreamKind,
     pub codec: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_rate: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channels: Option<u16>,
 }
 
@@ -249,6 +263,16 @@ pub struct NormalizedRect {
     pub height: f64,
 }
 
+impl NormalizedRect {
+    /// Promote a legacy placement rectangle to a checked perception measurement.
+    ///
+    /// Legacy `NormalizedRect` values keep their original zero-size semantics; only a
+    /// perception measurement requires positive size and total bounds.
+    pub fn to_perception_rect(&self) -> Result<PerceptionRect, ContractValueError> {
+        PerceptionRect::new(self.x, self.y, self.width, self.height)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SemanticAnchorKind {
@@ -260,7 +284,7 @@ pub enum SemanticAnchorKind {
     Scene,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SemanticAnchor {
     pub id: Uuid,
@@ -268,9 +292,90 @@ pub struct SemanticAnchor {
     pub label: String,
     pub start_micros: I64Micros,
     pub end_micros: I64Micros,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bbox: Option<NormalizedRect>,
     pub confidence: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<JsonObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<AnchorSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<AnchorReview>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SemanticAnchorWire {
+    id: Uuid,
+    kind: SemanticAnchorKind,
+    label: String,
+    start_micros: I64Micros,
+    end_micros: I64Micros,
+    #[serde(default, deserialize_with = "crate::common::deserialize_present")]
+    bbox: Option<NormalizedRect>,
+    confidence: f64,
+    #[serde(default, deserialize_with = "crate::common::deserialize_present")]
+    metadata: Option<JsonObject>,
+    #[serde(default)]
+    source: Option<AnchorSource>,
+    #[serde(default)]
+    review: Option<AnchorReview>,
+}
+
+impl TryFrom<SemanticAnchorWire> for SemanticAnchor {
+    type Error = ContractValueError;
+
+    /// Mirror the project schema source conditional: a sourced anchor carries review state,
+    /// a present bbox must be a valid perception rectangle, and a sourced subject requires a
+    /// bbox. Unsourced legacy anchors keep their original bbox semantics.
+    fn try_from(wire: SemanticAnchorWire) -> Result<Self, Self::Error> {
+        if !wire.confidence.is_finite() || !(0.0..=1.0).contains(&wire.confidence) {
+            return Err(ContractValueError::new(
+                "confidence must be a finite number in [0, 1]",
+            ));
+        }
+        if wire.source.is_some() {
+            if wire.review.is_none() {
+                return Err(ContractValueError::new(
+                    "a sourced anchor requires review state",
+                ));
+            }
+            match &wire.bbox {
+                Some(bbox) => {
+                    bbox.to_perception_rect()?;
+                }
+                None if wire.kind == SemanticAnchorKind::Subject => {
+                    return Err(ContractValueError::new(
+                        "a sourced subject anchor requires a bbox",
+                    ));
+                }
+                None => {}
+            }
+        }
+        Ok(SemanticAnchor {
+            id: wire.id,
+            kind: wire.kind,
+            label: wire.label,
+            start_micros: wire.start_micros,
+            end_micros: wire.end_micros,
+            bbox: wire.bbox,
+            confidence: wire.confidence,
+            metadata: wire.metadata,
+            source: wire.source,
+            review: wire.review,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for SemanticAnchor {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        SemanticAnchorWire::deserialize(deserializer)?
+            .try_into()
+            .map_err(D::Error::custom)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -281,7 +386,12 @@ pub struct CueToSfx {
     pub at_micros: I64Micros,
     pub sfx_asset_id: Uuid,
     pub gain_db: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<CueSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<CueApproval>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -300,7 +410,9 @@ pub enum VariantOverrideOp {
 pub struct VariantOverride {
     pub op: VariantOverrideOp,
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<serde_json::Value>,
 }
 

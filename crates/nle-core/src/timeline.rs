@@ -20,16 +20,31 @@ pub fn micros(v: &Value) -> Result<i64> {
 fn fail(path: &str, message: &str) -> EditError {
     EditError::new("VALIDATION_FAILED", message, path)
 }
+/// Legacy placement rectangle: finite coordinates inside `[0, 1]` whose total does not leave
+/// the normalized canvas. Zero size stays legal for placements; measurement rectangles use
+/// the positive-size rule in `crate::truth`.
 fn rect(v: &Value, path: &str) -> Result<()> {
-    if v["x"].as_f64().unwrap_or(0.0) + v["width"].as_f64().unwrap_or(0.0) > 1.0
-        || v["y"].as_f64().unwrap_or(0.0) + v["height"].as_f64().unwrap_or(0.0) > 1.0
-    {
+    let mut coordinates = [0.0f64; 4];
+    for (slot, key) in coordinates.iter_mut().zip(["x", "y", "width", "height"]) {
+        *slot = v
+            .get(key)
+            .and_then(Value::as_f64)
+            .filter(|n| n.is_finite() && (0.0..=1.0).contains(n))
+            .ok_or_else(|| {
+                fail(
+                    path,
+                    "rectangle coordinates must be finite numbers in [0, 1]",
+                )
+            })?;
+    }
+    if coordinates[0] + coordinates[2] > 1.0 || coordinates[1] + coordinates[3] > 1.0 {
         return Err(fail(path, "rectangle extends outside normalized canvas"));
     }
     Ok(())
 }
 pub fn validate_project(p: &Value) -> Result<()> {
     contract(Contract::Project).validate(p)?;
+    crate::truth::validate(p)?;
     let mut ids = BTreeSet::new();
     let mut unique = |v: &Value, path: &str| -> Result<()> {
         if !ids.insert(v["id"].as_str().unwrap().to_string()) {

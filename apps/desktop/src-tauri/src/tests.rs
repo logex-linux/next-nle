@@ -1876,3 +1876,155 @@ mod proxy_ffv1_e2e {
         );
     }
 }
+
+#[test]
+fn perception_envelope_requires_an_explicit_v12_surface_and_no_extra_keys() {
+    use crate::backend::perception_envelope;
+    let ok = perception_envelope(&json!({
+        "input": {},
+        "expectedSessionId": "session-1",
+        "contractVersion": "1.2.0"
+    }))
+    .unwrap();
+    assert_eq!(ok.session_id, "session-1");
+    assert_eq!(ok.input, json!({}));
+
+    for (label, body) in [
+        (
+            "missing input",
+            json!({"expectedSessionId":"s","contractVersion":"1.2.0"}),
+        ),
+        (
+            "missing session",
+            json!({"input":{},"contractVersion":"1.2.0"}),
+        ),
+        (
+            "empty session",
+            json!({"input":{},"expectedSessionId":"","contractVersion":"1.2.0"}),
+        ),
+        (
+            "missing version",
+            json!({"input":{},"expectedSessionId":"s"}),
+        ),
+        (
+            "old version",
+            json!({"input":{},"expectedSessionId":"s","contractVersion":"1.1.0"}),
+        ),
+        (
+            "unknown version",
+            json!({"input":{},"expectedSessionId":"s","contractVersion":"1.3.0"}),
+        ),
+        (
+            "extra key",
+            json!({"input":{},"expectedSessionId":"s","contractVersion":"1.2.0","snapshotToken":"snap"}),
+        ),
+        (
+            "non-object input",
+            json!({"input":[],"expectedSessionId":"s","contractVersion":"1.2.0"}),
+        ),
+        ("non-object body", json!([1, 2, 3])),
+    ] {
+        let error = perception_envelope(&body)
+            .err()
+            .unwrap_or_else(|| panic!("{label} accepted"));
+        assert_eq!(error.code, "VALIDATION_FAILED", "{label}: {error:?}");
+    }
+}
+
+#[test]
+fn runs_record_command_only_accepts_one_admitted_run_record_command() {
+    use crate::backend::runs_record_command;
+    let run = json!({"id": "44444444-4444-4444-8444-444444444444"});
+    let full = json!({"command": {
+        "commandId": "99999999-9999-4999-8999-999999999930",
+        "expectedRevision": 4,
+        "body": {"type": "perception.runs.record", "run": run, "runHandle": "handle-1"}
+    }});
+    let command = runs_record_command(&full).unwrap();
+    assert_eq!(command["body"]["type"], "perception.runs.record");
+    assert_eq!(command["body"]["runHandle"], "handle-1");
+    assert_eq!(command["expectedRevision"], 4);
+
+    // The flat runs-record params build the same single command.
+    let flat = json!({
+        "commandId": "99999999-9999-4999-8999-999999999931",
+        "expectedRevision": 4,
+        "run": run,
+        "runHandle": "handle-2"
+    });
+    let command = runs_record_command(&flat).unwrap();
+    assert_eq!(command["body"]["runHandle"], "handle-2");
+    assert_eq!(command["body"]["type"], "perception.runs.record");
+
+    for (label, body) in [
+        (
+            "wrong body type",
+            json!({"command": {"commandId":"c","expectedRevision":4,
+                "body":{"type":"project.patch","runHandle":"h","run":run}}}),
+        ),
+        (
+            "missing handle",
+            json!({"command": {"commandId":"c","expectedRevision":4,
+                "body":{"type":"perception.runs.record","run":run}}}),
+        ),
+        (
+            "empty handle",
+            json!({"command": {"commandId":"c","expectedRevision":4,
+                "body":{"type":"perception.runs.record","run":run,"runHandle":""}}}),
+        ),
+        (
+            "missing revision",
+            json!({"command": {"commandId":"c",
+                "body":{"type":"perception.runs.record","run":run,"runHandle":"h"}}}),
+        ),
+        (
+            "missing run",
+            json!({"command": {"commandId":"c","expectedRevision":4,
+                "body":{"type":"perception.runs.record","runHandle":"h"}}}),
+        ),
+        (
+            "flat missing handle",
+            json!({"commandId":"c","expectedRevision":4,"run":run}),
+        ),
+    ] {
+        let error = runs_record_command(&body)
+            .err()
+            .unwrap_or_else(|| panic!("{label} accepted"));
+        assert_eq!(error.code, "VALIDATION_FAILED", "{label}: {error:?}");
+    }
+}
+
+#[test]
+fn perception_read_validates_before_forwarding_and_keeps_the_legacy_surface_working() {
+    let scratch = Scratch::new();
+    let backend = ManagedBackend::default();
+    backend
+        .activate(scratch.root(), Some(fixture()), None, None)
+        .unwrap();
+    let session = backend.session().unwrap();
+
+    // Malformed analyze input is rejected by the frozen v1.2 params schema before
+    // any transport work, so a bad request is always VALIDATION_FAILED.
+    let error = crate::backend::perception_read(
+        &session,
+        "perception.runs.analyze",
+        json!({"expectedRevision": 0, "analysisMicros": "01", "selection": {"kind": "base"}}),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "VALIDATION_FAILED", "{error:?}");
+
+    // An unknown field is rejected rather than coerced.
+    let error = crate::backend::perception_read(
+        &session,
+        "perception.capabilities.get",
+        json!({"unexpected": true}),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "VALIDATION_FAILED", "{error:?}");
+
+    // The versioned request shape stays accepted by the RpcRequest contract; the
+    // legacy method still answers under an explicit version.
+    let health =
+        crate::backend::rpc_versioned(&session.service, "core.health", json!({}), "1.1.0").unwrap();
+    assert_eq!(health["schemaVersion"], "1.1.0");
+}

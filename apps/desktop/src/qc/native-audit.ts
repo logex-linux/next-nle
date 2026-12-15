@@ -16,10 +16,11 @@
  * assumes a pass, and nothing falls back to another canvas, variant or revision.
  */
 import { invoke } from '@tauri-apps/api/core';
-import { formatI64Micros, parseI64Micros, type MgClip, type Project } from '@next-nle/contracts';
+import { formatI64Micros, parseI64Micros, type MgClip, type Project, type SubjectEvidence, type SubjectEvidenceMode, type VariantSelection } from '@next-nle/contracts';
 import { getProgramFrameRecord, getProgramPaintId, renderPinnedFrame, tokenDigestOf, type DecodedPinnedFrame, type ProgramPinQuery, type RenderPin } from '../bridge/native-render';
 import { SAFE_LOCATOR } from '../bridge/types';
 import { locateClip } from '../inspector/clip-model';
+import { subjectEvidenceFor, type SubjectEvidenceRequest } from './subject-evidence';
 
 export type NativeQcStatus = 'pass' | 'fail' | 'blocked';
 
@@ -69,6 +70,10 @@ export interface NativeQcEvidence {
   /** SHA-256 of the opaque token; the token itself is never stored here. */
   tokenDigest: string;
   tokenEchoes: { frame: boolean; export: boolean; audit: boolean };
+  /** Evidence class the caller submitted (`missing` until it is validated). */
+  subjectEvidence: SubjectEvidenceMode;
+  /** Evidence class the native audit actually reported; absent until an audit ran. */
+  subjectEvidenceObserved?: SubjectEvidenceMode;
 }
 
 export interface NativeQcArgs {
@@ -82,8 +87,17 @@ export interface NativeQcArgs {
   signal?: AbortSignal;
   /** Absolute timeline position, decimal i64 microseconds. */
   timeMicros: string;
-  /** Normalized subject box (0..1 of the canvas), exactly x/y/width/height. */
-  subjectBox: { x: number; y: number; width: number; height: number };
+  /**
+   * Legacy normalized subject box (0..1 of the canvas), exactly x/y/width/height.
+   * Mutually exclusive with `subjectEvidence`; it is a reviewed human
+   * measurement and is reported as `manual` evidence.
+   */
+  subjectBox?: { x: number; y: number; width: number; height: number };
+  /**
+   * M3 discriminated evidence. `approved_anchor` carries only an anchor id, so
+   * no UI rectangle can ever impersonate an approved bbox.
+   */
+  subjectEvidence?: SubjectEvidence;
   onProgress?: (text: string) => void;
   /**
    * Diagnostic `仅轮询 job_status`: this run does not subscribe to
@@ -129,6 +143,7 @@ interface AuditCheck {
   status?: unknown;
   severity?: unknown;
   message?: unknown;
+  subjectEvidence?: unknown;
 }
 
 interface AuditReceipt {
@@ -183,6 +198,7 @@ const UNAVAILABLE = new Set([
 ]);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const EVIDENCE_MODES = new Set(['approved_anchor', 'manual', 'heuristic', 'missing']);
 const isDecimal = (v: unknown): v is string => typeof v === 'string' && DECIMAL.test(v);
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
 
@@ -386,7 +402,9 @@ function parityFrameAt(parity: unknown, timeMicros: string): ParityFrame | null 
 // ── entry point ─────────────────────────────────────────────────────────────
 
 export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
-  const { project, clip, canvasId, variantId, timeMicros, subjectBox } = args;
+  const { project, clip, canvasId, variantId, timeMicros } = args;
+  const subjectBox = args.subjectBox;
+  const requestedEvidence = args.subjectEvidence;
   const identity: ProgramPinQuery = { projectId: project.id, revision: project.revision, canvasId, variantId, timeMicros };
   let paintId = args.paintId;
   const isCurrent = () => !args.signal?.aborted && (paintId === undefined || getProgramPaintId(identity) === paintId);
@@ -437,20 +455,44 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
     pollOnly,
     tokenDigest: '',
     tokenEchoes: { frame: false, export: false, audit: false },
+    subjectEvidence: 'missing',
   };
   try {
+    // Evidence is resolved before anything leaves the renderer: a blocked
+    // request never reaches the audit and never substitutes a box.
+    if (subjectBox !== undefined && requestedEvidence !== undefined) {
+      throw new NativeQcError('blocked', 'SUBJECT_EVIDENCE_CONFLICT', 'legacy subjectBox 与 M3 subjectEvidence 不能同时提交');
+    }
+    let subjectSelector: { subjectBox: { x: number; y: number; width: number; height: number } } | { subjectEvidence: SubjectEvidence };
+    if (requestedEvidence !== undefined) {
+      let resolved: SubjectEvidence;
+      try {
+        const selection: VariantSelection = variantId === null ? { kind: 'base' } : { kind: 'single', variantId };
+        resolved = subjectEvidenceFor(requestedEvidence as SubjectEvidenceRequest, { project, canvasId, selection, micros: timeMicros });
+      } catch (e) {
+        const code = isRecord(e) && typeof e.code === 'string' ? e.code : 'SUBJECT_EVIDENCE_INVALID';
+        throw new NativeQcError('blocked', code, isRecord(e) && typeof e.message === 'string' ? e.message : code);
+      }
+      ev.subjectEvidence = resolved.mode === 'approved_anchor' ? 'approved_anchor' : 'manual';
+      subjectSelector = { subjectEvidence: resolved };
+    } else if (subjectBox !== undefined) {
+      for (const key of ['x', 'y', 'width', 'height'] as const) {
+        const v = subjectBox[key];
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1) throw new NativeQcError('fail', 'VALIDATION_FAILED', `subjectBox.${key} 必须是 0..1 的归一化数值`);
+      }
+      if (subjectBox.width <= 0 || subjectBox.height <= 0 || subjectBox.x + subjectBox.width > 1 || subjectBox.y + subjectBox.height > 1) {
+        throw new NativeQcError('fail', 'VALIDATION_FAILED', 'subjectBox 必须是正尺寸且完全落在画面内');
+      }
+      ev.subjectEvidence = 'manual';
+      subjectSelector = { subjectBox: { x: subjectBox.x, y: subjectBox.y, width: subjectBox.width, height: subjectBox.height } };
+    } else {
+      throw new NativeQcError('blocked', 'SUBJECT_EVIDENCE_MISSING', '未选择主体证据：既没有已批准锚点，也没有显式的人工框');
+    }
+
     assertCurrent();
     const at = big(timeMicros);
     if (at === null || at < 0n) throw new NativeQcError('fail', 'VALIDATION_FAILED', `timeMicros 不是合法的 i64 微秒：${timeMicros}`);
     if (!Number.isInteger(project.revision) || project.revision < 0) throw new NativeQcError('fail', 'VALIDATION_FAILED', '工程修订非法');
-    for (const key of ['x', 'y', 'width', 'height'] as const) {
-      const v = subjectBox?.[key];
-      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1) throw new NativeQcError('fail', 'VALIDATION_FAILED', `subjectBox.${key} 必须是 0..1 的归一化数值`);
-    }
-    if (subjectBox.width <= 0 || subjectBox.height <= 0 || subjectBox.x + subjectBox.width > 1 || subjectBox.y + subjectBox.height > 1) {
-      throw new NativeQcError('fail', 'VALIDATION_FAILED', 'subjectBox 必须是正尺寸且完全落在画面内');
-    }
-    const box = { x: subjectBox.x, y: subjectBox.y, width: subjectBox.width, height: subjectBox.height };
 
     // Bind the run to the verified paint before the first await.
     const record = getProgramFrameRecord(identity);
@@ -563,7 +605,7 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
     if (written !== locator) throw new NativeQcError('fail', 'EXPORT_MISMATCH', `导出回执路径与请求不一致：${written}`);
 
     report('原生质量审计…');
-    const auditInput = { capture, exportLocator: locator, exportProfile: 'ffv1', exportStartMicros: spec.startMicros, exportTimesMicros: [renderedAt], subjectBox: box };
+    const auditInput = { capture, exportLocator: locator, exportProfile: 'ffv1', exportStartMicros: spec.startMicros, exportTimesMicros: [renderedAt], ...subjectSelector };
     assertCurrent();
     const receipt = (await invoke('quality_audit', { input: auditInput, snapshotToken: pin.snapshotToken, exportJobId: jobId })) as AuditReceipt;
     assertCurrent();
@@ -603,6 +645,17 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
     ev.auditStatus = str(audit.status);
     const checks = Array.isArray(audit.checks) ? (audit.checks.filter(isRecord) as AuditCheck[]) : [];
     if (checks.length === 0) throw new NativeQcError('blocked', 'AUDIT_UNAVAILABLE', '审计报告没有任何检查项');
+    // The evidence class is what the native check reports, never what the UI claimed.
+    const observed = new Set<SubjectEvidenceMode>();
+    for (const check of checks) {
+      const value = check.subjectEvidence;
+      if (typeof value === 'string' && EVIDENCE_MODES.has(value)) observed.add(value as SubjectEvidenceMode);
+    }
+    if (observed.size > 1) throw new NativeQcError('blocked', 'SUBJECT_EVIDENCE_INCONSISTENT', '审计报告对主体证据类别给出了互相矛盾的结论');
+    ev.subjectEvidenceObserved = observed.size === 1 ? [...observed][0]! : 'missing';
+    if (ev.subjectEvidence === 'approved_anchor' && ev.subjectEvidenceObserved !== 'approved_anchor') {
+      throw new NativeQcError('blocked', 'SUBJECT_EVIDENCE_NOT_APPROVED', `原生审计报告的主体证据是 ${ev.subjectEvidenceObserved}，不能声称已批准锚点`);
+    }
     const parityReport = receipt.exportParity as ParityReport;
     const parity = parityFrameAt(parityReport, timeMicros);
     if (!parity) throw new NativeQcError('blocked', 'PARITY_UNAVAILABLE', `审计未返回 ${timeMicros}µs 的导出解码帧`);

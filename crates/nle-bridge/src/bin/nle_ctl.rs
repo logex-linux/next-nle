@@ -6,7 +6,10 @@ use serde_json::{json, Value};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = Options::parse()?;
     if options.catalog {
-        println!("{}", nle_bridge::catalog::catalog(options.tier));
+        println!(
+            "{}",
+            nle_bridge::catalog::catalog_for(options.tier, options.contract_version)
+        );
         return Ok(());
     }
     if options.health {
@@ -34,7 +37,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _=>return Err("unknown native operation".into())
             };return Ok(json!({"result":result,"scope":"local-native"}));
         }
-        let request=options.read_request()?;let method=request["method"].as_str().unwrap_or("");if !nle_bridge::catalog::allowed(options.tier,method){return Ok(nle_bridge::error(request["id"].clone(),-32601,"method not in selected toolset",json!({})));}
+        let request=options.read_request()?;let id=request["id"].clone();
+        let request=match options.outgoing(request){Ok(request)=>request,Err(fault)=>return Ok(nle_bridge::error(id,fault.code(),&fault.to_string(),json!({})))};
+        let method=request["method"].as_str().unwrap_or("");
+        let version=request.get("contractVersion").and_then(Value::as_str).and_then(nle_bridge::version).unwrap_or(options.contract_version);
+        if !nle_bridge::catalog::allowed_for(options.tier,version,method){return Ok(nle_bridge::error(request["id"].clone(),-32601,"method not in selected toolset",json!({})));}
         if options.embedded{Ok(options.service().handle(request))}else{Ok(Client::new(&options).call(request).await?)}
     });
     let response = response?;

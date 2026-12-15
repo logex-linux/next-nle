@@ -1,0 +1,15 @@
+{
+  "commandId": "99999999-9999-4999-8999-999999999997",
+  "expectedRevision": 4,
+  "body": {
+    "type": "project.patch",
+    "patch": {
+      "operations": [
+        {
+          "op": "remove",
+          "path": "/perceptionRuns/0"
+        }
+      ]
+    }
+  }
+}

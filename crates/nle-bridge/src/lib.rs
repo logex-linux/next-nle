@@ -1,8 +1,11 @@
 //! Resident, project-scoped NLE service shared by CLI, MCP and Tauri.
 #[cfg(not(target_os = "macos"))]
 compile_error!("nle-bridge supports macOS only");
-pub use next_nle_contracts::{McpToolsetCatalog, RpcMethod, RpcRequest, RpcResponse, ToolTier};
+pub use next_nle_contracts::{
+    ContractVersion, McpToolsetCatalog, RpcMethod, RpcRequest, RpcResponse, ToolTier,
+};
 use serde_json::{json, Value};
+mod admission;
 #[cfg(test)]
 mod capture_tests;
 pub mod catalog;
@@ -17,9 +20,54 @@ pub mod service;
 #[cfg(test)]
 mod tests;
 pub mod transport;
+pub use admission::{Admission, Admissions, ADMISSION_LIMIT};
 pub use service::Service;
+/// The frozen legacy surface an omitted `contractVersion` keeps.
 pub const BRIDGE_CONTRACT_VERSION: &str = "1.1.0";
+/// Every contract surface this build serves, oldest first.
+pub const SUPPORTED_CONTRACT_VERSIONS: [ContractVersion; 3] = ContractVersion::ALL;
 pub const MAX_RPC_BYTES: usize = 16 * 1024 * 1024;
+
+/// The negotiated contract surface of one request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Surface {
+    pub version: ContractVersion,
+    /// `true` when the caller named the version explicitly; the legacy envelope then gains
+    /// the negotiated `contractVersion` instead of changing shape silently.
+    pub explicit: bool,
+}
+
+impl Surface {
+    /// The legacy surface an omitted `contractVersion` selects.
+    pub const LEGACY: Surface = Surface {
+        version: catalog::LEGACY,
+        explicit: false,
+    };
+    pub fn explicit(version: ContractVersion) -> Self {
+        Self {
+            version,
+            explicit: true,
+        }
+    }
+    /// Whether this surface carries the v1.2 methods and command bodies.
+    pub fn v12(&self) -> bool {
+        self.version >= ContractVersion::V1_2_0
+    }
+}
+
+/// Parse an explicit `contractVersion`. An unknown value is never negotiated forward.
+pub fn version(text: &str) -> Option<ContractVersion> {
+    text.parse::<ContractVersion>().ok()
+}
+
+/// Every supported surface up to and including `version`, oldest first.
+pub fn supported_versions(version: ContractVersion) -> Vec<ContractVersion> {
+    SUPPORTED_CONTRACT_VERSIONS
+        .into_iter()
+        .filter(|candidate| *candidate <= version)
+        .collect()
+}
+
 pub fn tier(text: &str) -> nle_core::Result<ToolTier> {
     match text {
         "core" => Ok(ToolTier::Core),

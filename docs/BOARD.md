@@ -316,7 +316,9 @@ C05 passed eight delivery comparisons and native Full QC passed all three orient
 
 ## M3 — Perception, anchors, and variant matrix
 
-**Status:** `planned`
+**Status:** `in_progress`
+
+Sprint 1 architecture and additive v1.2 contract are frozen in `SYNC-M3-C01` after independent a6api GPT-6.2 Sol design review. Sprint 1 does not claim real-material semantic model certification, multi-matrix native Program/export identity, final `.app` acceptance or M3 completion.
 
 ### Agent A
 

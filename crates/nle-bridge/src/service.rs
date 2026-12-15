@@ -1,17 +1,30 @@
-use crate::{catalog, ToolTier, MAX_RPC_BYTES};
+use crate::admission::{Admission, Admissions};
+use crate::catalog;
+use crate::{ContractVersion, Surface, ToolTier, MAX_RPC_BYTES};
+use next_nle_contracts::{PerceptionBackend, VariantMatrixResult, VariantSelection};
 use nle_core::{
     schema::{contract, Contract, Validator},
     EditError, Editor,
 };
-use nle_media::{MediaConfig, ProjectRoot, RenderEngine, INGEST_MAX_BYTES};
+use nle_media::{MediaConfig, ProjectRoot, RenderEngine, RenderSnapshot, INGEST_MAX_BYTES};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// Directly decodable local video containers. Anything else (playlists,
 /// subfile/protocol references, stills or unknown extensions) is refused.
 const INGEST_VIDEO_EXTENSIONS: [&str; 5] = ["mp4", "mov", "m4v", "mkv", "webm"];
+
+/// Validator key of the request envelope (never a method name).
+const ENVELOPE: &str = "\u{0}rpc-request-envelope";
+
+/// The fixed cue-to-SFX algorithm identity. Suggestions never invent another one.
+pub const CUE_SUGGESTION_REASON: &str = "approved-anchor-audio-v1";
+
+/// Anchor kinds an approved semantic observation may contribute a cue for.
+const CUE_ANCHOR_KINDS: [&str; 3] = ["subject", "beat", "action"];
 
 pub struct Service {
     pub root: ProjectRoot,
@@ -22,7 +35,45 @@ pub struct Service {
     observer: Mutex<Option<crate::exports::JobObserver>>,
     schemas: Mutex<BTreeMap<String, Validator>>,
     exports: OnceLock<std::result::Result<crate::exports::ExportQueue, nle_media::MediaError>>,
+    /// Identity of this service instance; every admitted run is bound to it.
+    instance: String,
+    /// The native activation currently bound, if any.
+    activation: Mutex<Option<String>>,
+    /// Bounded process-local admitted-run receipts.
+    admissions: Mutex<Admissions>,
 }
+/// The perception-truth members an inline `core.project.open` document may never carry.
+///
+/// Inline `project` is the creation lane for a new document: perception truth is only admitted
+/// through `perception.runs.record` and the review commands, never by opening a document that
+/// already claims it. A saved document that carries truth is loaded through a project-relative
+/// confined locator instead, where core validates the whole document on load.
+const INLINE_TRUTH_COLLECTIONS: [&str; 2] = ["perceptionRuns", "perceptionReviewEvents"];
+
+/// The first inline perception-truth member of `project`, if it carries any.
+fn inline_perception_truth(project: &Value) -> Option<&'static str> {
+    for key in INLINE_TRUTH_COLLECTIONS {
+        if project[key]
+            .as_array()
+            .is_some_and(|entries| !entries.is_empty())
+        {
+            return Some(key);
+        }
+    }
+    let sourced = |key: &str| {
+        project[key]
+            .as_array()
+            .is_some_and(|entries| entries.iter().any(|entry| entry.get("source").is_some()))
+    };
+    if sourced("semanticAnchors") {
+        return Some("semanticAnchors");
+    }
+    if sourced("cueToSfx") {
+        return Some("cueToSfx");
+    }
+    None
+}
+
 pub fn read_json(root: &ProjectRoot, locator: &str) -> nle_core::Result<Value> {
     let path = root
         .resolve(locator)
@@ -52,8 +103,94 @@ pub fn library() -> &'static Value {
         .unwrap()
     })
 }
+
+/// A deterministic, canonical UUID derived from a stable seed. No clock, no random source.
+fn stable_uuid(seed: &Value) -> String {
+    nle_core::digest::deterministic_uuid(seed)
+}
+
+fn conflict(message: &str, path: &str) -> EditError {
+    EditError::new("TRANSACTION_CONFLICT", message, path)
+}
+
+/// The MG scope token of one tagged matrix selection.
+///
+/// The token is derived from the selection itself, so it can never collide with the `base:`
+/// token or with a single variant id, and analysis and record re-derive the same value.
+fn matrix_scope(selection: &Value) -> String {
+    let digest = nle_core::digest::digest(selection);
+    format!("matrix:{}", &digest["sha256:".len()..])
+}
+
+/// The first v1.2 command body of `body`, including nested transaction bodies.
+fn first_v12_body(body: &Value) -> Option<String> {
+    let kind = body["type"].as_str()?;
+    if catalog::body_requires_v12(kind) {
+        return Some(kind.to_owned());
+    }
+    if kind == "transaction.apply" {
+        for child in body["commands"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            if let Some(found) = first_v12_body(child) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// Every `perception.runs.record` body of a command, in transaction order.
+fn run_records(body: &Value, out: &mut Vec<(String, Value)>) {
+    match body["type"].as_str() {
+        Some("perception.runs.record") => out.push((
+            body["runHandle"].as_str().unwrap_or_default().to_owned(),
+            body["run"].clone(),
+        )),
+        Some("transaction.apply") => {
+            for child in body["commands"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+            {
+                run_records(child, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Replace every record body's run with the server's admitted bytes.
+fn materialize(body: &mut Value, admitted: &BTreeMap<String, Value>) {
+    match body["type"].as_str() {
+        Some("perception.runs.record") => {
+            let handle = body["runHandle"].as_str().unwrap_or_default().to_owned();
+            if let Some(run) = admitted.get(&handle) {
+                body["run"] = run.clone();
+            }
+        }
+        Some("transaction.apply") => {
+            if let Some(commands) = body["commands"].as_array_mut() {
+                for child in commands {
+                    materialize(child, admitted);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 impl Service {
     pub fn new(root: ProjectRoot, toolset: ToolTier, config: MediaConfig) -> Self {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let instance = nle_core::digest::digest(&json!({
+            "service": "next-nle",
+            "pid": std::process::id(),
+            "sequence": SEQ.fetch_add(1, Ordering::Relaxed),
+            "root": root.path().to_string_lossy(),
+        }));
         Self {
             root,
             toolset,
@@ -63,7 +200,67 @@ impl Service {
             observer: Mutex::new(None),
             schemas: Mutex::new(BTreeMap::new()),
             exports: OnceLock::new(),
+            instance,
+            activation: Mutex::new(None),
+            admissions: Mutex::new(Admissions::new()),
         }
+    }
+    /// Bind the process-local admission store to one native activation.
+    ///
+    /// Every pending receipt is dropped: an admitted run is bound to the activation that
+    /// measured it, and a direct RPC caller can never select someone else's activation.
+    pub fn activate_perception_scope(&self, activation: &str) -> nle_core::Result<()> {
+        if activation.is_empty()
+            || activation.len() > 128
+            || activation.chars().any(char::is_control)
+        {
+            return Err(EditError::new(
+                "VALIDATION_FAILED",
+                "activation identity must be 1..128 non-control characters",
+                "/activation",
+            ));
+        }
+        *self.activation.lock().unwrap() = Some(activation.to_owned());
+        self.admissions.lock().unwrap().clear();
+        Ok(())
+    }
+    /// Drop the activation binding and every admitted run (close/reopen/reset).
+    pub fn reset_perception_scope(&self) {
+        *self.activation.lock().unwrap() = None;
+        self.admissions.lock().unwrap().clear();
+    }
+    /// Drop every pending admitted run without changing the activation (reopen/reset).
+    pub fn reset_admissions(&self) {
+        self.admissions.lock().unwrap().clear();
+    }
+    /// Handles still admitted and not yet recorded.
+    pub fn pending_run_handles(&self) -> Vec<String> {
+        self.admissions.lock().unwrap().pending()
+    }
+    /// Validate one admitted run record against the current editor and activation.
+    pub fn validate_admitted_run(&self, command: &Value) -> nle_core::Result<()> {
+        if command["body"]["type"].as_str() != Some("perception.runs.record") {
+            return Err(EditError::new(
+                "UNSUPPORTED",
+                "the admitted-run lane only accepts perception.runs.record",
+                "/body/type",
+            ));
+        }
+        self.validate_admissions(command).map(|_| ())
+    }
+    /// Materialize one admitted run through exactly one `EditorCommand`.
+    ///
+    /// The handle is resolved against the process-local receipt store, the server's own run
+    /// bytes are applied, and the receipt is consumed only after a successful commit.
+    pub fn record_admitted_run(&self, command: Value) -> nle_core::Result<Value> {
+        if command["body"]["type"].as_str() != Some("perception.runs.record") {
+            return Err(EditError::new(
+                "UNSUPPORTED",
+                "the admitted-run lane only accepts perception.runs.record",
+                "/body/type",
+            ));
+        }
+        self.apply_command(command, Surface::explicit(ContractVersion::V1_2_0))
     }
     pub fn set_job_observer(&self, observer: crate::exports::JobObserver) -> nle_core::Result<()> {
         let mut configured = self.observer.lock().unwrap();
@@ -117,15 +314,50 @@ impl Service {
         }
         editor.evaluate_variant(variant)
     }
-    fn validate_params(&self, method: &str, params: &Value) -> nle_core::Result<()> {
+    fn validate_envelope(&self, request: &Value) -> nle_core::Result<()> {
         let mut schemas = self.schemas.lock().unwrap();
-        if !schemas.contains_key(method) {
+        if !schemas.contains_key(ENVELOPE) {
             schemas.insert(
-                method.into(),
-                Validator::new(catalog::input_schema(method))?,
+                ENVELOPE.into(),
+                Validator::new(catalog::request_envelope_schema())?,
             );
         }
-        schemas[method].validate(params)
+        schemas[ENVELOPE].validate(request)
+    }
+    /// Validate a v1.2 result against its frozen typed definition(s).
+    fn validate_result(&self, method: &str, result: &Value) -> nle_core::Result<()> {
+        if method == "perception.cues.suggest" {
+            let suggestions = result["suggestions"].as_array().ok_or_else(|| {
+                EditError::new("INTERNAL", "suggestions are missing", "/suggestions")
+            })?;
+            for suggestion in suggestions {
+                contract(Contract::Rpc).definition("CueSfxSuggestion", suggestion)?;
+            }
+            return Ok(());
+        }
+        match catalog::result_definition(method) {
+            Some(definition) => contract(Contract::Rpc).definition(definition, result),
+            None => Ok(()),
+        }
+    }
+    fn validate_params(
+        &self,
+        method: &str,
+        params: &Value,
+        version: ContractVersion,
+    ) -> nle_core::Result<()> {
+        // The key is surface-qualified: `motion.audit.run` accepts a different schema on
+        // v1.2 than on the frozen older catalogs, and a cached validator may never leak
+        // a newer field into an older surface.
+        let key = format!("{method}@{}", version.as_str());
+        let mut schemas = self.schemas.lock().unwrap();
+        if !schemas.contains_key(&key) {
+            schemas.insert(
+                key.clone(),
+                Validator::new(catalog::input_schema_for(method, version))?,
+            );
+        }
+        schemas[&key].validate(params)
     }
     pub fn handle(&self, request: Value) -> Value {
         let id = request
@@ -133,44 +365,118 @@ impl Service {
             .filter(|id| id.as_i64().is_some() || id.as_str().is_some_and(|s| !s.is_empty()))
             .cloned()
             .unwrap_or(json!(0));
-        if let Err(e) = contract(Contract::Rpc).definition("RpcRequest", &request) {
+        // The surface is resolved before anything else, so an unknown version can never be
+        // coerced into the legacy or the newest catalog.
+        let surface = match request.get("contractVersion") {
+            None => Surface::LEGACY,
+            Some(value) => match value.as_str().and_then(crate::version) {
+                Some(version) => Surface::explicit(version),
+                None => {
+                    return crate::error(
+                        id,
+                        -32601,
+                        "unsupported contract version",
+                        json!({"supported":crate::SUPPORTED_CONTRACT_VERSIONS.iter().map(|v|v.as_str()).collect::<Vec<_>>()}),
+                    )
+                }
+            },
+        };
+        if let Err(e) = self.validate_envelope(&request) {
             return crate::error(id, -32600, "invalid NLE RPC request", json!({"cause":e}));
         }
         let method = request["method"].as_str().unwrap();
         let params = &request["params"];
-        if !catalog::allowed(self.toolset, method) {
+        if !catalog::allowed_for(self.toolset, surface.version, method) {
             return crate::error(
                 id,
                 -32601,
                 "method is not in selected toolset",
-                json!({"toolset":self.toolset}),
+                json!({"toolset":self.toolset,"contractVersion":surface.version.as_str()}),
             );
         }
-        if let Err(e) = self.validate_params(method, params) {
+        // A v1.2 command body is a surface capability of its own: on an older catalog it is
+        // unavailable in the same class as an unavailable method, never a validation error.
+        if !surface.v12() {
+            if let Some(body) = first_v12_body(&params["command"]["body"]) {
+                return crate::error(
+                    id,
+                    -32601,
+                    "command body requires a newer contract surface",
+                    json!({"body":body,"contractVersion":surface.version.as_str()}),
+                );
+            }
+        }
+        if let Err(e) = self.validate_params(method, params, surface.version) {
             return crate::error(id, -32602, "invalid method parameters", json!({"cause":e}));
         }
-        match self.dispatch(method, params) {
-            Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+        match self.dispatch(method, params, surface) {
+            Ok(result) => {
+                // A v1.2 result is validated against its typed definition; a legacy result
+                // keeps its frozen shape and is never re-shaped by a newer contract.
+                let typed = catalog::requires_v12(method)
+                    || (surface.explicit && method == "full.session.capabilities");
+                if typed {
+                    if let Err(e) = self.validate_result(method, &result) {
+                        return crate::error(
+                            id,
+                            -32000,
+                            "result violates the selected contract surface",
+                            json!({"cause":e}),
+                        );
+                    }
+                }
+                json!({"jsonrpc":"2.0","id":id,"result":result})
+            }
             Err(e) => crate::error(id, -32000, &e.message, json!({"commandError":e})),
         }
     }
-    fn dispatch(&self, method: &str, params: &Value) -> nle_core::Result<Value> {
+    fn dispatch(&self, method: &str, params: &Value, surface: Surface) -> nle_core::Result<Value> {
         let media_error = |e: nle_media::MediaError| EditError::new(&e.code, e.message, "/media");
         let time = || nle_core::timeline::micros(&params["timeMicros"]);
         match method {
             "core.health" => {
                 let mut h = crate::health(self.toolset);
+                h["schemaVersion"] = json!(surface.version.as_str());
+                if surface.explicit {
+                    h["contractVersion"] = json!(surface.version.as_str());
+                }
                 h["mediaInitialized"] = self.media.lock().unwrap().is_some().into();
                 Ok(h)
             }
-            "full.session.capabilities" => Ok(
-                json!({"schemaVersion":"1.1.0","supportedSchemaVersions":["1.0.0","1.1.0"],"methods":catalog::methods(self.toolset),"transports":["resident-local-ipc","token-framed-tcp"],"nonLoopbackPolicy":{"enabledByDefault":false,"explicitOptIn":"--allow-remote","tokenRequired":true,"wildcardBindAllowed":false,"encryption":"use SSH/TLS tunnel on untrusted networks"},"maxRpcBytes":MAX_RPC_BYTES,"timeWire":"canonical-i64-decimal-string","projectLocator":"relative-posix","nativeExport":"bounded-async-ffv1-reference","mediaInitialized":self.media.lock().unwrap().is_some()}),
-            ),
+            "full.session.capabilities" => {
+                let mut result = json!({
+                    "schemaVersion":surface.version.as_str(),
+                    "supportedSchemaVersions":crate::supported_versions(surface.version).iter().map(|v|v.as_str()).collect::<Vec<_>>(),
+                    "methods":catalog::methods_for(self.toolset, surface.version),
+                    "transports":["resident-local-ipc","token-framed-tcp"],
+                    "nonLoopbackPolicy":{"enabledByDefault":false,"explicitOptIn":"--allow-remote","tokenRequired":true,"wildcardBindAllowed":false,"encryption":"use SSH/TLS tunnel on untrusted networks"},
+                    "maxRpcBytes":MAX_RPC_BYTES,
+                    "timeWire":"canonical-i64-decimal-string",
+                    "projectLocator":"relative-posix",
+                    "nativeExport":"bounded-async-ffv1-reference",
+                    "mediaInitialized":self.media.lock().unwrap().is_some(),
+                });
+                if surface.explicit {
+                    result["contractVersion"] = json!(surface.version.as_str());
+                }
+                Ok(result)
+            }
             "core.project.open" => {
                 let p = if let Some(locator) = params["locator"].as_str() {
+                    // Saved truth (runs, the review journal, sourced anchors and cues) is only
+                    // loaded from a confined project-relative document; core validates the
+                    // complete document on load.
                     read_json(&self.root, locator)?
                 } else {
-                    params["project"].clone()
+                    let inline = params["project"].clone();
+                    if let Some(member) = inline_perception_truth(&inline) {
+                        return Err(EditError::new(
+                            "VALIDATION_FAILED",
+                            "an inline project creates an empty document; open saved perception truth through a project-relative locator",
+                            &format!("/project/{member}"),
+                        ));
+                    }
+                    inline
                 };
                 let editor = Editor::new(p)?;
                 let mut state = self.editor.write().unwrap();
@@ -182,19 +488,18 @@ impl Service {
                     ));
                 }
                 *state = Some(editor);
+                // A reopen never inherits runs admitted for a previous document.
+                self.admissions.lock().unwrap().clear();
                 Ok(json!({"project":state.as_ref().unwrap().project()}))
             }
             "core.project.get" => Ok(json!({"project":self.project_snapshot(None)?.as_ref()})),
-            "core.command.apply" | "core.command.undo" | "core.command.redo" => {
+            "core.command.apply" => self.apply_command(params["command"].clone(), surface),
+            "core.command.undo" | "core.command.redo" => {
+                let command = json!({"commandId":params["commandId"],"expectedRevision":params["expectedRevision"],"body":{"type":if method.ends_with("undo"){ "history.undo" }else{"history.redo"}}});
                 let mut state = self.editor.write().unwrap();
                 let editor = state
                     .as_mut()
                     .ok_or_else(|| EditError::new("NOT_FOUND", "no project open", "/project"))?;
-                let command = if method == "core.command.apply" {
-                    params["command"].clone()
-                } else {
-                    json!({"commandId":params["commandId"],"expectedRevision":params["expectedRevision"],"body":{"type":if method.ends_with("undo"){ "history.undo" }else{"history.redo"}}})
-                };
                 let event = editor.apply(command)?;
                 Ok(json!({"event":event,"revision":editor.revision()}))
             }
@@ -284,6 +589,25 @@ impl Service {
             "perception.variants.evaluate" => {
                 Ok(json!({"project":self.project_snapshot(params["variantId"].as_str())?.as_ref()}))
             }
+            "perception.capabilities.get" => {
+                let capabilities = nle_media::perception::perception_capabilities();
+                serde_json::to_value(&capabilities)
+                    .map_err(|e| EditError::new("INTERNAL", e.to_string(), "/capabilities"))
+            }
+            "perception.runs.analyze" => self.analyze_run(params),
+            "perception.cues.suggest" => self.suggest_cues(params),
+            "perception.variants.evaluate_matrix" => {
+                let expected = params["expectedRevision"].as_u64().unwrap();
+                let state = self.editor.read().unwrap();
+                let editor = state
+                    .as_ref()
+                    .ok_or_else(|| EditError::new("NOT_FOUND", "no project open", "/project"))?;
+                let result: VariantMatrixResult =
+                    editor.evaluate_matrix(expected, &params["selection"])?;
+                drop(state);
+                serde_json::to_value(&result)
+                    .map_err(|e| EditError::new("INTERNAL", e.to_string(), "/selection"))
+            }
             "motion.preview.frame" | "perception.analyze.frame" => {
                 let engine = self.engine().map_err(media_error)?;
                 let variant = params["variantId"].as_str();
@@ -350,6 +674,16 @@ impl Service {
                     .map_err(media_error)
             }
             "motion.audit.run" => {
+                // The discriminated evidence is mutually exclusive with the legacy box; the
+                // frozen tool-schema vocabulary cannot express that, so it is enforced here
+                // and again by the strict option parse.
+                if params.get("subjectEvidence").is_some() && params.get("subjectBox").is_some() {
+                    return Err(EditError::new(
+                        "INVALID_ARGUMENTS",
+                        "subjectEvidence and the legacy subjectBox are mutually exclusive",
+                        "/subjectEvidence",
+                    ));
+                }
                 let options =
                     serde_json::from_value::<nle_media::quality::QualityOptions>(params.clone())
                         .map_err(|e| {
@@ -374,6 +708,456 @@ impl Service {
             )),
         }
     }
+
+    /// Apply one `EditorCommand`, honoring the surface version and the run admission store.
+    fn apply_command(&self, command: Value, surface: Surface) -> nle_core::Result<Value> {
+        if !surface.v12() {
+            if let Some(body) = first_v12_body(&command["body"]) {
+                return Err(EditError::new(
+                    "UNSUPPORTED",
+                    format!("{body} requires contractVersion 1.2.0"),
+                    "/body/type",
+                ));
+            }
+        }
+        let admitted = self.validate_admissions(&command)?;
+        let command = if admitted.is_empty() {
+            command
+        } else {
+            let mut materialized = command;
+            materialize(&mut materialized["body"], &admitted);
+            materialized
+        };
+        let mut state = self.editor.write().unwrap();
+        let editor = state
+            .as_mut()
+            .ok_or_else(|| EditError::new("NOT_FOUND", "no project open", "/project"))?;
+        let event = editor.apply(command)?;
+        let revision = editor.revision();
+        drop(state);
+        // Consumption happens only after a successful commit.
+        if !admitted.is_empty() {
+            let mut store = self.admissions.lock().unwrap();
+            for handle in admitted.keys() {
+                store.consume(handle);
+            }
+        }
+        Ok(json!({"event":event,"revision":revision}))
+    }
+
+    /// Resolve every `perception.runs.record` body against its receipt, or fail closed.
+    fn validate_admissions(&self, command: &Value) -> nle_core::Result<BTreeMap<String, Value>> {
+        let mut records = Vec::new();
+        run_records(&command["body"], &mut records);
+        if records.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let expected = command["expectedRevision"].as_u64();
+        let project = {
+            let state = self.editor.read().unwrap();
+            state
+                .as_ref()
+                .ok_or_else(|| EditError::new("NOT_FOUND", "no project open", "/project"))?
+                .snapshot()
+        };
+        let mut admitted = BTreeMap::new();
+        for (handle, run) in records {
+            if handle.is_empty() {
+                return Err(EditError::new(
+                    "VALIDATION_FAILED",
+                    "an admitted run record requires its runHandle",
+                    "/runHandle",
+                ));
+            }
+            if admitted.contains_key(&handle) {
+                return Err(conflict(
+                    "one command cannot record the same admitted run twice",
+                    "/runHandle",
+                ));
+            }
+            admitted.insert(
+                handle.clone(),
+                self.admit_receipt(&handle, &run, expected, &project)?,
+            );
+        }
+        Ok(admitted)
+    }
+
+    /// Check one receipt against the live editor, activation and snapshot identity.
+    fn admit_receipt(
+        &self,
+        handle: &str,
+        run: &Value,
+        expected: Option<u64>,
+        project: &Value,
+    ) -> nle_core::Result<Value> {
+        let receipt = self
+            .admissions
+            .lock()
+            .unwrap()
+            .find(handle)
+            .cloned()
+            .ok_or_else(|| {
+                EditError::new(
+                    "RUN_HANDLE_UNKNOWN",
+                    "no such admitted run handle",
+                    "/runHandle",
+                )
+            })?;
+        if receipt.consumed {
+            return Err(EditError::new(
+                "RUN_HANDLE_CONSUMED",
+                "admitted run handle was already recorded",
+                "/runHandle",
+            ));
+        }
+        if receipt.activation != *self.activation.lock().unwrap() {
+            return Err(EditError::new(
+                "SESSION_CONFLICT",
+                "admitted run belongs to another activation",
+                "/runHandle",
+            ));
+        }
+        if receipt.project_root != self.root.path().to_string_lossy()
+            || receipt.project_id != project["id"].as_str().unwrap_or_default()
+        {
+            return Err(EditError::new(
+                "SESSION_CONFLICT",
+                "admitted run belongs to another project",
+                "/runHandle",
+            ));
+        }
+        let revision = project["revision"].as_u64().unwrap_or(0);
+        if expected != Some(receipt.source_revision) || receipt.source_revision != revision {
+            return Err(EditError::new(
+                "RUN_STALE_SOURCE",
+                "admitted run belongs to another source revision; rerun analysis",
+                "/runHandle",
+            ));
+        }
+        if nle_core::digest::canonical_json(run) != nle_core::digest::canonical_json(&receipt.run) {
+            return Err(EditError::new(
+                "RUN_PAYLOAD_MISMATCH",
+                "run bytes differ from the admitted payload",
+                "/run",
+            ));
+        }
+        // Re-derive the measured document and its MG scope from the tagged selection. A matrix
+        // receipt is never re-checked against the base project: the matrix-evaluated document
+        // and its own scope token are reproduced, so a receipt can never alias the base
+        // snapshot identity.
+        let selection: VariantSelection = serde_json::from_value(receipt.selection.clone())
+            .map_err(|e| EditError::new("INTERNAL", e.to_string(), "/selection"))?;
+        let (project, selector) =
+            self.selection_snapshot(&selection, &receipt.selection, receipt.source_revision)?;
+        if selector != receipt.variant_selector {
+            return Err(EditError::new(
+                "RUN_STALE_SOURCE",
+                "admitted run selection identity changed; rerun analysis",
+                "/runHandle",
+            ));
+        }
+        let engine = self
+            .engine()
+            .map_err(|e| EditError::new(&e.code, e.message, "/media"))?;
+        let snapshot = engine
+            .snapshot_variant(project, Some(&receipt.canvas_id), selector.as_deref())
+            .map_err(|e| EditError::new(&e.code, e.message, "/runHandle"))?;
+        if snapshot.determinant != receipt.snapshot {
+            return Err(EditError::new(
+                "RUN_STALE_SOURCE",
+                "admitted run snapshot identity changed; rerun analysis",
+                "/runHandle",
+            ));
+        }
+        Ok(receipt.run)
+    }
+
+    /// `perception.runs.analyze`: measure one immutable snapshot and admit the run.
+    fn analyze_run(&self, params: &Value) -> nle_core::Result<Value> {
+        let media_error = |e: nle_media::MediaError| EditError::new(&e.code, e.message, "/media");
+        let expected = params["expectedRevision"].as_u64().unwrap();
+        let analysis_micros = nle_core::timeline::micros(&params["analysisMicros"])?;
+        if analysis_micros < 0 {
+            return Err(EditError::new(
+                "VALIDATION_FAILED",
+                "analysis time must not be negative",
+                "/analysisMicros",
+            ));
+        }
+        let selection: VariantSelection = serde_json::from_value(params["selection"].clone())
+            .map_err(|e| EditError::new("INVALID_ARGUMENTS", e.to_string(), "/selection"))?;
+        let backend: Option<PerceptionBackend> = match params.get("backend") {
+            Some(value) => Some(
+                serde_json::from_value(value.clone())
+                    .map_err(|e| EditError::new("INVALID_ARGUMENTS", e.to_string(), "/backend"))?,
+            ),
+            None => None,
+        };
+        let canvas_id = params["canvasId"].as_str();
+        let (project, selector) =
+            self.selection_snapshot(&selection, &params["selection"], expected)?;
+        let engine = self.engine().map_err(media_error)?;
+        let snapshot = engine
+            .snapshot_variant(project, canvas_id, selector.as_deref())
+            .map_err(media_error)?;
+        let analysis = engine
+            .analyze_perception_run(&snapshot, analysis_micros, backend, &selection)
+            .map_err(media_error)?;
+        let run = serde_json::to_value(&analysis.run)
+            .map_err(|e| EditError::new("INTERNAL", e.to_string(), "/run"))?;
+        contract(Contract::Rpc).definition("PerceptionRun", &run)?;
+        let handle = self.admit(&run, &snapshot, &selection, expected, selector)?;
+        Ok(json!({"run":run,"runHandle":handle}))
+    }
+
+    /// The evaluated render document and MG scope selector of one tagged selection.
+    ///
+    /// A matrix selection is scoped by its own normalized token instead of the base token, so
+    /// an MG cache bound to the base project (or to one single variant) is never offered to a
+    /// matrix render: the binding table only holds scopes admitted for exactly this selection,
+    /// and a matrix-evaluated MG clip without such a layer fails closed in `nle-media` rather
+    /// than reusing a cache baked from different determinants. Re-deriving the pair from the
+    /// tagged selection is deterministic, so the admitted receipt can be re-checked on record.
+    fn selection_snapshot(
+        &self,
+        selection: &VariantSelection,
+        selection_value: &Value,
+        expected: u64,
+    ) -> nle_core::Result<(nle_core::Snapshot, Option<String>)> {
+        let state = self.editor.read().unwrap();
+        let editor = state
+            .as_ref()
+            .ok_or_else(|| EditError::new("NOT_FOUND", "no project open", "/project"))?;
+        if editor.revision() != expected {
+            return Err(EditError {
+                code: "REVISION_CONFLICT".into(),
+                message: "stale project revision".into(),
+                data: json!({"expectedRevision":expected,"actualRevision":editor.revision()}),
+                retryable: false,
+            });
+        }
+        match selection {
+            VariantSelection::Base => Ok((editor.evaluate_variant(None)?, None)),
+            VariantSelection::Single { variant_id } => Ok((
+                editor.evaluate_variant(Some(variant_id))?,
+                Some(variant_id.clone()),
+            )),
+            VariantSelection::Matrix { .. } => {
+                match editor.evaluate_matrix(expected, selection_value)? {
+                    VariantMatrixResult::Evaluated(evaluated) => Ok((
+                        Arc::new(serde_json::to_value(evaluated.project.as_ref()).map_err(
+                            |e| EditError::new("INTERNAL", e.to_string(), "/selection"),
+                        )?),
+                        Some(matrix_scope(selection_value)),
+                    )),
+                    VariantMatrixResult::Conflict(details) => {
+                        let mut error = conflict(
+                            "the selected variant matrix cannot be evaluated",
+                            "/selection",
+                        );
+                        error.data["conflict"] = serde_json::to_value(&details)
+                            .map_err(|e| EditError::new("INTERNAL", e.to_string(), "/selection"))?;
+                        Err(error)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Admit one measured run into the bounded process-local store.
+    fn admit(
+        &self,
+        run: &Value,
+        snapshot: &RenderSnapshot,
+        selection: &VariantSelection,
+        revision: u64,
+        selector: Option<String>,
+    ) -> nle_core::Result<String> {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let activation = self.activation.lock().unwrap().clone();
+        let canvas_id = snapshot.canvas["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let identity = json!({
+            "instance": self.instance,
+            "sequence": SEQ.fetch_add(1, Ordering::Relaxed),
+            "projectId": snapshot.project["id"],
+            "sourceRevision": revision,
+            "snapshot": snapshot.determinant,
+            "canvasId": canvas_id,
+            "selection": selection,
+            "activation": activation,
+            "run": run,
+        });
+        let digest = nle_core::digest::digest(&identity);
+        let handle = format!("run{}", &digest["sha256:".len()..][..32]);
+        self.admissions.lock().unwrap().insert(Admission {
+            handle: handle.clone(),
+            activation,
+            project_root: self.root.path().to_string_lossy().into_owned(),
+            project_id: snapshot.project["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            source_revision: revision,
+            snapshot: snapshot.determinant.clone(),
+            canvas_id,
+            selection: serde_json::to_value(selection)
+                .map_err(|e| EditError::new("INTERNAL", e.to_string(), "/selection"))?,
+            variant_selector: selector,
+            backend: run["backend"].as_str().unwrap_or_default().to_owned(),
+            input_fingerprint: run["inputFingerprint"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            run: run.clone(),
+            consumed: false,
+        });
+        Ok(handle)
+    }
+
+    /// `perception.cues.suggest`: deterministic, read-only cue recommendations.
+    fn suggest_cues(&self, params: &Value) -> nle_core::Result<Value> {
+        let expected = params["expectedRevision"].as_u64().unwrap();
+        let run_id = params["runId"].as_str().unwrap().to_owned();
+        let canvas_id = params["canvasId"].as_str().unwrap().to_owned();
+        let selection_value = params["selection"].clone();
+        let selection: VariantSelection = serde_json::from_value(selection_value.clone())
+            .map_err(|e| EditError::new("INVALID_ARGUMENTS", e.to_string(), "/selection"))?;
+        let requested: Option<Vec<String>> =
+            match params.get("sfxAssetIds") {
+                Some(value) => Some(serde_json::from_value(value.clone()).map_err(|e| {
+                    EditError::new("INVALID_ARGUMENTS", e.to_string(), "/sfxAssetIds")
+                })?),
+                None => None,
+            };
+        let project = {
+            let state = self.editor.read().unwrap();
+            let editor = state
+                .as_ref()
+                .ok_or_else(|| EditError::new("NOT_FOUND", "no project open", "/project"))?;
+            if editor.revision() != expected {
+                return Err(EditError {
+                    code: "REVISION_CONFLICT".into(),
+                    message: "stale project revision".into(),
+                    data: json!({"expectedRevision":expected,"actualRevision":editor.revision()}),
+                    retryable: false,
+                });
+            }
+            editor.snapshot()
+        };
+        let run = project["perceptionRuns"]
+            .as_array()
+            .and_then(|runs| runs.iter().find(|run| run["id"] == json!(run_id)))
+            .cloned()
+            .ok_or_else(|| EditError::new("NOT_FOUND", "run is not recorded", "/runId"))?;
+        if run["projectId"] != project["id"] {
+            return Err(conflict(
+                "the recorded run belongs to another project",
+                "/runId",
+            ));
+        }
+        if run["canvasId"] != json!(canvas_id) {
+            return Err(conflict(
+                "the recorded run was measured on another canvas",
+                "/canvasId",
+            ));
+        }
+        if run["selection"] != selection_value {
+            return Err(conflict(
+                "the recorded run was measured under another selection",
+                "/selection",
+            ));
+        }
+        let candidates = self.audio_candidates(project.as_ref(), requested.as_deref())?;
+        let mut suggestions = Vec::new();
+        if !candidates.is_empty() {
+            let mut position = 0usize;
+            for anchor in project["semanticAnchors"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+            {
+                if !cue_candidate(anchor, &run_id, &run) {
+                    continue;
+                }
+                let asset = &candidates[position % candidates.len()];
+                position += 1;
+                let mut suggestion = json!({
+                    "suggestionId": stable_uuid(&json!({
+                        "recipe": CUE_SUGGESTION_REASON,
+                        "projectId": project["id"],
+                        "sourceRevision": expected,
+                        "runId": run_id,
+                        "observationId": anchor["source"]["observationId"],
+                        "anchorId": anchor["id"],
+                        "atMicros": anchor["startMicros"],
+                        "sfxAssetId": asset,
+                        "canvasId": canvas_id,
+                        "selection": selection,
+                    })),
+                    "projectId": project["id"],
+                    "sourceRevision": expected,
+                    "runId": run_id,
+                    "observationId": anchor["source"]["observationId"],
+                    "anchorId": anchor["id"],
+                    "cueId": anchor["id"],
+                    "atMicros": anchor["startMicros"],
+                    "sfxAssetId": asset,
+                    "gainDb": 0,
+                    "reason": CUE_SUGGESTION_REASON,
+                    "confidence": anchor["confidence"],
+                    "canvasId": canvas_id,
+                    "selection": selection_value,
+                });
+                suggestion["suggestionHash"] = json!(nle_core::cue_suggestion_hash(&suggestion)?);
+                contract(Contract::Rpc).definition("CueSfxSuggestion", &suggestion)?;
+                suggestions.push(suggestion);
+            }
+        }
+        Ok(json!({"suggestions":suggestions}))
+    }
+
+    /// The ordered audio-asset candidates of one suggestion request.
+    fn audio_candidates(
+        &self,
+        project: &Value,
+        requested: Option<&[String]>,
+    ) -> nle_core::Result<Vec<Value>> {
+        let assets = project["assets"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let audio = |asset: &Value| asset["kind"] == "audio";
+        let Some(ids) = requested else {
+            return Ok(assets
+                .iter()
+                .filter(|asset| audio(asset))
+                .map(|asset| asset["id"].clone())
+                .collect());
+        };
+        let mut candidates = Vec::new();
+        for id in ids {
+            let asset = assets
+                .iter()
+                .find(|asset| asset["id"] == json!(id))
+                .ok_or_else(|| {
+                    EditError::new("NOT_FOUND", "audio asset missing", "/sfxAssetIds")
+                })?;
+            if !audio(asset) {
+                return Err(EditError::new(
+                    "VALIDATION_FAILED",
+                    "sfxAssetIds must name audio assets",
+                    "/sfxAssetIds",
+                ));
+            }
+            candidates.push(asset["id"].clone());
+        }
+        Ok(candidates)
+    }
+
     pub fn start_exports(
         &self,
         expected_revision: u64,
@@ -592,7 +1376,7 @@ impl Service {
         if let Some(width) = max_width {
             params["maxWidth"] = width.into();
         }
-        self.validate_params("media.proxy.prepare", &params)?;
+        self.validate_params("media.proxy.prepare", &params, catalog::LEGACY)?;
         let media_error = |e: nle_media::MediaError| EditError::new(&e.code, e.message, "/media");
         self.engine()
             .map_err(media_error)?
@@ -820,5 +1604,43 @@ impl Service {
             result["rgbaBase64"] = crate::base64(&frame.rgba).into();
         }
         Ok(result)
+    }
+}
+
+/// Whether one anchor is eligible evidence for a cue suggestion of `run_id`.
+fn cue_candidate(anchor: &Value, run_id: &str, run: &Value) -> bool {
+    if anchor["source"]["runId"] != json!(run_id) {
+        return false;
+    }
+    if anchor["review"]["status"] != "approved"
+        || !anchor["review"]["actor"]
+            .as_str()
+            .is_some_and(|actor| !actor.trim().is_empty())
+    {
+        return false;
+    }
+    let kind = anchor["kind"].as_str().unwrap_or_default();
+    if !CUE_ANCHOR_KINDS.contains(&kind) {
+        return false;
+    }
+    let observation_id = anchor["source"]["observationId"]
+        .as_str()
+        .unwrap_or_default();
+    let observation = run["observations"].as_array().and_then(|observations| {
+        observations
+            .iter()
+            .find(|observation| observation["observationId"] == json!(observation_id))
+    });
+    let Some(observation) = observation else {
+        return false;
+    };
+    if observation["classification"] != "semantic" {
+        return false;
+    }
+    let start = nle_core::timeline::micros(&anchor["startMicros"]);
+    let end = nle_core::timeline::micros(&anchor["endMicros"]);
+    match (start, end) {
+        (Ok(start), Ok(end)) => start < end,
+        _ => false,
     }
 }

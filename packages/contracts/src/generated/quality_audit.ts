@@ -11,11 +11,33 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+/**
+ * Signed 64-bit integer microseconds encoded as a canonical base-10 decimal string. A leading plus, leading zeroes and negative zero are rejected.
+ */
 export type I64Micros = string;
 export type Sha256 = string;
+/**
+ * Optional v1.2 provenance of the subject measurement consumed by this audit. Mutually exclusive with the legacy native-envelope subjectBox; the legacy manual form keeps its original report shape. Approved-anchor mode carries only an anchor ID; manual mode carries a reviewed human box with actor and rationale. Ambiguous auto-selection and heuristic substitution are forbidden.
+ */
+export type SubjectEvidence =
+  | {
+      mode: "approved_anchor";
+      anchorId: Uuid;
+    }
+  | {
+      mode: "manual";
+      box: SubjectBox;
+      actor: string;
+      rationale: string;
+    };
+export type Uuid = string;
+/**
+ * Evidence class identified by a v1.2 quality check. Thresholds and severities are unchanged.
+ */
+export type SubjectEvidenceMode = "approved_anchor" | "manual" | "heuristic" | "missing";
 
 export interface NextNleQualityAudit {
-  schemaVersion: "1.0.0" | "1.1.0";
+  schemaVersion: "1.0.0" | "1.1.0" | "1.2.0";
   auditId: string;
   projectId: string;
   revision: number;
@@ -49,6 +71,7 @@ export interface NextNleQualityAudit {
    */
   contactSheets: [ContactSheet, ...ContactSheet[]];
   finalFreezeFrame: ArtifactFrame;
+  subjectEvidence?: SubjectEvidence;
   /**
    * @minItems 1
    */
@@ -93,6 +116,15 @@ export interface ArtifactFrame {
   sha256: Sha256;
   orientation: "16:9" | "9:16" | "1:1";
 }
+/**
+ * Reviewed normalized subject box with positive size. The runtime checker and nle-core enforce x+width<=1 and y+height<=1.
+ */
+export interface SubjectBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 export interface QualityCheck {
   checkId: string;
   category: "safe_area" | "subject_occlusion" | "layout_jump" | "continuity" | "determinism" | "export_parity";
@@ -101,4 +133,5 @@ export interface QualityCheck {
   message: string;
   evidencePaths: string[];
   windowId?: string;
+  subjectEvidence?: SubjectEvidenceMode;
 }

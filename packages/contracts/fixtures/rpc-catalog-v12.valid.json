@@ -1,0 +1,2811 @@
+{
+  "schemaVersion": "1.2.0",
+  "serverName": "next-nle",
+  "serverVersion": "0.3.0",
+  "tiers": {
+    "core": [
+      "core.health",
+      "core.project.open",
+      "core.project.get",
+      "core.command.apply",
+      "core.command.undo",
+      "core.command.redo",
+      "core.timeline.inspect"
+    ],
+    "motion": [
+      "core.health",
+      "core.project.get",
+      "motion.preview.frame",
+      "motion.preview.window",
+      "motion.shots.list",
+      "motion.shots.get",
+      "motion.audit.run",
+      "motion.composite.compile"
+    ],
+    "full": [
+      "core.health",
+      "core.project.open",
+      "core.project.get",
+      "core.command.apply",
+      "core.command.undo",
+      "core.command.redo",
+      "core.timeline.inspect",
+      "motion.preview.frame",
+      "motion.preview.window",
+      "motion.shots.list",
+      "motion.shots.get",
+      "motion.audit.run",
+      "motion.composite.compile",
+      "media.probe",
+      "media.proxy.prepare",
+      "media.cache.ingest",
+      "media.export.start",
+      "media.export.status",
+      "perception.analyze.frame",
+      "perception.anchors.list",
+      "perception.variants.evaluate",
+      "perception.capabilities.get",
+      "perception.runs.analyze",
+      "perception.cues.suggest",
+      "perception.variants.evaluate_matrix",
+      "full.session.capabilities"
+    ]
+  },
+  "tools": [
+    {
+      "name": "preview_frame",
+      "tier": "motion",
+      "method": "motion.preview.frame",
+      "description": "Render one deterministic motion frame through the shared preview/export pipeline.",
+      "inputSchema": {
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "compile_composite",
+      "tier": "motion",
+      "method": "motion.composite.compile",
+      "description": "Compile a composite recipe into an atomic EditorCommand transaction.",
+      "inputSchema": {
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "probe_media",
+      "tier": "full",
+      "method": "media.probe",
+      "description": "Probe a project-relative media asset through the capability-selected backend.",
+      "inputSchema": {
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "prepare_proxy",
+      "tier": "full",
+      "method": "media.proxy.prepare",
+      "description": "Prepare a project-relative proxy or transcode for a project-relative asset.",
+      "inputSchema": {
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "ingest_cache",
+      "tier": "full",
+      "method": "media.cache.ingest",
+      "description": "Ingest a deterministic motion cache bundle into the project media cache.",
+      "inputSchema": {
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "start_export",
+      "tier": "full",
+      "method": "media.export.start",
+      "description": "Start an asynchronous export from an immutable render snapshot.",
+      "inputSchema": {
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "export_status",
+      "tier": "full",
+      "method": "media.export.status",
+      "description": "Read the status and evidence receipt of an export job.",
+      "inputSchema": {
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_perception_capabilities",
+      "tier": "full",
+      "method": "perception.capabilities.get",
+      "description": "Read the macOS perception capability matrix without mutating the project.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "description": "perception.capabilities.get takes no arguments; an empty object is the only accepted params value.",
+        "definitions": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contractVersion",
+          "capabilities"
+        ],
+        "properties": {
+          "contractVersion": {
+            "$ref": "#/definitions/ContractVersion"
+          },
+          "capabilities": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/definitions/PerceptionCapability"
+            }
+          }
+        },
+        "definitions": {
+          "ContractVersion": {
+            "enum": [
+              "1.0.0",
+              "1.1.0",
+              "1.2.0"
+            ],
+            "description": "Versioned contract surface. An unsupported version is rejected; it never negotiates forward to a newer catalog."
+          },
+          "NonEmptyString": {
+            "type": "string",
+            "minLength": 1
+          },
+          "PerceptionBackend": {
+            "enum": [
+              "rgba-edge-saliency-v1",
+              "apple-vision",
+              "coreml"
+            ]
+          },
+          "PerceptionCapability": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "backend",
+              "available",
+              "determinism",
+              "platform"
+            ],
+            "properties": {
+              "backend": {
+                "$ref": "#/definitions/PerceptionBackend"
+              },
+              "available": {
+                "type": "boolean"
+              },
+              "reason": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "modelId": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "modelVersion": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "modelFingerprint": {
+                "$ref": "#/definitions/Sha256"
+              },
+              "determinism": {
+                "enum": [
+                  "deterministic",
+                  "non_deterministic",
+                  "unverified"
+                ]
+              },
+              "platform": {
+                "$ref": "#/definitions/PerceptionPlatform"
+              },
+              "fallback": {
+                "$ref": "#/definitions/PerceptionFallback"
+              }
+            },
+            "if": {
+              "properties": {
+                "available": {
+                  "const": false
+                }
+              },
+              "required": [
+                "available"
+              ]
+            },
+            "then": {
+              "required": [
+                "reason"
+              ]
+            },
+            "description": "SDK detection and executable availability are separate: an unavailable backend reports available=false with an explicit reason."
+          },
+          "PerceptionFallback": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "backend",
+              "reason"
+            ],
+            "properties": {
+              "backend": {
+                "$ref": "#/definitions/PerceptionBackend"
+              },
+              "reason": {
+                "$ref": "#/definitions/NonEmptyString"
+              }
+            }
+          },
+          "PerceptionPlatform": {
+            "enum": [
+              "macos-arm64",
+              "macos-x64",
+              "linux-x64",
+              "web"
+            ]
+          },
+          "Sha256": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          }
+        }
+      }
+    },
+    {
+      "name": "analyze_perception_runs",
+      "tier": "full",
+      "method": "perception.runs.analyze",
+      "description": "Run deterministic perception over an immutable snapshot and return an admitted run handle.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedRevision",
+          "analysisMicros",
+          "selection"
+        ],
+        "properties": {
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "analysisMicros": {
+            "$ref": "#/definitions/I64Micros"
+          },
+          "canvasId": {
+            "$ref": "#/definitions/Uuid"
+          },
+          "backend": {
+            "$ref": "#/definitions/PerceptionBackend"
+          },
+          "selection": {
+            "$ref": "#/definitions/VariantSelection"
+          }
+        },
+        "description": "perception.runs.analyze request. expectedRevision, canonical analysis time and an explicit tagged selection are required; canvasId and backend are optional and never silently defaulted by the schema.",
+        "definitions": {
+          "I64Micros": {
+            "type": "string",
+            "pattern": "^((0|[1-9][0-9]*)|-[1-9][0-9]*)$",
+            "minLength": 1,
+            "maxLength": 20,
+            "description": "Signed 64-bit integer microseconds encoded as a canonical base-10 decimal string. A leading plus, leading zeroes and negative zero are rejected."
+          },
+          "PerceptionBackend": {
+            "enum": [
+              "rgba-edge-saliency-v1",
+              "apple-vision",
+              "coreml"
+            ]
+          },
+          "Uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "VariantSelection": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "base"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "variantId"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "single"
+                  },
+                  "variantId": {
+                    "$ref": "#/definitions/Uuid"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "variantIds"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "matrix"
+                  },
+                  "variantIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "#/definitions/Uuid"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run",
+          "runHandle"
+        ],
+        "properties": {
+          "run": {
+            "$ref": "#/definitions/PerceptionRun"
+          },
+          "runHandle": {
+            "$ref": "#/definitions/RunHandle"
+          }
+        },
+        "definitions": {
+          "I64Micros": {
+            "type": "string",
+            "pattern": "^((0|[1-9][0-9]*)|-[1-9][0-9]*)$",
+            "minLength": 1,
+            "maxLength": 20,
+            "description": "Signed 64-bit integer microseconds encoded as a canonical base-10 decimal string. A leading plus, leading zeroes and negative zero are rejected."
+          },
+          "NonEmptyString": {
+            "type": "string",
+            "minLength": 1
+          },
+          "PerceptionBackend": {
+            "enum": [
+              "rgba-edge-saliency-v1",
+              "apple-vision",
+              "coreml"
+            ]
+          },
+          "PerceptionCacheHit": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "payloadHash",
+              "matched"
+            ],
+            "properties": {
+              "payloadHash": {
+                "$ref": "#/definitions/Sha256"
+              },
+              "matched": {
+                "type": "boolean"
+              }
+            }
+          },
+          "PerceptionComputeUnit": {
+            "enum": [
+              "cpu",
+              "gpu",
+              "ane",
+              "cpu+gpu",
+              "unknown"
+            ]
+          },
+          "PerceptionDeterminism": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "trials"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "deterministic",
+                  "non_deterministic",
+                  "unverified"
+                ]
+              },
+              "trials": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/PerceptionTrial"
+                }
+              },
+              "cacheHit": {
+                "$ref": "#/definitions/PerceptionCacheHit"
+              }
+            },
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "deterministic"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "required": [
+                "cacheHit"
+              ],
+              "properties": {
+                "trials": {
+                  "minItems": 3
+                },
+                "cacheHit": {
+                  "properties": {
+                    "matched": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "PerceptionEnvironment": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "osVersion",
+              "osBuild",
+              "hardware",
+              "computeUnit"
+            ],
+            "properties": {
+              "osVersion": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "osBuild": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "sdk": {
+                "type": "string"
+              },
+              "hardware": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "computeUnit": {
+                "$ref": "#/definitions/PerceptionComputeUnit"
+              }
+            }
+          },
+          "PerceptionObservation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "observationId",
+              "kind",
+              "label",
+              "startMicros",
+              "endMicros",
+              "confidence",
+              "classification"
+            ],
+            "properties": {
+              "observationId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "kind": {
+                "enum": [
+                  "subject",
+                  "object",
+                  "action",
+                  "beat",
+                  "transcript",
+                  "scene"
+                ]
+              },
+              "label": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "startMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "endMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "bbox": {
+                "$ref": "#/definitions/PerceptionRect"
+              },
+              "classification": {
+                "enum": [
+                  "semantic",
+                  "saliency"
+                ]
+              }
+            }
+          },
+          "PerceptionPlatform": {
+            "enum": [
+              "macos-arm64",
+              "macos-x64",
+              "linux-x64",
+              "web"
+            ]
+          },
+          "PerceptionProvenance": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "platform",
+              "environment"
+            ],
+            "properties": {
+              "platform": {
+                "$ref": "#/definitions/PerceptionPlatform"
+              },
+              "environment": {
+                "$ref": "#/definitions/PerceptionEnvironment"
+              }
+            }
+          },
+          "PerceptionRect": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "width": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1
+              },
+              "height": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1
+              }
+            },
+            "description": "Normalized perception rectangle with positive size. Draft-07 cannot express x+width<=1 or y+height<=1; the shared runtime checkers and the typed Rust newtype enforce total bounds."
+          },
+          "PerceptionRun": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "projectId",
+              "backend",
+              "algorithmId",
+              "algorithmVersion",
+              "backendFingerprint",
+              "inputFingerprint",
+              "sourceRevision",
+              "canvasId",
+              "analysisMicros",
+              "selection",
+              "provenance",
+              "determinism",
+              "observations"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "projectId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "backend": {
+                "$ref": "#/definitions/PerceptionBackend"
+              },
+              "algorithmId": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "algorithmVersion": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "modelId": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "modelVersion": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "modelFingerprint": {
+                "$ref": "#/definitions/Sha256"
+              },
+              "backendFingerprint": {
+                "$ref": "#/definitions/Sha256"
+              },
+              "inputFingerprint": {
+                "$ref": "#/definitions/Sha256"
+              },
+              "sourceRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "canvasId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "analysisMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "selection": {
+                "$ref": "#/definitions/VariantSelection"
+              },
+              "provenance": {
+                "$ref": "#/definitions/PerceptionProvenance"
+              },
+              "determinism": {
+                "$ref": "#/definitions/PerceptionDeterminism"
+              },
+              "observations": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/PerceptionObservation"
+                }
+              }
+            }
+          },
+          "PerceptionTrial": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "trialId",
+              "processId",
+              "payloadHash"
+            ],
+            "properties": {
+              "trialId": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "processId": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "payloadHash": {
+                "$ref": "#/definitions/Sha256"
+              }
+            }
+          },
+          "RunHandle": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Opaque reference to a bounded, process-local admitted run. Never a self-asserted payload and never persisted."
+          },
+          "Sha256": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "Uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "VariantSelection": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "base"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "variantId"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "single"
+                  },
+                  "variantId": {
+                    "$ref": "#/definitions/Uuid"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "variantIds"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "matrix"
+                  },
+                  "variantIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "#/definitions/Uuid"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "suggest_cues",
+      "tier": "full",
+      "method": "perception.cues.suggest",
+      "description": "Deterministically suggest SFX cues for approved anchors without binding them.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedRevision",
+          "runId",
+          "canvasId",
+          "selection"
+        ],
+        "properties": {
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "runId": {
+            "$ref": "#/definitions/Uuid"
+          },
+          "canvasId": {
+            "$ref": "#/definitions/Uuid"
+          },
+          "selection": {
+            "$ref": "#/definitions/VariantSelection"
+          },
+          "sfxAssetIds": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/definitions/Uuid"
+            },
+            "description": "Optional explicit ordered candidate list of existing audio assets. Absent means every eligible asset in project order."
+          }
+        },
+        "definitions": {
+          "Uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "VariantSelection": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "base"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "variantId"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "single"
+                  },
+                  "variantId": {
+                    "$ref": "#/definitions/Uuid"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "variantIds"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "matrix"
+                  },
+                  "variantIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "#/definitions/Uuid"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "suggestions"
+        ],
+        "properties": {
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/CueSfxSuggestion"
+            }
+          }
+        },
+        "definitions": {
+          "CueSfxSuggestion": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "suggestionId",
+              "projectId",
+              "sourceRevision",
+              "runId",
+              "observationId",
+              "anchorId",
+              "cueId",
+              "atMicros",
+              "sfxAssetId",
+              "gainDb",
+              "reason",
+              "confidence",
+              "canvasId",
+              "selection",
+              "suggestionHash"
+            ],
+            "properties": {
+              "suggestionId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "projectId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "sourceRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "runId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "observationId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "anchorId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "cueId": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "atMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "sfxAssetId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "gainDb": {
+                "type": "number",
+                "minimum": -60,
+                "maximum": 12
+              },
+              "reason": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "canvasId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "selection": {
+                "$ref": "#/definitions/VariantSelection"
+              },
+              "suggestionHash": {
+                "$ref": "#/definitions/Sha256"
+              }
+            }
+          },
+          "I64Micros": {
+            "type": "string",
+            "pattern": "^((0|[1-9][0-9]*)|-[1-9][0-9]*)$",
+            "minLength": 1,
+            "maxLength": 20,
+            "description": "Signed 64-bit integer microseconds encoded as a canonical base-10 decimal string. A leading plus, leading zeroes and negative zero are rejected."
+          },
+          "NonEmptyString": {
+            "type": "string",
+            "minLength": 1
+          },
+          "Sha256": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "Uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "VariantSelection": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "base"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "variantId"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "single"
+                  },
+                  "variantId": {
+                    "$ref": "#/definitions/Uuid"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "variantIds"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "matrix"
+                  },
+                  "variantIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "#/definitions/Uuid"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "evaluate_variant_matrix",
+      "tier": "full",
+      "method": "perception.variants.evaluate_matrix",
+      "description": "Evaluate an ordered variant matrix read-only without mutating the project.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedRevision",
+          "selection"
+        ],
+        "properties": {
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "selection": {
+            "$ref": "#/definitions/VariantSelection"
+          }
+        },
+        "definitions": {
+          "Uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "VariantSelection": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "base"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "variantId"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "single"
+                  },
+                  "variantId": {
+                    "$ref": "#/definitions/Uuid"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "variantIds"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "matrix"
+                  },
+                  "variantIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "#/definitions/Uuid"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "oneOf": [
+          {
+            "$ref": "#/definitions/VariantMatrixEvaluated"
+          },
+          {
+            "$ref": "#/definitions/VariantMatrixConflict"
+          }
+        ],
+        "definitions": {
+          "ContractVersion": {
+            "enum": [
+              "1.0.0",
+              "1.1.0",
+              "1.2.0"
+            ],
+            "description": "Versioned contract surface. An unsupported version is rejected; it never negotiates forward to a newer catalog."
+          },
+          "I64Micros": {
+            "type": "string",
+            "pattern": "^((0|[1-9][0-9]*)|-[1-9][0-9]*)$",
+            "minLength": 1,
+            "maxLength": 20,
+            "description": "Signed 64-bit integer microseconds encoded as a canonical base-10 decimal string. A leading plus, leading zeroes and negative zero are rejected."
+          },
+          "JsonPointer": {
+            "type": "string",
+            "pattern": "^(/.*)?$"
+          },
+          "NonEmptyString": {
+            "type": "string",
+            "minLength": 1
+          },
+          "PerceptionBackend": {
+            "enum": [
+              "rgba-edge-saliency-v1",
+              "apple-vision",
+              "coreml"
+            ]
+          },
+          "PerceptionCacheHit": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "payloadHash",
+              "matched"
+            ],
+            "properties": {
+              "payloadHash": {
+                "$ref": "#/definitions/Sha256"
+              },
+              "matched": {
+                "type": "boolean"
+              }
+            }
+          },
+          "PerceptionComputeUnit": {
+            "enum": [
+              "cpu",
+              "gpu",
+              "ane",
+              "cpu+gpu",
+              "unknown"
+            ]
+          },
+          "PerceptionDeterminism": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "trials"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "deterministic",
+                  "non_deterministic",
+                  "unverified"
+                ]
+              },
+              "trials": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/PerceptionTrial"
+                }
+              },
+              "cacheHit": {
+                "$ref": "#/definitions/PerceptionCacheHit"
+              }
+            },
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "deterministic"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "required": [
+                "cacheHit"
+              ],
+              "properties": {
+                "trials": {
+                  "minItems": 3
+                },
+                "cacheHit": {
+                  "properties": {
+                    "matched": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "PerceptionEnvironment": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "osVersion",
+              "osBuild",
+              "hardware",
+              "computeUnit"
+            ],
+            "properties": {
+              "osVersion": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "osBuild": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "sdk": {
+                "type": "string"
+              },
+              "hardware": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "computeUnit": {
+                "$ref": "#/definitions/PerceptionComputeUnit"
+              }
+            }
+          },
+          "PerceptionObservation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "observationId",
+              "kind",
+              "label",
+              "startMicros",
+              "endMicros",
+              "confidence",
+              "classification"
+            ],
+            "properties": {
+              "observationId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "kind": {
+                "enum": [
+                  "subject",
+                  "object",
+                  "action",
+                  "beat",
+                  "transcript",
+                  "scene"
+                ]
+              },
+              "label": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "startMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "endMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "bbox": {
+                "$ref": "#/definitions/PerceptionRect"
+              },
+              "classification": {
+                "enum": [
+                  "semantic",
+                  "saliency"
+                ]
+              }
+            }
+          },
+          "PerceptionPlatform": {
+            "enum": [
+              "macos-arm64",
+              "macos-x64",
+              "linux-x64",
+              "web"
+            ]
+          },
+          "PerceptionProvenance": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "platform",
+              "environment"
+            ],
+            "properties": {
+              "platform": {
+                "$ref": "#/definitions/PerceptionPlatform"
+              },
+              "environment": {
+                "$ref": "#/definitions/PerceptionEnvironment"
+              }
+            }
+          },
+          "PerceptionRect": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "width": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1
+              },
+              "height": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1
+              }
+            },
+            "description": "Normalized perception rectangle with positive size. Draft-07 cannot express x+width<=1 or y+height<=1; the shared runtime checkers and the typed Rust newtype enforce total bounds."
+          },
+          "PerceptionRun": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "projectId",
+              "backend",
+              "algorithmId",
+              "algorithmVersion",
+              "backendFingerprint",
+              "inputFingerprint",
+              "sourceRevision",
+              "canvasId",
+              "analysisMicros",
+              "selection",
+              "provenance",
+              "determinism",
+              "observations"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "projectId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "backend": {
+                "$ref": "#/definitions/PerceptionBackend"
+              },
+              "algorithmId": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "algorithmVersion": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "modelId": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "modelVersion": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "modelFingerprint": {
+                "$ref": "#/definitions/Sha256"
+              },
+              "backendFingerprint": {
+                "$ref": "#/definitions/Sha256"
+              },
+              "inputFingerprint": {
+                "$ref": "#/definitions/Sha256"
+              },
+              "sourceRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "canvasId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "analysisMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "selection": {
+                "$ref": "#/definitions/VariantSelection"
+              },
+              "provenance": {
+                "$ref": "#/definitions/PerceptionProvenance"
+              },
+              "determinism": {
+                "$ref": "#/definitions/PerceptionDeterminism"
+              },
+              "observations": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/PerceptionObservation"
+                }
+              }
+            }
+          },
+          "PerceptionTrial": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "trialId",
+              "processId",
+              "payloadHash"
+            ],
+            "properties": {
+              "trialId": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "processId": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "payloadHash": {
+                "$ref": "#/definitions/Sha256"
+              }
+            }
+          },
+          "ProjectAnchorRef": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "anchorId"
+            ],
+            "properties": {
+              "anchorId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "offsetMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "mode": {
+                "enum": [
+                  "follow",
+                  "attach",
+                  "avoid"
+                ]
+              }
+            }
+          },
+          "ProjectAnchorReview": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "actor"
+            ],
+            "properties": {
+              "status": {
+                "$ref": "#/definitions/ProjectAnchorReviewStatus"
+              },
+              "actor": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "overriddenFields": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/definitions/ProjectPerceptionAnchorField"
+                }
+              }
+            }
+          },
+          "ProjectAnchorReviewStatus": {
+            "enum": [
+              "proposed",
+              "approved",
+              "rejected"
+            ]
+          },
+          "ProjectAnchorSource": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "runId",
+              "observationId"
+            ],
+            "properties": {
+              "runId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "observationId": {
+                "$ref": "#/definitions/Uuid"
+              }
+            }
+          },
+          "ProjectAspectRatio": {
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1"
+            ]
+          },
+          "ProjectAsset": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind",
+              "relativePath",
+              "contentHash"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "kind": {
+                "enum": [
+                  "footage",
+                  "audio",
+                  "image",
+                  "font",
+                  "mg"
+                ]
+              },
+              "relativePath": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(?!/)(?!.*[A-Za-z]:)(?!.*\\\\)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*//).+$",
+                "description": "Project-relative POSIX path. Absolute paths, drive letters, and parent traversal are forbidden."
+              },
+              "contentHash": {
+                "$ref": "#/definitions/Sha256"
+              },
+              "probe": {
+                "$ref": "#/definitions/ProjectMediaProbe"
+              }
+            }
+          },
+          "ProjectAudioClip": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "id",
+              "name",
+              "startMicros",
+              "durationMicros",
+              "sourceInMicros",
+              "assetId",
+              "gainDb"
+            ],
+            "properties": {
+              "type": {
+                "const": "audio"
+              },
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "name": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "startMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "durationMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "sourceInMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "assetId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "gainDb": {
+                "type": "number"
+              },
+              "sourceOutMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "linkGroupId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "pan": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              }
+            }
+          },
+          "ProjectCanvasSpec": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "aspectRatio",
+              "width",
+              "height",
+              "safeArea"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "aspectRatio": {
+                "$ref": "#/definitions/ProjectAspectRatio"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "safeArea": {
+                "$ref": "#/definitions/ProjectSafeArea"
+              }
+            }
+          },
+          "ProjectCheckpoint": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "timeMicros"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "name": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "timeMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "metadata": {
+                "type": "object"
+              }
+            }
+          },
+          "ProjectCueApproval": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "actor",
+              "approvedRevision"
+            ],
+            "properties": {
+              "actor": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "approvedRevision": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "ProjectCueSource": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "runId",
+              "observationId",
+              "anchorId",
+              "suggestionId",
+              "canvasId",
+              "selection",
+              "suggestionHash",
+              "confidence"
+            ],
+            "properties": {
+              "runId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "observationId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "anchorId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "suggestionId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "canvasId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "selection": {
+                "$ref": "#/definitions/VariantSelection"
+              },
+              "suggestionHash": {
+                "$ref": "#/definitions/Sha256"
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          },
+          "ProjectCueToSfx": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "cueId",
+              "atMicros",
+              "sfxAssetId",
+              "gainDb"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "cueId": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "atMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "sfxAssetId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "gainDb": {
+                "type": "number"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "source": {
+                "$ref": "#/definitions/ProjectCueSource"
+              },
+              "approval": {
+                "$ref": "#/definitions/ProjectCueApproval"
+              }
+            },
+            "if": {
+              "required": [
+                "source"
+              ]
+            },
+            "then": {
+              "required": [
+                "approval"
+              ]
+            },
+            "description": "A sourced cue (v1.2) records its approved anchor chain and actor; legacy manual cue.link_sfx entries carry neither."
+          },
+          "ProjectDocument": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "schemaVersion",
+              "id",
+              "name",
+              "revision",
+              "createdAt",
+              "updatedAt",
+              "timebase",
+              "canvases",
+              "assets",
+              "tracks",
+              "semanticAnchors",
+              "cueToSfx",
+              "variants"
+            ],
+            "properties": {
+              "schemaVersion": {
+                "$ref": "#/definitions/ContractVersion"
+              },
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "name": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "timebase": {
+                "$ref": "#/definitions/ProjectTimebase"
+              },
+              "canvases": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/definitions/ProjectCanvasSpec"
+                }
+              },
+              "assets": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ProjectAsset"
+                }
+              },
+              "tracks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ProjectTrack"
+                }
+              },
+              "semanticAnchors": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ProjectSemanticAnchor"
+                }
+              },
+              "cueToSfx": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ProjectCueToSfx"
+                }
+              },
+              "variants": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ProjectVariantOverlay"
+                }
+              },
+              "checkpoints": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ProjectCheckpoint"
+                }
+              },
+              "perceptionRuns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/PerceptionRun"
+                }
+              },
+              "perceptionReviewEvents": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ProjectPerceptionReviewEvent"
+                }
+              }
+            },
+            "description": "Complete evaluated project document. This namespaced copy mirrors project.schema.json so the repository validator needs no external reference, while the same bounds and reference rules apply to a matrix result nested in an RPC envelope."
+          },
+          "ProjectFootageClip": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "id",
+              "name",
+              "startMicros",
+              "durationMicros",
+              "sourceInMicros",
+              "assetId",
+              "playbackRate"
+            ],
+            "properties": {
+              "type": {
+                "const": "footage"
+              },
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "name": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "startMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "durationMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "sourceInMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "assetId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "playbackRate": {
+                "$ref": "#/definitions/ProjectRational"
+              },
+              "sourceOutMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "linkGroupId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "transform": {
+                "$ref": "#/definitions/ProjectNormalizedRect"
+              }
+            }
+          },
+          "ProjectMediaProbe": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "container",
+              "durationMicros",
+              "streams"
+            ],
+            "properties": {
+              "container": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "durationMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "streams": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ProjectMediaStream"
+                }
+              }
+            }
+          },
+          "ProjectMediaStream": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "index",
+              "kind",
+              "codec"
+            ],
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "kind": {
+                "enum": [
+                  "video",
+                  "audio",
+                  "subtitle",
+                  "data"
+                ]
+              },
+              "codec": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "sampleRate": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "channels": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "ProjectMgClip": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "id",
+              "name",
+              "startMicros",
+              "durationMicros",
+              "shotId",
+              "seed",
+              "props",
+              "handoff"
+            ],
+            "properties": {
+              "type": {
+                "const": "mg"
+              },
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "name": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "startMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "durationMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "shotId": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "linkGroupId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "anchorRefs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ProjectAnchorRef"
+                }
+              },
+              "props": {
+                "type": "object"
+              },
+              "handoff": {
+                "type": "object"
+              },
+              "handoffIn": {
+                "type": "object"
+              },
+              "handoffOut": {
+                "type": "object"
+              }
+            }
+          },
+          "ProjectNormalizedRect": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "width": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "height": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "description": "Legacy normalized placement rectangle. Zero-size semantics are preserved; perception rectangles use PerceptionRect."
+          },
+          "ProjectOverlayClip": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "id",
+              "name",
+              "startMicros",
+              "durationMicros",
+              "variantId",
+              "enabled"
+            ],
+            "properties": {
+              "type": {
+                "const": "overlay"
+              },
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "name": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "startMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "durationMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "variantId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "linkGroupId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            }
+          },
+          "ProjectPerceptionAnchorField": {
+            "enum": [
+              "label",
+              "startMicros",
+              "endMicros",
+              "bbox"
+            ]
+          },
+          "ProjectPerceptionAnchorValues": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "label",
+              "startMicros",
+              "endMicros"
+            ],
+            "properties": {
+              "label": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "startMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "endMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "bbox": {
+                "$ref": "#/definitions/PerceptionRect"
+              }
+            }
+          },
+          "ProjectPerceptionReviewEvent": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "eventId",
+              "anchorId",
+              "runId",
+              "observationId",
+              "actor",
+              "expectedRevision",
+              "appliedRevision",
+              "status",
+              "fields",
+              "before",
+              "after"
+            ],
+            "properties": {
+              "eventId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "anchorId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "runId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "observationId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "actor": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "expectedRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "appliedRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "status": {
+                "$ref": "#/definitions/ProjectAnchorReviewStatus"
+              },
+              "fields": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/definitions/ProjectPerceptionAnchorField"
+                }
+              },
+              "before": {
+                "$ref": "#/definitions/ProjectPerceptionAnchorValues"
+              },
+              "after": {
+                "$ref": "#/definitions/ProjectPerceptionAnchorValues"
+              },
+              "rationale": {
+                "type": "string"
+              }
+            },
+            "description": "Core-derived review journal entry. eventId equals the unique command ID that produced it."
+          },
+          "ProjectRational": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "numerator",
+              "denominator"
+            ],
+            "properties": {
+              "numerator": {
+                "type": "integer"
+              },
+              "denominator": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "ProjectSafeArea": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "top",
+              "right",
+              "bottom",
+              "left"
+            ],
+            "properties": {
+              "top": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "right": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "bottom": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "left": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          },
+          "ProjectSemanticAnchor": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind",
+              "label",
+              "startMicros",
+              "endMicros",
+              "confidence"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "kind": {
+                "enum": [
+                  "subject",
+                  "object",
+                  "action",
+                  "beat",
+                  "transcript",
+                  "scene"
+                ]
+              },
+              "label": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "startMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "endMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "bbox": {
+                "$ref": "#/definitions/ProjectNormalizedRect"
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "metadata": {
+                "type": "object"
+              },
+              "source": {
+                "$ref": "#/definitions/ProjectAnchorSource"
+              },
+              "review": {
+                "$ref": "#/definitions/ProjectAnchorReview"
+              }
+            },
+            "if": {
+              "required": [
+                "source"
+              ]
+            },
+            "then": {
+              "required": [
+                "review"
+              ],
+              "properties": {
+                "bbox": {
+                  "$ref": "#/definitions/PerceptionRect"
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "required": [
+                      "source"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "subject"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "bbox"
+                    ]
+                  }
+                }
+              ]
+            },
+            "description": "A sourced anchor (v1.2) carries both source and review and uses perception rectangle rules; a sourced subject requires a bbox. Legacy anchors keep their original bbox semantics."
+          },
+          "ProjectSubtitleClip": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "id",
+              "name",
+              "startMicros",
+              "durationMicros",
+              "text",
+              "language"
+            ],
+            "properties": {
+              "type": {
+                "const": "subtitle"
+              },
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "name": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "startMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "durationMicros": {
+                "$ref": "#/definitions/I64Micros"
+              },
+              "text": {
+                "type": "string"
+              },
+              "language": {
+                "type": "string",
+                "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"
+              },
+              "linkGroupId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "styleRef": {
+                "type": "string"
+              }
+            }
+          },
+          "ProjectTimebase": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "unit",
+              "fps"
+            ],
+            "properties": {
+              "unit": {
+                "const": "microsecond"
+              },
+              "fps": {
+                "$ref": "#/definitions/ProjectRational"
+              }
+            }
+          },
+          "ProjectTrack": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind",
+              "name",
+              "muted",
+              "locked",
+              "clips"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "kind": {
+                "enum": [
+                  "video",
+                  "audio",
+                  "subtitle",
+                  "mg",
+                  "overlay"
+                ]
+              },
+              "name": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "muted": {
+                "type": "boolean"
+              },
+              "locked": {
+                "type": "boolean"
+              },
+              "clips": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/definitions/ProjectFootageClip"
+                    },
+                    {
+                      "$ref": "#/definitions/ProjectAudioClip"
+                    },
+                    {
+                      "$ref": "#/definitions/ProjectSubtitleClip"
+                    },
+                    {
+                      "$ref": "#/definitions/ProjectMgClip"
+                    },
+                    {
+                      "$ref": "#/definitions/ProjectOverlayClip"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "ProjectVariantOverlay": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "baseRevision",
+              "enabled",
+              "overrides"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "name": {
+                "$ref": "#/definitions/NonEmptyString"
+              },
+              "baseRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "overrides": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ProjectVariantOverride"
+                }
+              }
+            }
+          },
+          "ProjectVariantOverride": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "path"
+            ],
+            "properties": {
+              "op": {
+                "enum": [
+                  "add",
+                  "remove",
+                  "replace",
+                  "move",
+                  "copy",
+                  "test"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^(/.*)?$",
+                "not": {
+                  "pattern": "^/(perceptionRuns|perceptionReviewEvents)(?:/|$)"
+                }
+              },
+              "from": {
+                "type": "string",
+                "pattern": "^/.*$",
+                "not": {
+                  "pattern": "^/(perceptionRuns|perceptionReviewEvents)(?:/|$)"
+                }
+              },
+              "value": {}
+            }
+          },
+          "Sha256": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "Uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "VariantConflict": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "variantId",
+              "baseRevision",
+              "targetRevision",
+              "op",
+              "path",
+              "reason"
+            ],
+            "properties": {
+              "variantId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "otherVariantId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "baseRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "targetRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "op": {
+                "enum": [
+                  "add",
+                  "remove",
+                  "replace",
+                  "move",
+                  "copy",
+                  "test"
+                ]
+              },
+              "path": {
+                "$ref": "#/definitions/JsonPointer"
+              },
+              "from": {
+                "$ref": "#/definitions/JsonPointer"
+              },
+              "reason": {
+                "enum": [
+                  "missing_variant",
+                  "missing_base",
+                  "stale_base",
+                  "value_mismatch",
+                  "array_index_drift",
+                  "immutable_target",
+                  "cross_layer_overlap",
+                  "duplicate_variant_id",
+                  "unprovable_identity"
+                ]
+              },
+              "baseValue": {},
+              "currentValue": {}
+            },
+            "description": "Structured rebase/evaluation conflict. Array paths and from pointers are resolved through stable IDs before values are compared."
+          },
+          "VariantMatrixConflict": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "projectId",
+              "inputRevision",
+              "selection",
+              "appliedLayers",
+              "conflicts"
+            ],
+            "properties": {
+              "status": {
+                "const": "conflict"
+              },
+              "projectId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "inputRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "selection": {
+                "$ref": "#/definitions/VariantSelection"
+              },
+              "appliedLayers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/VariantMatrixLayer"
+                },
+                "description": "Inspection-only layer diagnostics. A conflict arm never claims that any layer was applied."
+              },
+              "conflicts": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/definitions/VariantConflict"
+                }
+              }
+            },
+            "description": "Conflict arm: one or more typed conflicts. project and evaluationHash are forbidden, so no partial project or claimed evaluation can be returned."
+          },
+          "VariantMatrixEvaluated": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "projectId",
+              "inputRevision",
+              "selection",
+              "project",
+              "appliedLayers",
+              "conflicts",
+              "evaluationHash"
+            ],
+            "properties": {
+              "status": {
+                "const": "evaluated"
+              },
+              "projectId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "inputRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "selection": {
+                "$ref": "#/definitions/VariantSelection"
+              },
+              "project": {
+                "$ref": "#/definitions/ProjectDocument"
+              },
+              "appliedLayers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/VariantMatrixLayer"
+                }
+              },
+              "conflicts": {
+                "type": "array",
+                "maxItems": 0,
+                "items": {
+                  "$ref": "#/definitions/VariantConflict"
+                }
+              },
+              "evaluationHash": {
+                "$ref": "#/definitions/Sha256"
+              }
+            },
+            "description": "Successful evaluation arm: a complete schema-valid evaluated project, an empty conflict list and the canonical evaluation hash. No partial state is representable."
+          },
+          "VariantMatrixLayer": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "variantId",
+              "enabled"
+            ],
+            "properties": {
+              "variantId": {
+                "$ref": "#/definitions/Uuid"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "appliedOperationCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "VariantSelection": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "base"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "variantId"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "single"
+                  },
+                  "variantId": {
+                    "$ref": "#/definitions/Uuid"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "variantIds"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "matrix"
+                  },
+                  "variantIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "#/definitions/Uuid"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

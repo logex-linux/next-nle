@@ -444,6 +444,47 @@ fn dispatch_result(
     Ok(json!({"commandResult":result,"revisionEventEmitted":emitted}))
 }
 
+/// Window-free core of `dispatch_v12`: exactly one versioned `core.command.apply`
+/// on the explicit `1.2.0` surface.
+pub(crate) fn dispatch_v12_response(
+    session: &Session,
+    input: Value,
+    emit: impl FnOnce(&Session, &Value) -> bool,
+) -> Result<Value> {
+    let input: DispatchInput = serde_json::from_value(input)
+        .map_err(|error| NativeError::new("VALIDATION_FAILED", error.to_string(), "/input"))?;
+    let result = backend::rpc_versioned(
+        &session.service,
+        "core.command.apply",
+        json!({"command": input.command}),
+        backend::PERCEPTION_CONTRACT_VERSION,
+    )?;
+    let emitted = emit(session, &result);
+    Ok(json!({"commandResult":result,"revisionEventEmitted":emitted}))
+}
+
+/// `dispatch_v12` — the session-confined mutation lane for v1.2 `EditorCommand`
+/// bodies (`anchors.*`, `cue.accept_suggestion`, `variants.rebase`, nested
+/// transactions and admitted-run records). The legacy `dispatch` stays frozen on
+/// the omitted-version 1.1 surface and can never smuggle a v1.2 body.
+#[tauri::command]
+pub async fn dispatch_v12(
+    request: Request<'_>,
+    state: State<'_, ManagedBackend>,
+    app: AppHandle,
+) -> Result<Value> {
+    let envelope = backend::perception_envelope(&invoke_body(&request)?)?;
+    let backend = state.inner().clone();
+    blocking(move || {
+        backend.with_active_session(&envelope.session_id, |session| {
+            dispatch_v12_response(session, envelope.input, |session, result| {
+                revision(&app, session, result, "dispatch")
+            })
+        })
+    })
+    .await
+}
+
 pub(crate) fn parse_input<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
     if serde_json::to_vec(&value)?.len() > nle_bridge::MAX_RPC_BYTES {
         return Err(NativeError::new(
@@ -1017,6 +1058,178 @@ pub async fn media_cache_ingest(
                 params["video"] = video.into();
             }
             backend::rpc(&session.service, "media.cache.ingest", params)
+        })
+    })
+    .await
+}
+
+/// The raw JSON body of an invoke. Perception wrappers read the whole envelope
+/// themselves so missing/extra/wrong-typed keys are rejected explicitly instead
+/// of being coerced by argument deserialization.
+fn invoke_body(request: &Request<'_>) -> Result<Value> {
+    match request.body() {
+        InvokeBody::Json(value) => Ok(value.clone()),
+        _ => Err(NativeError::new(
+            "VALIDATION_FAILED",
+            "expected a JSON envelope",
+            "/",
+        )),
+    }
+}
+
+/// Apply one admitted-run record through the bridge's admitted-run lane, then
+/// answer from the real native snapshot.
+///
+/// The command is the only mutation; the bridge validates the opaque run handle
+/// against this activation and rebinds the exact admitted run. The response
+/// carries the authoritative project snapshot (never a self-echo of the
+/// command) so the renderer's view, revision event and undo history all stay
+/// consistent.
+pub(crate) fn runs_record_response(
+    session: &Session,
+    app: &AppHandle,
+    input: Value,
+) -> Result<Value> {
+    record_admitted_run_response(session, input, |session, result| {
+        revision(app, session, result, "perception.runs.record")
+    })
+}
+
+/// The window-free core of `perception_runs_record`.
+///
+/// `emit` only publishes the revision event; command admission, the single
+/// `EditorCommand` and the authoritative snapshot read are shared with the
+/// Tauri command, so the native tests exercise the exact production path.
+pub(crate) fn record_admitted_run_response(
+    session: &Session,
+    input: Value,
+    emit: impl FnOnce(&Session, &Value) -> bool,
+) -> Result<Value> {
+    let command = backend::runs_record_command(&input)?;
+    // The bounded admitted-run lane is the only writer: it runs the command on the
+    // explicit 1.2.0 surface, resolves the handle against this activation and
+    // materializes the server's own run bytes through exactly one `EditorCommand`.
+    // The legacy `core.command.apply` surface never accepts a v1.2 body.
+    let result = session.service.record_admitted_run(command)?;
+    let emitted = emit(session, &result);
+    let snapshot = session.service.project_snapshot(None)?;
+    Ok(json!({
+        "commandResult": result,
+        "revisionEventEmitted": emitted,
+        "project": snapshot.as_ref(),
+        "revision": snapshot["revision"],
+        "projectId": session.project_id,
+        "projectRoot": session.root,
+    }))
+}
+
+/// Shared session-confined read-only perception dispatch.
+pub(crate) fn perception_read_response(
+    backend: &ManagedBackend,
+    session_id: String,
+    method: &'static str,
+    input: Value,
+) -> Result<Value> {
+    backend.with_active_session(&session_id, |session| {
+        backend::perception_read(session, method, input)
+    })
+}
+
+/// `perception.capabilities.get` — read-only capability matrix on the `1.2.0`
+/// surface. Takes no arguments; the session and version envelope are explicit.
+#[tauri::command]
+pub async fn perception_capabilities_get(
+    request: Request<'_>,
+    state: State<'_, ManagedBackend>,
+) -> Result<Value> {
+    let envelope = backend::perception_envelope(&invoke_body(&request)?)?;
+    let backend = state.inner().clone();
+    blocking(move || {
+        perception_read_response(
+            &backend,
+            envelope.session_id,
+            "perception.capabilities.get",
+            envelope.input,
+        )
+    })
+    .await
+}
+
+/// `perception.runs.analyze` — read-only analysis that returns `{run, runHandle}`.
+/// The handle is an opaque server receipt; this layer never mints one itself.
+#[tauri::command]
+pub async fn perception_runs_analyze(
+    request: Request<'_>,
+    state: State<'_, ManagedBackend>,
+) -> Result<Value> {
+    let envelope = backend::perception_envelope(&invoke_body(&request)?)?;
+    let backend = state.inner().clone();
+    blocking(move || {
+        perception_read_response(
+            &backend,
+            envelope.session_id,
+            "perception.runs.analyze",
+            envelope.input,
+        )
+    })
+    .await
+}
+
+/// `perception.cues.suggest` — read-only approved-anchor cue recommendations.
+#[tauri::command]
+pub async fn perception_cues_suggest(
+    request: Request<'_>,
+    state: State<'_, ManagedBackend>,
+) -> Result<Value> {
+    let envelope = backend::perception_envelope(&invoke_body(&request)?)?;
+    let backend = state.inner().clone();
+    blocking(move || {
+        perception_read_response(
+            &backend,
+            envelope.session_id,
+            "perception.cues.suggest",
+            envelope.input,
+        )
+    })
+    .await
+}
+
+/// `perception.variants.evaluate_matrix` — read-only ordered matrix comparison.
+///
+/// It never mints a single-variant `snapshotToken` and never collapses a matrix
+/// into its first variant; the tagged selection is forwarded verbatim and the
+/// structured evaluated/conflict result is returned unchanged.
+#[tauri::command]
+pub async fn perception_variants_evaluate_matrix(
+    request: Request<'_>,
+    state: State<'_, ManagedBackend>,
+) -> Result<Value> {
+    let envelope = backend::perception_envelope(&invoke_body(&request)?)?;
+    let backend = state.inner().clone();
+    blocking(move || {
+        perception_read_response(
+            &backend,
+            envelope.session_id,
+            "perception.variants.evaluate_matrix",
+            envelope.input,
+        )
+    })
+    .await
+}
+
+/// `perception_runs_record` — materialize one admitted run through exactly one
+/// `EditorCommand` and answer with the authoritative native snapshot.
+#[tauri::command]
+pub async fn perception_runs_record(
+    request: Request<'_>,
+    state: State<'_, ManagedBackend>,
+    app: AppHandle,
+) -> Result<Value> {
+    let envelope = backend::perception_envelope(&invoke_body(&request)?)?;
+    let backend = state.inner().clone();
+    blocking(move || {
+        backend.with_active_session(&envelope.session_id, |session| {
+            runs_record_response(session, &app, envelope.input)
         })
     })
     .await

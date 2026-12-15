@@ -94,12 +94,107 @@ export type CommandBody =
        * @minItems 1
        */
       commands: [CommandBody, ...CommandBody[]];
+    }
+  | {
+      type: "perception.runs.record";
+      run: PerceptionRun;
+      /**
+       * Opaque admitted-run reference checked by the bridge before emitting this command. Never persisted; core does not trust it.
+       */
+      runHandle?: string;
+    }
+  | {
+      type: "anchors.propose";
+      runId: Uuid;
+      observationId: Uuid;
+      actor: string;
+      anchorId?: Uuid;
+    }
+  | {
+      type: "anchors.review";
+      anchorId: Uuid;
+      actor: string;
+      status: "approved" | "rejected";
+      rationale?: string;
+    }
+  | {
+      type: "anchors.override";
+      anchorId: Uuid;
+      actor: string;
+      patch: AnchorOverridePatch;
+      rationale?: string;
+    }
+  | {
+      type: "cue.accept_suggestion";
+      suggestion: CueSfxSuggestion;
+      actor: string;
+    }
+  | {
+      type: "variants.rebase";
+      /**
+       * @minItems 1
+       */
+      variantIds: [Uuid, ...Uuid[]];
     };
 export type JsonPointer = string;
 /**
- * Signed 64-bit integer microseconds encoded as a base-10 decimal string.
+ * Signed 64-bit integer microseconds encoded as a canonical base-10 decimal string. A leading plus, leading zeroes and negative zero are rejected.
  */
 export type I64Micros = string;
+export type AnchorReviewStatus = "proposed" | "approved" | "rejected";
+export type PerceptionAnchorField = "label" | "startMicros" | "endMicros" | "bbox";
+export type VariantSelection =
+  | {
+      kind: "base";
+    }
+  | {
+      kind: "single";
+      variantId: Uuid;
+    }
+  | {
+      kind: "matrix";
+      /**
+       * @minItems 1
+       */
+      variantIds: [Uuid, ...Uuid[]];
+    };
+export type Sha256 = string;
+export type PerceptionBackend = "rgba-edge-saliency-v1" | "apple-vision" | "coreml";
+export type PerceptionPlatform = "macos-arm64" | "macos-x64" | "linux-x64" | "web";
+export type PerceptionComputeUnit = "cpu" | "gpu" | "ane" | "cpu+gpu" | "unknown";
+/**
+ * Typed anchor override patch: only label, startMicros, endMicros and bbox are writable; confidence, source identity, observation kind and run data never change.
+ */
+export type AnchorOverrideOperation =
+  | {
+      op: "replace";
+      path: "/label";
+      value: string;
+    }
+  | {
+      op: "replace";
+      path: "/startMicros";
+      value: I64Micros;
+    }
+  | {
+      op: "replace";
+      path: "/endMicros";
+      value: I64Micros;
+    }
+  | {
+      op: "replace";
+      path: "/bbox";
+      value: PerceptionRect;
+    }
+  | {
+      op: "add";
+      path: "/bbox";
+      value: PerceptionRect;
+    }
+  | {
+      op: "remove";
+      path: "/bbox";
+    };
 export type CommandError =
   | {
       code: "REVISION_CONFLICT";
@@ -184,22 +279,31 @@ export interface AnchorRef {
   offsetMicros?: I64Micros;
   mode?: "follow" | "attach" | "avoid";
 }
+/**
+ * A sourced anchor carries both source and review, uses perception rectangle rules for its bbox, and a sourced subject requires a bbox. Legacy unsourced anchors keep their original bbox semantics.
+ */
 export interface SemanticAnchor {
   id: Uuid;
   kind: "subject" | "object" | "action" | "beat" | "transcript" | "scene";
   label: string;
   startMicros: I64Micros;
   endMicros: I64Micros;
-  bbox?: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  };
+  bbox?: NormalizedRect;
   confidence: number;
   metadata?: {
     [k: string]: unknown;
   };
+  source?: AnchorSource;
+  review?: AnchorReview;
+}
+export interface AnchorSource {
+  runId: Uuid;
+  observationId: Uuid;
+}
+export interface AnchorReview {
+  status: AnchorReviewStatus;
+  actor: string;
+  overriddenFields?: PerceptionAnchorField[];
 }
 export interface CueToSfx {
   id: Uuid;
@@ -208,6 +312,22 @@ export interface CueToSfx {
   sfxAssetId: Uuid;
   gainDb: number;
   reason?: string;
+  source?: CueSource;
+  approval?: CueApproval;
+}
+export interface CueSource {
+  runId: Uuid;
+  observationId: Uuid;
+  anchorId: Uuid;
+  suggestionId: Uuid;
+  canvasId: Uuid;
+  selection: VariantSelection;
+  suggestionHash: Sha256;
+  confidence: number;
+}
+export interface CueApproval {
+  actor: string;
+  approvedRevision: number;
 }
 export interface VariantOverlay {
   id: Uuid;
@@ -223,6 +343,92 @@ export interface Checkpoint {
   metadata?: {
     [k: string]: unknown;
   };
+}
+export interface PerceptionRun {
+  id: Uuid;
+  projectId: Uuid;
+  backend: PerceptionBackend;
+  algorithmId: string;
+  algorithmVersion: string;
+  modelId?: string;
+  modelVersion?: string;
+  modelFingerprint?: Sha256;
+  backendFingerprint: Sha256;
+  inputFingerprint: Sha256;
+  sourceRevision: number;
+  canvasId: Uuid;
+  analysisMicros: I64Micros;
+  selection: VariantSelection;
+  provenance: PerceptionProvenance;
+  determinism: PerceptionDeterminism;
+  observations: PerceptionObservation[];
+}
+export interface PerceptionProvenance {
+  platform: PerceptionPlatform;
+  environment: PerceptionEnvironment;
+}
+export interface PerceptionEnvironment {
+  osVersion: string;
+  osBuild: string;
+  sdk?: string;
+  hardware: string;
+  computeUnit: PerceptionComputeUnit;
+}
+export interface PerceptionDeterminism {
+  status: "deterministic" | "non_deterministic" | "unverified";
+  trials: PerceptionTrial[];
+  cacheHit?: PerceptionCacheHit;
+}
+export interface PerceptionTrial {
+  trialId: string;
+  processId: string;
+  payloadHash: Sha256;
+}
+export interface PerceptionCacheHit {
+  payloadHash: Sha256;
+  matched: boolean;
+}
+export interface PerceptionObservation {
+  observationId: Uuid;
+  kind: "subject" | "object" | "action" | "beat" | "transcript" | "scene";
+  label: string;
+  startMicros: I64Micros;
+  endMicros: I64Micros;
+  confidence: number;
+  bbox?: PerceptionRect;
+  classification: "semantic" | "saliency";
+}
+export interface PerceptionRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface AnchorOverridePatch {
+  /**
+   * @minItems 1
+   */
+  operations: [AnchorOverrideOperation, ...AnchorOverrideOperation[]];
+}
+export interface CueSfxSuggestion {
+  suggestionId: Uuid;
+  projectId: Uuid;
+  sourceRevision: number;
+  runId: Uuid;
+  observationId: Uuid;
+  anchorId: Uuid;
+  cueId: string;
+  atMicros: I64Micros;
+  sfxAssetId: Uuid;
+  gainDb: number;
+  /**
+   * Sprint 1 uses the fixed algorithm id approved-anchor-audio-v1.
+   */
+  reason: string;
+  confidence: number;
+  canvasId: Uuid;
+  selection: VariantSelection;
+  suggestionHash: Sha256;
 }
 export interface RevisionConflictData {
   expectedRevision: number;

@@ -33,6 +33,7 @@ export function buildReceipt(ev: NativeQcEvidence, revisions: readonly RevisionE
     `原生帧 ${ev.nativeFrameHash || '未渲染'}（渲染于 ${ev.renderedAtMicros || '?'}µs）`,
     `导出解码 decodedHash ${ev.decodedHash ?? '未返回'} · 审计参考 referenceHash ${ev.referenceHash ?? '未返回'}`,
     `审计快照 ${ev.auditSnapshotHash ?? '未返回'} · 审计状态 ${ev.auditStatus ?? '未知'} · 审计定位 ${ev.auditLocator ?? '未返回'}`,
+    `主体证据 提交 ${ev.subjectEvidence} · 原生报告 ${ev.subjectEvidenceObserved ?? '未报告'}`,
     `token 摘要 SHA-256 ${ev.tokenDigest || '未取得'} · 回执一致 frame=${yesNo(ev.tokenEchoes.frame)} export=${yesNo(ev.tokenEchoes.export)} audit=${yesNo(ev.tokenEchoes.audit)}`,
     `导出作业 ${ev.jobId || '未提交'} · 终态 ${ev.jobTerminalState || '未到达'} · 来源 ${ev.jobTerminalSource} · job_status 收到 ${ev.jobStatusPolls} 次 · 进度事件 ${ev.progressEvents} 条 · 订阅=${yesNo(ev.progressSubscribed)} · 仅轮询 job_status=${yesNo(ev.pollOnly)}`,
     `导出路径 ${ev.exportLocator || '未提交'}`,

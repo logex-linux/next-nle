@@ -1,6 +1,6 @@
 use next_nle_contracts::{
-    CommandBody, CommandError, EditorCommand, McpToolsetCatalog, Project, QualityAudit, RpcRequest,
-    RpcResponse, ShotDefinition,
+    CommandBody, CommandError, ContractVersion, EditorCommand, McpToolsetCatalog, Project,
+    QualityAudit, RpcRequest, RpcResponse, ShotDefinition,
 };
 
 #[test]
@@ -74,7 +74,7 @@ fn rpc_fixtures_deserialize() {
     let catalog_v11: McpToolsetCatalog =
         serde_json::from_str(include_str!("../../fixtures/rpc-catalog-v11.valid.json"))
             .expect("rpc catalog v1.1");
-    assert_eq!(catalog_v11.schema_version, "1.1.0");
+    assert_eq!(catalog_v11.schema_version, ContractVersion::V1_1_0);
     assert_eq!(catalog_v11.tiers.full.len(), 22);
     assert!(catalog_v11
         .tiers

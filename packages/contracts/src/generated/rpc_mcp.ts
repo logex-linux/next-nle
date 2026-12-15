@@ -11,7 +11,24 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type NextNleRPCAndMCPContract = RpcRequest | RpcResponse | RpcError | McpToolsetCatalog;
+/**
+ * Accepted documents: a JSON-RPC request, response or error, an MCP initialize negotiation, an MCP toolset catalog, a versioned session-capability result, one of the strictly typed v1.2 request-parameter or perception result payloads. RpcResponse.result keeps its legacy generic object shape.
+ */
+export type NextNleRPCAndMCPContract =
+  | RpcRequest
+  | RpcResponse
+  | RpcError
+  | McpInitializeRequest
+  | McpToolsetCatalog
+  | SessionCapabilitiesResult
+  | PerceptionCapabilities
+  | PerceptionRunResult
+  | CueSfxSuggestion
+  | PerceptionRunsAnalyzeParams
+  | PerceptionCuesSuggestParams
+  | PerceptionVariantsEvaluateMatrixParams
+  | PerceptionCapabilitiesParams
+  | VariantMatrixResult;
 export type RequestId = string | number;
 export type RpcMethod =
   | "core.health"
@@ -35,9 +52,113 @@ export type RpcMethod =
   | "perception.analyze.frame"
   | "perception.anchors.list"
   | "perception.variants.evaluate"
+  | "perception.capabilities.get"
+  | "perception.runs.analyze"
+  | "perception.cues.suggest"
+  | "perception.variants.evaluate_matrix"
   | "full.session.capabilities";
+/**
+ * Versioned contract surface. An unsupported version is rejected; it never negotiates forward to a newer catalog.
+ */
+export type ContractVersion = "1.0.0" | "1.1.0" | "1.2.0";
 export type ToolTier = "core" | "motion" | "full";
+/**
+ * Tool input/output schema. A tool may reference an existing typed contract definition instead of degrading to an anonymous object.
+ */
+export type JsonSchema =
+  | {
+      type: "object" | "array" | "string" | "number" | "integer" | "boolean" | "null";
+      $ref?: LocalDefinitionRef;
+      description?: string;
+      properties?: {
+        [k: string]: unknown;
+      };
+      required?: string[];
+      items?: {
+        [k: string]: unknown;
+      };
+      additionalProperties?: boolean;
+      /**
+       * @minItems 1
+       */
+      enum?: [unknown, ...unknown[]];
+      /**
+       * @minItems 1
+       */
+      oneOf?: [
+        {
+          [k: string]: unknown;
+        },
+        ...{
+          [k: string]: unknown;
+        }[]
+      ];
+      /**
+       * @minItems 1
+       */
+      anyOf?: [
+        {
+          [k: string]: unknown;
+        },
+        ...{
+          [k: string]: unknown;
+        }[]
+      ];
+      definitions?: {
+        [k: string]: unknown;
+      };
+      minItems?: number;
+      maxItems?: number;
+    }
+  | {
+      $ref: LocalDefinitionRef;
+      description?: string;
+    };
+/**
+ * Local reference to a definition of the compiled contract. Remote or network references are forbidden.
+ */
+export type LocalDefinitionRef = string;
+export type PerceptionBackend = "rgba-edge-saliency-v1" | "apple-vision" | "coreml";
+export type NonEmptyString = string;
+export type Sha256 = string;
+export type PerceptionPlatform = "macos-arm64" | "macos-x64" | "linux-x64" | "web";
+export type Uuid = string;
+/**
+ * Signed 64-bit integer microseconds encoded as a canonical base-10 decimal string. A leading plus, leading zeroes and negative zero are rejected.
+ */
+export type I64Micros = string;
+export type VariantSelection =
+  | {
+      kind: "base";
+    }
+  | {
+      kind: "single";
+      variantId: Uuid;
+    }
+  | {
+      kind: "matrix";
+      /**
+       * @minItems 1
+       */
+      variantIds: [Uuid, ...Uuid[]];
+    };
+export type PerceptionComputeUnit = "cpu" | "gpu" | "ane" | "cpu+gpu" | "unknown";
+/**
+ * Opaque reference to a bounded, process-local admitted run. Never a self-asserted payload and never persisted.
+ */
+export type RunHandle = string;
+/**
+ * Discriminated by status. Success carries the complete evaluated project and an empty conflict list; conflict carries at least one typed conflict and no project.
+ */
+export type VariantMatrixResult = VariantMatrixEvaluated | VariantMatrixConflict;
+export type ProjectAspectRatio = "16:9" | "9:16" | "1:1";
+export type ProjectAnchorReviewStatus = "proposed" | "approved" | "rejected";
+export type ProjectPerceptionAnchorField = "label" | "startMicros" | "endMicros" | "bbox";
+export type JsonPointer = string;
 
+/**
+ * The version-to-method binding is a bridge runtime rule; the schema types the four new v1.2 parameter documents without changing legacy params.
+ */
 export interface RpcRequest {
   jsonrpc: "2.0";
   id: RequestId;
@@ -45,6 +166,10 @@ export interface RpcRequest {
   params: {
     [k: string]: unknown;
   };
+  /**
+   * Omitted means the legacy 1.1.0 surface. An explicit version selects that catalog; new v1.2 methods require 1.2.0 and are rejected under an older selection by the bridge runtime.
+   */
+  contractVersion?: "1.0.0" | "1.1.0" | "1.2.0";
 }
 export interface RpcResponse {
   jsonrpc: "2.0";
@@ -64,8 +189,28 @@ export interface RpcError {
     };
   };
 }
+export interface McpInitializeRequest {
+  jsonrpc: "2.0";
+  id: RequestId;
+  method: "initialize";
+  params: McpInitializeParams;
+}
+/**
+ * MCP initialize negotiation. An omitted contractVersion defaults to the legacy 1.1.0 surface; the negotiated value selects the catalog returned by tools/list.
+ */
+export interface McpInitializeParams {
+  protocolVersion: string;
+  contractVersion?: ContractVersion;
+  capabilities?: {
+    [k: string]: unknown;
+  };
+  clientInfo: {
+    name: string;
+    version: string;
+  };
+}
 export interface McpToolsetCatalog {
-  schemaVersion: "1.0.0" | "1.1.0";
+  schemaVersion: ContractVersion;
   serverName: "next-nle";
   serverVersion: string;
   tiers: TierPolicy;
@@ -87,7 +232,491 @@ export interface McpTool {
   inputSchema: JsonSchema;
   outputSchema: JsonSchema;
 }
-export interface JsonSchema {
-  type: "object" | "array" | "string" | "number" | "integer" | "boolean" | "null";
-  [k: string]: unknown;
+/**
+ * v1.2 result of full.session.capabilities. The negotiated contractVersion and supported versions are added alongside, not instead of, the legacy native session envelope fields.
+ */
+export interface SessionCapabilitiesResult {
+  schemaVersion: ContractVersion;
+  contractVersion: ContractVersion;
+  /**
+   * @minItems 1
+   */
+  supportedSchemaVersions: [ContractVersion, ...ContractVersion[]];
+  methods: RpcMethod[];
+  /**
+   * @minItems 1
+   */
+  transports: [string, ...string[]];
+  nonLoopbackPolicy: NonLoopbackPolicy;
+  maxRpcBytes: number;
+  timeWire: "canonical-i64-decimal-string";
+  projectLocator: "relative-posix";
+  nativeExport: string;
+  mediaInitialized: boolean;
+}
+export interface NonLoopbackPolicy {
+  enabledByDefault: boolean;
+  explicitOptIn: string;
+  tokenRequired: boolean;
+  wildcardBindAllowed: boolean;
+  encryption: string;
+}
+export interface PerceptionCapabilities {
+  contractVersion: ContractVersion;
+  /**
+   * @minItems 1
+   */
+  capabilities: [PerceptionCapability, ...PerceptionCapability[]];
+}
+/**
+ * SDK detection and executable availability are separate: an unavailable backend reports available=false with an explicit reason.
+ */
+export interface PerceptionCapability {
+  backend: PerceptionBackend;
+  available: boolean;
+  reason?: NonEmptyString;
+  modelId?: NonEmptyString;
+  modelVersion?: NonEmptyString;
+  modelFingerprint?: Sha256;
+  determinism: "deterministic" | "non_deterministic" | "unverified";
+  platform: PerceptionPlatform;
+  fallback?: PerceptionFallback;
+}
+export interface PerceptionFallback {
+  backend: PerceptionBackend;
+  reason: NonEmptyString;
+}
+export interface PerceptionRunResult {
+  run: PerceptionRun;
+  runHandle: RunHandle;
+}
+export interface PerceptionRun {
+  id: Uuid;
+  projectId: Uuid;
+  backend: PerceptionBackend;
+  algorithmId: NonEmptyString;
+  algorithmVersion: NonEmptyString;
+  modelId?: NonEmptyString;
+  modelVersion?: NonEmptyString;
+  modelFingerprint?: Sha256;
+  backendFingerprint: Sha256;
+  inputFingerprint: Sha256;
+  sourceRevision: number;
+  canvasId: Uuid;
+  analysisMicros: I64Micros;
+  selection: VariantSelection;
+  provenance: PerceptionProvenance;
+  determinism: PerceptionDeterminism;
+  observations: PerceptionObservation[];
+}
+export interface PerceptionProvenance {
+  platform: PerceptionPlatform;
+  environment: PerceptionEnvironment;
+}
+export interface PerceptionEnvironment {
+  osVersion: NonEmptyString;
+  osBuild: NonEmptyString;
+  sdk?: string;
+  hardware: NonEmptyString;
+  computeUnit: PerceptionComputeUnit;
+}
+export interface PerceptionDeterminism {
+  status: "deterministic" | "non_deterministic" | "unverified";
+  trials: PerceptionTrial[];
+  cacheHit?: PerceptionCacheHit;
+}
+export interface PerceptionTrial {
+  trialId: NonEmptyString;
+  processId: NonEmptyString;
+  payloadHash: Sha256;
+}
+export interface PerceptionCacheHit {
+  payloadHash: Sha256;
+  matched: boolean;
+}
+export interface PerceptionObservation {
+  observationId: Uuid;
+  kind: "subject" | "object" | "action" | "beat" | "transcript" | "scene";
+  label: NonEmptyString;
+  startMicros: I64Micros;
+  endMicros: I64Micros;
+  confidence: number;
+  bbox?: PerceptionRect;
+  classification: "semantic" | "saliency";
+}
+/**
+ * Normalized perception rectangle with positive size. Draft-07 cannot express x+width<=1 or y+height<=1; the shared runtime checkers and the typed Rust newtype enforce total bounds.
+ */
+export interface PerceptionRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface CueSfxSuggestion {
+  suggestionId: Uuid;
+  projectId: Uuid;
+  sourceRevision: number;
+  runId: Uuid;
+  observationId: Uuid;
+  anchorId: Uuid;
+  cueId: NonEmptyString;
+  atMicros: I64Micros;
+  sfxAssetId: Uuid;
+  gainDb: number;
+  reason: NonEmptyString;
+  confidence: number;
+  canvasId: Uuid;
+  selection: VariantSelection;
+  suggestionHash: Sha256;
+}
+/**
+ * perception.runs.analyze request. expectedRevision, canonical analysis time and an explicit tagged selection are required; canvasId and backend are optional and never silently defaulted by the schema.
+ */
+export interface PerceptionRunsAnalyzeParams {
+  expectedRevision: number;
+  analysisMicros: I64Micros;
+  canvasId?: Uuid;
+  backend?: PerceptionBackend;
+  selection: VariantSelection;
+}
+export interface PerceptionCuesSuggestParams {
+  expectedRevision: number;
+  runId: Uuid;
+  canvasId: Uuid;
+  selection: VariantSelection;
+  /**
+   * Optional explicit ordered candidate list of existing audio assets. Absent means every eligible asset in project order.
+   *
+   * @minItems 1
+   */
+  sfxAssetIds?: [Uuid, ...Uuid[]];
+}
+export interface PerceptionVariantsEvaluateMatrixParams {
+  expectedRevision: number;
+  selection: VariantSelection;
+}
+/**
+ * perception.capabilities.get takes no arguments; an empty object is the only accepted params value.
+ */
+export interface PerceptionCapabilitiesParams {}
+/**
+ * Successful evaluation arm: a complete schema-valid evaluated project, an empty conflict list and the canonical evaluation hash. No partial state is representable.
+ */
+export interface VariantMatrixEvaluated {
+  status: "evaluated";
+  projectId: Uuid;
+  inputRevision: number;
+  selection: VariantSelection;
+  project: ProjectDocument;
+  appliedLayers: VariantMatrixLayer[];
+  /**
+   * @maxItems 0
+   */
+  conflicts: [];
+  evaluationHash: Sha256;
+}
+/**
+ * Complete evaluated project document. This namespaced copy mirrors project.schema.json so the repository validator needs no external reference, while the same bounds and reference rules apply to a matrix result nested in an RPC envelope.
+ */
+export interface ProjectDocument {
+  schemaVersion: ContractVersion;
+  id: Uuid;
+  name: NonEmptyString;
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
+  timebase: ProjectTimebase;
+  /**
+   * @minItems 1
+   */
+  canvases: [ProjectCanvasSpec, ...ProjectCanvasSpec[]];
+  assets: ProjectAsset[];
+  tracks: ProjectTrack[];
+  semanticAnchors: ProjectSemanticAnchor[];
+  cueToSfx: ProjectCueToSfx[];
+  variants: ProjectVariantOverlay[];
+  checkpoints?: ProjectCheckpoint[];
+  perceptionRuns?: PerceptionRun[];
+  perceptionReviewEvents?: ProjectPerceptionReviewEvent[];
+}
+export interface ProjectTimebase {
+  unit: "microsecond";
+  fps: ProjectRational;
+}
+export interface ProjectRational {
+  numerator: number;
+  denominator: number;
+}
+export interface ProjectCanvasSpec {
+  id: Uuid;
+  aspectRatio: ProjectAspectRatio;
+  width: number;
+  height: number;
+  safeArea: ProjectSafeArea;
+}
+export interface ProjectSafeArea {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+export interface ProjectAsset {
+  id: Uuid;
+  kind: "footage" | "audio" | "image" | "font" | "mg";
+  /**
+   * Project-relative POSIX path. Absolute paths, drive letters, and parent traversal are forbidden.
+   */
+  relativePath: string;
+  contentHash: Sha256;
+  probe?: ProjectMediaProbe;
+}
+export interface ProjectMediaProbe {
+  container: NonEmptyString;
+  durationMicros: I64Micros;
+  streams: ProjectMediaStream[];
+}
+export interface ProjectMediaStream {
+  index: number;
+  kind: "video" | "audio" | "subtitle" | "data";
+  codec: NonEmptyString;
+  width?: number;
+  height?: number;
+  sampleRate?: number;
+  channels?: number;
+}
+export interface ProjectTrack {
+  id: Uuid;
+  kind: "video" | "audio" | "subtitle" | "mg" | "overlay";
+  name: NonEmptyString;
+  muted: boolean;
+  locked: boolean;
+  clips: (ProjectFootageClip | ProjectAudioClip | ProjectSubtitleClip | ProjectMgClip | ProjectOverlayClip)[];
+}
+export interface ProjectFootageClip {
+  type: "footage";
+  id: Uuid;
+  name: NonEmptyString;
+  startMicros: I64Micros;
+  durationMicros: I64Micros;
+  sourceInMicros: I64Micros;
+  assetId: Uuid;
+  playbackRate: ProjectRational;
+  sourceOutMicros?: I64Micros;
+  linkGroupId?: Uuid;
+  transform?: ProjectNormalizedRect;
+}
+/**
+ * Legacy normalized placement rectangle. Zero-size semantics are preserved; perception rectangles use PerceptionRect.
+ */
+export interface ProjectNormalizedRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface ProjectAudioClip {
+  type: "audio";
+  id: Uuid;
+  name: NonEmptyString;
+  startMicros: I64Micros;
+  durationMicros: I64Micros;
+  sourceInMicros: I64Micros;
+  assetId: Uuid;
+  gainDb: number;
+  sourceOutMicros?: I64Micros;
+  linkGroupId?: Uuid;
+  pan?: number;
+}
+export interface ProjectSubtitleClip {
+  type: "subtitle";
+  id: Uuid;
+  name: NonEmptyString;
+  startMicros: I64Micros;
+  durationMicros: I64Micros;
+  text: string;
+  language: string;
+  linkGroupId?: Uuid;
+  styleRef?: string;
+}
+export interface ProjectMgClip {
+  type: "mg";
+  id: Uuid;
+  name: NonEmptyString;
+  startMicros: I64Micros;
+  durationMicros: I64Micros;
+  shotId: NonEmptyString;
+  seed: number;
+  linkGroupId?: Uuid;
+  anchorRefs?: ProjectAnchorRef[];
+  props: {
+    [k: string]: unknown;
+  };
+  handoff: {
+    [k: string]: unknown;
+  };
+  handoffIn?: {
+    [k: string]: unknown;
+  };
+  handoffOut?: {
+    [k: string]: unknown;
+  };
+}
+export interface ProjectAnchorRef {
+  anchorId: Uuid;
+  offsetMicros?: I64Micros;
+  mode?: "follow" | "attach" | "avoid";
+}
+export interface ProjectOverlayClip {
+  type: "overlay";
+  id: Uuid;
+  name: NonEmptyString;
+  startMicros: I64Micros;
+  durationMicros: I64Micros;
+  variantId: Uuid;
+  linkGroupId?: Uuid;
+  enabled: boolean;
+}
+/**
+ * A sourced anchor (v1.2) carries both source and review and uses perception rectangle rules; a sourced subject requires a bbox. Legacy anchors keep their original bbox semantics.
+ */
+export interface ProjectSemanticAnchor {
+  id: Uuid;
+  kind: "subject" | "object" | "action" | "beat" | "transcript" | "scene";
+  label: NonEmptyString;
+  startMicros: I64Micros;
+  endMicros: I64Micros;
+  bbox?: ProjectNormalizedRect;
+  confidence: number;
+  metadata?: {
+    [k: string]: unknown;
+  };
+  source?: ProjectAnchorSource;
+  review?: ProjectAnchorReview;
+}
+export interface ProjectAnchorSource {
+  runId: Uuid;
+  observationId: Uuid;
+}
+export interface ProjectAnchorReview {
+  status: ProjectAnchorReviewStatus;
+  actor: NonEmptyString;
+  overriddenFields?: ProjectPerceptionAnchorField[];
+}
+/**
+ * A sourced cue (v1.2) records its approved anchor chain and actor; legacy manual cue.link_sfx entries carry neither.
+ */
+export interface ProjectCueToSfx {
+  id: Uuid;
+  cueId: NonEmptyString;
+  atMicros: I64Micros;
+  sfxAssetId: Uuid;
+  gainDb: number;
+  reason?: string;
+  source?: ProjectCueSource;
+  approval?: ProjectCueApproval;
+}
+export interface ProjectCueSource {
+  runId: Uuid;
+  observationId: Uuid;
+  anchorId: Uuid;
+  suggestionId: Uuid;
+  canvasId: Uuid;
+  selection: VariantSelection;
+  suggestionHash: Sha256;
+  confidence: number;
+}
+export interface ProjectCueApproval {
+  actor: NonEmptyString;
+  approvedRevision: number;
+}
+export interface ProjectVariantOverlay {
+  id: Uuid;
+  name: NonEmptyString;
+  baseRevision: number;
+  enabled: boolean;
+  overrides: ProjectVariantOverride[];
+}
+export interface ProjectVariantOverride {
+  op: "add" | "remove" | "replace" | "move" | "copy" | "test";
+  path: string;
+  from?: string;
+  value?: unknown;
+}
+export interface ProjectCheckpoint {
+  id: Uuid;
+  name: NonEmptyString;
+  timeMicros: I64Micros;
+  metadata?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * Core-derived review journal entry. eventId equals the unique command ID that produced it.
+ */
+export interface ProjectPerceptionReviewEvent {
+  eventId: Uuid;
+  anchorId: Uuid;
+  runId: Uuid;
+  observationId: Uuid;
+  actor: NonEmptyString;
+  expectedRevision: number;
+  appliedRevision: number;
+  status: ProjectAnchorReviewStatus;
+  fields: ProjectPerceptionAnchorField[];
+  before: ProjectPerceptionAnchorValues;
+  after: ProjectPerceptionAnchorValues;
+  rationale?: string;
+}
+export interface ProjectPerceptionAnchorValues {
+  label: NonEmptyString;
+  startMicros: I64Micros;
+  endMicros: I64Micros;
+  bbox?: PerceptionRect;
+}
+export interface VariantMatrixLayer {
+  variantId: Uuid;
+  enabled: boolean;
+  appliedOperationCount?: number;
+}
+/**
+ * Conflict arm: one or more typed conflicts. project and evaluationHash are forbidden, so no partial project or claimed evaluation can be returned.
+ */
+export interface VariantMatrixConflict {
+  status: "conflict";
+  projectId: Uuid;
+  inputRevision: number;
+  selection: VariantSelection;
+  /**
+   * Inspection-only layer diagnostics. A conflict arm never claims that any layer was applied.
+   */
+  appliedLayers: VariantMatrixLayer[];
+  /**
+   * @minItems 1
+   */
+  conflicts: [VariantConflict, ...VariantConflict[]];
+}
+/**
+ * Structured rebase/evaluation conflict. Array paths and from pointers are resolved through stable IDs before values are compared.
+ */
+export interface VariantConflict {
+  variantId: Uuid;
+  otherVariantId?: Uuid;
+  baseRevision: number;
+  targetRevision: number;
+  op: "add" | "remove" | "replace" | "move" | "copy" | "test";
+  path: JsonPointer;
+  from?: JsonPointer;
+  reason:
+    | "missing_variant"
+    | "missing_base"
+    | "stale_base"
+    | "value_mismatch"
+    | "array_index_drift"
+    | "immutable_target"
+    | "cross_layer_overlap"
+    | "duplicate_variant_id"
+    | "unprovable_identity";
+  baseValue?: unknown;
+  currentValue?: unknown;
 }
