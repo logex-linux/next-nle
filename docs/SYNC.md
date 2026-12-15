@@ -1115,3 +1115,34 @@ Serialize absent optional bbox, metadata, asset probe, cue reason or audit windo
 - Tracking: `packages/motion-engine/src/perception/tracking.ts` provides deterministic linear interpolation over canonical microsecond samples with explicit `breakBefore` discontinuity, duplicate/invalid rejection and low-confidence flag (tests in `packages/motion-engine/tests/tracking.test.ts`, 31 motion tests pass). Raw observations are never rewritten.
 - Hybrid director pipeline and shot-library template migration are **not** completed in this Sprint 1 vertical slice; the shipped slice is the backend depth/segmentation/QC/tracking core plus Inspector `景深层级` toggle. This scope narrowing is recorded for Sprint 2 follow-up and does not claim the one-key director entry or template tracking props exist yet.
 - Red lines for Sprint 2 (not Sprint 1 exit): complete one-key hybrid director workflow and template props, p95/memory benchmarks, large-project latency, final icon, security/privacy/rollback review, real 16:9 + 9:16 hybrid flagship export and packaged `.app` acceptance.
+
+
+### M4 design-review disposition (SYNC-M4-C01)
+
+- Independent a6api GPT-6.2 Sol design review: P0 0 / P1 2 / P2 2.
+- P1 QC fail-closed: resolved in implementation: `mg_subject_overlap` skips only overlap contribution of `behind_subject`; subject evidence is still required per evaluated frame even for pure-behind windows; mixed projects check `above_subject`; unapproved/missing/mismatched evidence remains `blocked (SUBJECT_EVIDENCE_NOT_APPROVED)`. Safe-area still checks all foreground MG alpha.
+- P1 matte boundary: resolved: matte derives from the exact composited non-MG base frame at render time, requires active footage (`SEGMENTATION_UNAVAILABLE`), empty matte returns `SEGMENTATION_EMPTY`; mask cache path binds frame hash + quality + helper fingerprint + mask SHA-256 and verifies file integrity on read (`MASK_CORRUPT`).
+- P2 determinant: `depthCompositing` (segmentation algorithm/quality/helper fingerprint) enters `picture_determinant`/`determinant` only when a project clip has `depthLayer=behind_subject`; legacy/above-only projects keep byte-identical determinants.
+- P2 scope: Sprint 1 narrowed to an honest vertical slice (depth/segmentation/QC/tracking core + Inspector depth toggle). One-key director pipeline command/entry, shot-template tracking/depth props and skill update are explicitly deferred to Sprint 2 and recorded in `docs/BOARD.md`.
+
+### M4 Sprint 1 code-review disposition
+
+- Independent a6api GPT-6.2 Sol code review of `521dfdb`: P0 0 / P1 2 / P2 1.
+- P1 unbounded helper stdout/stderr: fixed in `8dbadf4` with hard 64 MiB+4 KiB stdout and 64 KiB stderr budgets; overflow kills the helper and returns `SEGMENTATION_FAILED`.
+- P1 cache identity: fixed in `8dbadf4`: cache locator includes base frame SHA-256, quality, helper fingerprint and mask SHA-256; `PersonMask` carries the full binding; file hash is verified on every hit.
+- P2 tracking precision: fixed in `8dbadf4` with i64 upper-bound validation and BigInt ratio scaling; added >2^53 timestamp test (motion-engine 32 tests pass).
+- Real segmentation probe: `target/m4-sprint1/segmentation-probe.json` (balanced 512×384 warm 14–18 ms / 56 MB RSS; accurate 2016×1512 warm 36–39 ms / 81 MB RSS; 3 fresh runs identical; `unverified`).
+- Real hybrid composite evidence: `target/m4-sprint1/e2e-report.json`, `preview-behind-0.png`, `e2e/m4-hybrid-0.mkv` (behind_subject: unapproved anchor `blocked`, approved anchor `pass`; preview hash equals FFV1 decoded frame 0; all 3 decoded hashes equal reference sequence).
+
+
+## SYNC-M4-C02 — M4 Sprint 1 vertical-slice checkpoint
+
+- Date: 2026-12-16
+- Agent: C
+- Status: M4 remains `in_progress`; Sprint 1 vertical slice checkpoint only (not M4 completion)
+- Branch: `feat/m4-hybrid-fusion`; base `61c832cf8eb9def26abe4adac54324511befa13b`
+- Code commits: `521dfdb` (depth compositing/Vision matte/tracking core), `8dbadf4` (code-review P1/P2 fixes)
+- Local gates: `target/m4-sprint1/gates/manifest.tsv` on code commit `8dbadf4` — **10/10 passed**: diff check, contracts check/validate (24 valid / 31 invalid / 5 schemas), npm check (Node tests: contracts 27, motion-engine 32, shot-library 29, desktop 243), desktop build, cargo fmt, default and external-tools Clippy `-D warnings`, cargo test default **236 passed**, external-tools **277 passed**; shot validate/evidence exit 0 (13 shots, 78/78 configurations; logs `target/m4-sprint1/gates/shot-*.log`).
+- Delivered vertical slice: additive `MgClip.depthLayer` (`above_subject` default / `behind_subject`); `nle-vision-helper --segment balanced|accurate` bounded stdout 64 MiB+4 KiB / stderr 64 KiB; `matte.rs` cache bound to frame hash + quality + helper fingerprint + mask SHA-256 under `.analysis/masks/`, tamper `MASK_CORRUPT`, missing helper `SEGMENTATION_UNAVAILABLE`, empty matte `SEGMENTATION_EMPTY`; shared `render_layers` depth path (footage → behind_subject → masked subject → above_subject); QC overlap excludes behind only while subject evidence remains required for every frame; `depthCompositing` enters determinants only when `behind_subject` exists; `tracking.ts` BigInt-ratio deterministic interpolation with i64 bounds and breakpoints; Inspector `景深层级` selector through `EditorCommand`.
+- Real evidence: `target/m4-sprint1/segmentation-probe.json` (balanced/accurate three fresh runs identical, unverified; warm ms/RSS recorded); `target/m4-sprint1/e2e-report.json` with `preview-behind-0.png` and `e2e/m4-hybrid-0.mkv` — unapproved anchor blocked, approved window anchor pass, preview SHA-256 equals FFV1 decoded frame 0, 3/3 decoded frame hashes equal reference.
+- Explicitly deferred to Sprint 2 (not claimed): one-key hybrid director pipeline/entry, shot-library templates consuming depth/tracking props, `skills/vibe-motion-director` update, p50/p95/p99 + peak memory baselines, large-project UI latency, final icon, security/privacy/rollback review, real 16:9 + 9:16 flagship export and packaged `.app` acceptance.
