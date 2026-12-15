@@ -358,6 +358,13 @@ export interface PerceptionRun {
   sourceRevision: number;
   canvasId: Uuid;
   analysisMicros: I64Micros;
+  /**
+   * Optional ordered contiguous frame times measured by a multi-frame Apple Vision run; absent for single-frame runs.
+   *
+   * @minItems 2
+   * @maxItems 64
+   */
+  windowTimesMicros?: [I64Micros, I64Micros, ...I64Micros[]];
   selection: VariantSelection;
   provenance: PerceptionProvenance;
   determinism: PerceptionDeterminism;
