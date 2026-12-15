@@ -31,11 +31,15 @@ export interface TrackingResult {
 }
 
 const CANONICAL = /^(0|[1-9][0-9]*)$/;
+const I64_MAX = 9223372036854775807n;
+const RATIO_SCALE = 1_000_000_000_000n;
 const EPSILON = 1e-9;
 
 function canonicalMicros(value: string): bigint {
   if (typeof value !== 'string' || !CANONICAL.test(value)) throw new Error('TRACKING_INVALID_TIME');
-  return BigInt(value);
+  const parsed = BigInt(value);
+  if (parsed > I64_MAX) throw new Error('TRACKING_INVALID_TIME');
+  return parsed;
 }
 
 function validRect(rect: TrackingRect): void {
@@ -79,12 +83,11 @@ export function interpolateTracking(samples: readonly TrackingSample[], micros: 
   const left = ordered[leftIndex]!;
   const right = ordered[index]!;
   if (right.breakBefore === true) return null;
-  const leftTime = Number(canonicalMicros(left.micros));
-  const rightTime = Number(canonicalMicros(right.micros));
-  const targetTime = Number(target);
+  const leftTime = canonicalMicros(left.micros);
+  const rightTime = canonicalMicros(right.micros);
   const span = rightTime - leftTime;
-  if (!(span > 0) || targetTime <= leftTime || targetTime >= rightTime) return null;
-  const t = (targetTime - leftTime) / span;
+  if (!(span > 0n) || target <= leftTime || target >= rightTime) return null;
+  const t = Number(((target - leftTime) * RATIO_SCALE) / span) / Number(RATIO_SCALE);
   const mix = (a: number, b: number) => a + (b - a) * t;
   const bbox: TrackingRect = {
     x: mix(left.bbox.x, right.bbox.x),

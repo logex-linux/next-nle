@@ -20,11 +20,18 @@ pub struct PersonMask {
     pub height: u32,
     pub gray: Vec<u8>,
     pub sha256: String,
+    pub frame_hash: String,
+    pub helper_fingerprint: String,
+    pub quality: String,
+    pub locator: String,
 }
 
 /// Run `nle-vision-helper --segment <quality>` on one exact frame. The helper prints one
-/// JSON header line followed by exactly width*height gray8 bytes on stdout.
+/// JSON header line followed by exactly width*height gray8 bytes on stdout. Both stdout and
+/// stderr are read through hard byte budgets; an oversized stream kills the helper.
 fn run_segment_helper(frame: &Frame, quality: &str) -> Result<(u32, u32, Vec<u8>)> {
+    const MAX_MASK_STDOUT: usize = 8192 * 8192 + 4096;
+    const MAX_MASK_STDERR: usize = 64 * 1024;
     if quality != "balanced" && quality != "accurate" {
         return Err(MediaError::new(
             "INVALID_ARGUMENTS",
@@ -68,20 +75,82 @@ fn run_segment_helper(frame: &Frame, quality: &str) -> Result<(u32, u32, Vec<u8>
         .stdout
         .take()
         .ok_or_else(|| MediaError::new("SEGMENTATION_UNAVAILABLE", "helper stdout unavailable"))?;
-    let (tx, rx) = mpsc::channel();
-    let reader = std::thread::spawn(move || {
-        let mut stdout = stdout;
-        let mut bytes = Vec::new();
-        let _ = stdout.read_to_end(&mut bytes);
-        let _ = tx.send(bytes);
-    });
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| MediaError::new("SEGMENTATION_UNAVAILABLE", "helper stderr unavailable"))?;
+    fn bounded_reader(
+        mut reader: impl Read + Send + 'static,
+        limit: usize,
+    ) -> (mpsc::Receiver<(Vec<u8>, bool)>, std::thread::JoinHandle<()>) {
+        let (tx, rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let mut overflow = false;
+            let mut chunk = [0u8; 65536];
+            loop {
+                match reader.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if bytes.len() + n > limit {
+                            bytes.extend_from_slice(&chunk[..limit.saturating_sub(bytes.len())]);
+                            overflow = true;
+                            break;
+                        }
+                        bytes.extend_from_slice(&chunk[..n]);
+                    }
+                }
+            }
+            let _ = tx.send((bytes, overflow));
+        });
+        (rx, handle)
+    }
+    let (out_rx, out_thread) = bounded_reader(stdout, MAX_MASK_STDOUT);
+    let (err_rx, err_thread) = bounded_reader(stderr, MAX_MASK_STDERR);
     let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
+    let mut stdout = None;
+    let mut stderr = None;
+    let status = loop {
+        if stdout.is_none() {
+            if let Ok((bytes, overflow)) = out_rx.try_recv() {
+                if overflow {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_thread.join();
+                    let _ = err_thread.join();
+                    let _ = writer.join();
+                    return Err(MediaError::new(
+                        "SEGMENTATION_FAILED",
+                        "segmentation helper stdout exceeded its bounded mask budget",
+                    ));
+                }
+                stdout = Some(bytes);
+            }
+        }
+        if stderr.is_none() {
+            if let Ok((bytes, overflow)) = err_rx.try_recv() {
+                if overflow {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_thread.join();
+                    let _ = err_thread.join();
+                    let _ = writer.join();
+                    return Err(MediaError::new(
+                        "SEGMENTATION_FAILED",
+                        "segmentation helper stderr exceeded its bounded budget",
+                    ));
+                }
+                stderr = Some(bytes);
+            }
+        }
         match child.try_wait()? {
-            Some(_) => break,
+            Some(done) => break done,
             None if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = out_thread.join();
+                let _ = err_thread.join();
+                let _ = writer.join();
                 return Err(MediaError::new(
                     "SEGMENTATION_TIMEOUT",
                     "person segmentation exceeded its deadline",
@@ -89,19 +158,37 @@ fn run_segment_helper(frame: &Frame, quality: &str) -> Result<(u32, u32, Vec<u8>
             }
             None => std::thread::sleep(Duration::from_millis(10)),
         }
-    }
-    let output = child.wait_with_output()?;
-    let stdout = rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default();
-    let _ = reader.join();
+    };
+    let stdout = stdout.unwrap_or_else(|| {
+        out_rx
+            .recv_timeout(Duration::from_secs(5))
+            .ok()
+            .map(|b| b.0)
+            .unwrap_or_default()
+    });
+    let stderr = stderr.unwrap_or_else(|| {
+        err_rx
+            .recv_timeout(Duration::from_secs(5))
+            .ok()
+            .map(|b| b.0)
+            .unwrap_or_default()
+    });
+    let _ = out_thread.join();
+    let _ = err_thread.join();
     let _ = writer.join();
-    if !output.status.success() {
+    if stdout.len() > MAX_MASK_STDOUT {
         return Err(MediaError::new(
             "SEGMENTATION_FAILED",
-            format!(
-                "segmentation helper exited with {}: {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
+            "segmentation helper stdout exceeded its bounded mask budget",
+        ));
+    }
+    if stderr.len() > MAX_MASK_STDERR || !status.success() {
+        let detail = String::from_utf8_lossy(&stderr[..stderr.len().min(MAX_MASK_STDERR)])
+            .trim()
+            .to_string();
+        return Err(MediaError::new(
+            "SEGMENTATION_FAILED",
+            format!("segmentation helper exited with {status}: {detail}"),
         ));
     }
     let split = stdout
@@ -147,10 +234,15 @@ fn run_segment_helper(frame: &Frame, quality: &str) -> Result<(u32, u32, Vec<u8>
 pub fn segment_person_mask(root: &ProjectRoot, frame: &Frame, quality: &str) -> Result<PersonMask> {
     let (width, height, gray) = run_segment_helper(frame, quality)?;
     let sha256 = format!("sha256:{}", crate::digest(&gray));
-    let locator = format!(
-        "{MASK_CACHE_ROOT}/{}-{quality}.gray8",
+    let frame_hash = frame.hash();
+    let helper_fingerprint = crate::perception::vision_backend_fingerprint()?;
+    let cache_key = format!(
+        "{}-{quality}-{}-{}",
+        frame_hash.trim_start_matches("sha256:"),
+        helper_fingerprint.trim_start_matches("sha256:"),
         sha256.trim_start_matches("sha256:")
     );
+    let locator = format!("{MASK_CACHE_ROOT}/{cache_key}.gray8");
     let path = root.output(&locator)?;
     if path.try_exists()? {
         if crate::hash_file(&path)? != sha256 {
@@ -179,6 +271,10 @@ pub fn segment_person_mask(root: &ProjectRoot, frame: &Frame, quality: &str) -> 
         height,
         gray,
         sha256,
+        frame_hash,
+        helper_fingerprint,
+        quality: quality.to_string(),
+        locator,
     })
 }
 
@@ -246,6 +342,10 @@ mod tests {
             height: 2,
             gray: vec![0, 255, 255, 255],
             sha256: "sha256:test".into(),
+            frame_hash: "sha256:frame".into(),
+            helper_fingerprint: "sha256:helper".into(),
+            quality: "balanced".into(),
+            locator: ".analysis/masks/test.gray8".into(),
         };
         let scaled = scale_mask(&mask, 4, 4);
         assert_eq!(scaled.len(), 16);

@@ -22,6 +22,16 @@ describe('deterministic temporal tracking', () => {
     assert.equal(interpolateTracking(samples, '3000000'), null);
     assert.equal(interpolateTracking(samples, '4000000')?.interpolated, false);
   });
+  it('interpolates timestamps beyond Number safe integer range using BigInt ratios', () => {
+    const large: TrackingSample[] = [
+      { micros: '9007199254740993', bbox: { x: 0, y: 0, width: 0.1, height: 0.1 }, confidence: 0.9 },
+      { micros: '9007199254741003', bbox: { x: 0.8, y: 0, width: 0.1, height: 0.1 }, confidence: 0.9 },
+    ];
+    const mid = interpolateTracking(large, '9007199254740998');
+    assert.ok(mid);
+    assert.ok(Math.abs(mid.bbox.x - 0.4) < 1e-9);
+    assert.throws(() => interpolateTracking(large, '9223372036854775808'));
+  });
   it('returns null outside the observed interval and rejects malformed input', () => {
     assert.equal(interpolateTracking(samples, '5000000'), null);
     assert.throws(() => interpolateTracking(samples, '01'));
