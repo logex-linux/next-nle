@@ -81,7 +81,7 @@ export function InspectorPanel() {
       {project && loc ? <ClipHeader project={project} loc={loc} /> : <div className="insp-head"><span className="insp-title">检查器</span><span className="insp-sub">Inspector</span></div>}
       <div className="insp-body">
         {project && loc ? <ClipInspector project={project} loc={loc} /> : project ? <ProjectOverview project={project} /> : null}
-        {project && <PerceptionWorkspace project={project} />}
+        {project && <PerceptionWorkspace project={project} clip={loc?.clip ?? null} />}
       </div>
     </aside>
   );

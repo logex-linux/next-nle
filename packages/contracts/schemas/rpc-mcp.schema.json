@@ -537,11 +537,19 @@
       "properties": {
         "expectedRevision": { "type": "integer", "minimum": 0 },
         "analysisMicros": { "$ref": "#/definitions/I64Micros" },
+        "windowTimesMicros": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/I64Micros" },
+          "description": "Optional ordered multi-frame sampling window for an Apple Vision run; must be strictly increasing contiguous global frame-grid times starting at analysisMicros. Existing single-frame requests omit it."
+        },
         "canvasId": { "$ref": "#/definitions/Uuid" },
         "backend": { "$ref": "#/definitions/PerceptionBackend" },
         "selection": { "$ref": "#/definitions/VariantSelection" }
       },
-      "description": "perception.runs.analyze request. expectedRevision, canonical analysis time and an explicit tagged selection are required; canvasId and backend are optional and never silently defaulted by the schema."
+      "description": "perception.runs.analyze request. expectedRevision, canonical analysis time and an explicit tagged selection are required; canvasId and backend are optional and never silently defaulted by the schema. windowTimesMicros is an additive optional multi-frame window for Apple Vision."
     },
     "PerceptionCuesSuggestParams": {
       "type": "object",

@@ -213,6 +213,40 @@ function big(v: unknown): bigint | null {
 
 // ── capture / export inputs ─────────────────────────────────────────────────
 
+/** Public copy of the exact adjacent-frame sampling used by NativeQc capture. */
+export function captureTimesForClip(clip: Pick<MgClip, 'id' | 'startMicros' | 'durationMicros'>, fps: Project['timebase']['fps'], renderedAt: string): string[] {
+  const start = big(clip.startMicros);
+  const duration = big(clip.durationMicros);
+  const end = start === null || duration === null ? null : big((start + duration).toString());
+  if (start === null || start < 0n || end === null || end <= start) {
+    throw new NativeQcError('fail', 'VALIDATION_FAILED', '片段的起止时间不是合法的 i64 微秒');
+  }
+  const at = parseI64Micros(renderedAt);
+  if (at < start || at >= end) throw new NativeQcError('blocked', 'PARITY_UNAVAILABLE', '节目画面时间超出所选片段范围');
+  if (!fps || !Number.isSafeInteger(fps.numerator) || !Number.isSafeInteger(fps.denominator) || fps.numerator <= 0 || fps.denominator <= 0) {
+    throw new NativeQcError('blocked', 'PARITY_UNAVAILABLE', '时间基不可用，无法确定节目画面帧');
+  }
+  const numerator = BigInt(fps.numerator);
+  const denominator = 1_000_000n * BigInt(fps.denominator);
+  if (numerator > denominator) throw new NativeQcError('blocked', 'INVALID_ARGUMENTS', '时间基超出微秒帧网格精度');
+  const frameAt = (time: bigint) => (time * numerator) / denominator;
+  const frameStart = (index: bigint) => (index * denominator + numerator - 1n) / numerator;
+  const selected = frameAt(at);
+  if (frameStart(selected).toString() !== renderedAt) {
+    throw new NativeQcError('blocked', 'GRID_TIME_MISMATCH', `节目画面时间 ${renderedAt}µs 不在全局帧网格上`);
+  }
+  const first = start === 0n ? 0n : frameAt(start - 1n) + 1n;
+  const last = frameAt(end - 1n);
+  if (last <= first) throw new NativeQcError('blocked', 'INSUFFICIENT_CAPTURE_SAMPLES', '所选片段内不足两个相邻帧，无法测量画面变化');
+  let from = selected > first ? selected - 1n : first;
+  if (from + 2n > last) from = last - 2n > first ? last - 2n : first;
+  const timesMicros: string[] = [];
+  for (let index = from; index <= last && index < from + 3n; index += 1n) {
+    timesMicros.push(formatI64Micros(frameStart(index)));
+  }
+  return timesMicros;
+}
+
 /** Audits up to three consecutive global frame starts inside the clip. */
 function captureOptions(clip: MgClip, fps: Project['timebase']['fps'], renderedAt: string, pin: RenderPin) {
   const start = big(clip.startMicros);

@@ -14,6 +14,8 @@ import { app, playhead, useStore } from '../state/store';
 import { canvasFor } from '../preview/composition';
 import { snapToFrame } from '../timeline/geometry';
 import { acceptCue, analyseAndRecord, perceptionCapabilities, suggestCues } from './actions';
+import { captureTimesForClip } from '../qc/native-audit';
+import type { AnyClip } from '../inspector/clip-model';
 
 function failureText(e: unknown): string {
   if (typeof e === 'object' && e !== null) {
@@ -46,10 +48,11 @@ interface SuggestionAnswer {
   suggestions: readonly CueSfxSuggestion[];
 }
 
-export function AnalysisCuePanel({ project, actor, onStatus }: {
+export function AnalysisCuePanel({ project, actor, onStatus, clip = null }: {
   readonly project: Project;
   readonly actor: string;
   readonly onStatus: (status: string) => void;
+  readonly clip?: AnyClip | null;
 }): ReactElement {
   const aspect = useStore(app, (s) => s.aspect);
   const variantId = useStore(app, (s) => s.variantId);
@@ -65,6 +68,14 @@ export function AnalysisCuePanel({ project, actor, onStatus }: {
   const canvas = useMemo(() => canvasFor(project, aspect), [project, aspect]);
   const atMicros = useMemo(() => frameMicrosOf(project, micros), [project, micros]);
   const contextKey = `${project.id}:${project.revision}:${canvas.id}:${JSON.stringify(selection)}:${runId}`;
+  const windowTimes = useMemo(() => {
+    if (clip?.type !== 'mg' || atMicros === null) return null;
+    try {
+      return captureTimesForClip(clip, project.timebase.fps, atMicros);
+    } catch {
+      return null;
+    }
+  }, [clip, project.timebase.fps, atMicros]);
   const runs = project.perceptionRuns ?? [];
   const runStale = runId !== '' && !runs.some((run) => run.id === runId);
   const suggestions = answer !== null && answer.key === contextKey ? answer.suggestions : null;
@@ -105,6 +116,18 @@ export function AnalysisCuePanel({ project, actor, onStatus }: {
       try {
         const result = await analyseAndRecord({ atMicros, canvasId: canvas.id, selection, ...(backend ? { backend } : {}) });
         onStatus(result.ok ? `感知运行已记录 · r${result.revision}（⌘Z 可撤销）` : `${result.error.code}：${result.error.message}`);
+      } catch (e) {
+        onStatus(failureText(e));
+      }
+    });
+  };
+
+  const analyseWindow = (): void => {
+    if (windowTimes === null || atMicros === null) return;
+    fire('analyse-window', async () => {
+      try {
+        const result = await analyseAndRecord({ atMicros, canvasId: canvas.id, selection, ...(backend ? { backend } : {}), windowTimesMicros: windowTimes });
+        onStatus(result.ok ? `窗口感知运行已记录 · r${result.revision}（${windowTimes.length} 帧，⌘Z 可撤销）` : `${result.error.code}：${result.error.message}`);
       } catch (e) {
         onStatus(failureText(e));
       }
@@ -166,7 +189,12 @@ export function AnalysisCuePanel({ project, actor, onStatus }: {
           </button>{' '}
           <button type="button" className="btn btn-primary btn-sm" disabled={atMicros === null || pending.includes('analyse')} onClick={analyse}>
             {pending.includes('analyse') ? '分析中…' : '分析当前帧并记录'}
-          </button>
+          </button>{' '}
+          {windowTimes !== null && (
+            <button type="button" className="btn btn-secondary btn-sm" disabled={pending.includes('analyse-window')} onClick={analyseWindow}>
+              {pending.includes('analyse-window') ? '窗口分析中…' : `分析片段窗口并记录（${windowTimes.length} 帧）`}
+            </button>
+          )}
         </div>
         {capabilities !== null && (
           <ul className="insp-fields" aria-label="感知能力矩阵（只读）">

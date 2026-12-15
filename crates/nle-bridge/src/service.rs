@@ -885,6 +885,51 @@ impl Service {
                 "/analysisMicros",
             ));
         }
+        let window_times: Option<Vec<i64>> = match params.get("windowTimesMicros") {
+            None => None,
+            Some(Value::Array(items)) => {
+                if items.len() < 2 || items.len() > 64 {
+                    return Err(EditError::new(
+                        "VALIDATION_FAILED",
+                        "windowTimesMicros must contain between 2 and 64 frame times",
+                        "/windowTimesMicros",
+                    ));
+                }
+                let mut times = Vec::with_capacity(items.len());
+                for item in items {
+                    let time = nle_core::timeline::micros(item).map_err(|_| {
+                        EditError::new(
+                            "VALIDATION_FAILED",
+                            "windowTimesMicros entries must be canonical i64 microsecond strings",
+                            "/windowTimesMicros",
+                        )
+                    })?;
+                    if time < 0 {
+                        return Err(EditError::new(
+                            "VALIDATION_FAILED",
+                            "windowTimesMicros entries must not be negative",
+                            "/windowTimesMicros",
+                        ));
+                    }
+                    times.push(time);
+                }
+                if times.first() != Some(&analysis_micros) {
+                    return Err(EditError::new(
+                        "VALIDATION_FAILED",
+                        "windowTimesMicros must start at analysisMicros",
+                        "/windowTimesMicros",
+                    ));
+                }
+                Some(times)
+            }
+            Some(_) => {
+                return Err(EditError::new(
+                    "VALIDATION_FAILED",
+                    "windowTimesMicros must be an array of frame times",
+                    "/windowTimesMicros",
+                ));
+            }
+        };
         let selection: VariantSelection = serde_json::from_value(params["selection"].clone())
             .map_err(|e| EditError::new("INVALID_ARGUMENTS", e.to_string(), "/selection"))?;
         let backend: Option<PerceptionBackend> = match params.get("backend") {
@@ -901,9 +946,14 @@ impl Service {
         let snapshot = engine
             .snapshot_variant(project, canvas_id, selector.as_deref())
             .map_err(media_error)?;
-        let analysis = engine
-            .analyze_perception_run(&snapshot, analysis_micros, backend, &selection)
-            .map_err(media_error)?;
+        let analysis = match &window_times {
+            Some(times) => engine
+                .analyze_perception_window(&snapshot, times, backend, &selection)
+                .map_err(media_error)?,
+            None => engine
+                .analyze_perception_run(&snapshot, analysis_micros, backend, &selection)
+                .map_err(media_error)?,
+        };
         let run = serde_json::to_value(&analysis.run)
             .map_err(|e| EditError::new("INTERNAL", e.to_string(), "/run"))?;
         contract(Contract::Rpc).definition("PerceptionRun", &run)?;

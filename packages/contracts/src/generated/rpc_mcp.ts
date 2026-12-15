@@ -371,11 +371,18 @@ export interface CueSfxSuggestion {
   suggestionHash: Sha256;
 }
 /**
- * perception.runs.analyze request. expectedRevision, canonical analysis time and an explicit tagged selection are required; canvasId and backend are optional and never silently defaulted by the schema.
+ * perception.runs.analyze request. expectedRevision, canonical analysis time and an explicit tagged selection are required; canvasId and backend are optional and never silently defaulted by the schema. windowTimesMicros is an additive optional multi-frame window for Apple Vision.
  */
 export interface PerceptionRunsAnalyzeParams {
   expectedRevision: number;
   analysisMicros: I64Micros;
+  /**
+   * Optional ordered multi-frame sampling window for an Apple Vision run; must be strictly increasing contiguous global frame-grid times starting at analysisMicros. Existing single-frame requests omit it.
+   *
+   * @minItems 2
+   * @maxItems 64
+   */
+  windowTimesMicros?: [I64Micros, I64Micros, ...I64Micros[]];
   canvasId?: Uuid;
   backend?: PerceptionBackend;
   selection: VariantSelection;

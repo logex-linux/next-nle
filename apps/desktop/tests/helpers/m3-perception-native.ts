@@ -213,11 +213,14 @@ export function perceptionDouble(options: PerceptionDoubleOptions) {
         return structuredClone(options.capabilities);
       }
       case PERCEPTION_COMMAND_NAMES.analyzeRun: {
-        const allowed = new Set(['expectedRevision', 'analysisMicros', 'canvasId', 'backend', 'selection']);
+        const allowed = new Set(['expectedRevision', 'analysisMicros', 'windowTimesMicros', 'canvasId', 'backend', 'selection']);
         for (const key of Object.keys(input)) if (!allowed.has(key)) return reject('VALIDATION_FAILED', `unknown field \`${key}\``);
         if (!Number.isInteger(input.expectedRevision)) return reject('VALIDATION_FAILED', 'expectedRevision must be an integer');
         if (input.expectedRevision !== revision) return reject('REVISION_CONFLICT', 'stale analysis', { expectedRevision: input.expectedRevision, actualRevision: revision });
         if (typeof input.analysisMicros !== 'string' || !DECIMAL.test(input.analysisMicros)) return reject('VALIDATION_FAILED', 'analysisMicros must be a decimal string');
+        if (input.windowTimesMicros !== undefined) {
+          if (!Array.isArray(input.windowTimesMicros) || input.windowTimesMicros.length < 2 || input.windowTimesMicros.some((value) => typeof value !== 'string' || !DECIMAL.test(value))) return reject('VALIDATION_FAILED', 'windowTimesMicros must be canonical decimal strings');
+        }
         const selection = selectionOf(input.selection);
         if (!selection) return reject('VALIDATION_FAILED', 'selection must be base | single | matrix (ordered, unique, non-empty)');
         if (input.canvasId !== undefined && !project.canvases.some((c) => c.id === input.canvasId)) return reject('NOT_FOUND', 'canvas missing');

@@ -322,6 +322,8 @@ pub struct PerceptionRunsAnalyzeParams {
     pub expected_revision: u64,
     pub analysis_micros: I64Micros,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_times_micros: Option<Vec<I64Micros>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canvas_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<PerceptionBackend>,

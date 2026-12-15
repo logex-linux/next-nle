@@ -52,6 +52,7 @@ export interface PerceptionClientOptions {
 export interface AnalyzeRunParams {
   expectedRevision: number;
   analysisMicros: string;
+  windowTimesMicros?: string[];
   canvasId?: string;
   backend?: string;
   selection: VariantSelection;
@@ -166,6 +167,12 @@ export function createPerceptionClient(options: PerceptionClientOptions): Percep
         expectedRevision: requireRevision(params?.expectedRevision),
         analysisMicros: requireCanonicalMicros(params?.analysisMicros, 'analysisMicros'),
       };
+      if (params.windowTimesMicros !== undefined) {
+        if (!Array.isArray(params.windowTimesMicros) || params.windowTimesMicros.length < 2 || params.windowTimesMicros.length > 64) {
+          invalid('windowTimesMicros must contain between 2 and 64 frame times');
+        }
+        input.windowTimesMicros = params.windowTimesMicros.map((value, index) => requireCanonicalMicros(value, `windowTimesMicros[${index}]`));
+      }
       if (params.canvasId !== undefined) input.canvasId = requireUuid(params.canvasId, 'canvasId');
       if (params.backend !== undefined) {
         if (typeof params.backend !== 'string' || !BACKENDS.has(params.backend)) invalid('backend is not a known perception backend');

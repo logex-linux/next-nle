@@ -1625,6 +1625,147 @@ fn fresh_determinism(
     )
 }
 
+fn window_iou(a: &PerceptionRect, b: &PerceptionRect) -> f64 {
+    let left = a.x().max(b.x());
+    let top = a.y().max(b.y());
+    let right = (a.x() + a.width()).min(b.x() + b.width());
+    let bottom = (a.y() + a.height()).min(b.y() + b.height());
+    let inter = (right - left).max(0.0) * (bottom - top).max(0.0);
+    let union = a.width() * a.height() + b.width() * b.height() - inter;
+    if union <= 0.0 {
+        0.0
+    } else {
+        inter / union
+    }
+}
+
+struct WindowTrack {
+    last: PerceptionRect,
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+    confidence: f64,
+    alive: bool,
+}
+
+/// Merge per-frame Vision detections into subject tracks that are present in every sampled
+/// frame. A track is emitted only when every frame in the window contains a matched subject;
+/// its observation interval spans the complete window and its bbox is the measured union.
+fn vision_window_observations(
+    payloads: &[Value],
+    times: &[i64],
+    frame_duration: i64,
+    seed: &str,
+) -> Result<Vec<PerceptionObservation>> {
+    if payloads.len() < 2 || payloads.len() != times.len() || frame_duration <= 0 {
+        return Err(MediaError::new(
+            "PERCEPTION_PAYLOAD_INVALID",
+            "a perception window needs at least two measured frames",
+        ));
+    }
+    let first_end = times[0]
+        .checked_add(frame_duration)
+        .ok_or_else(|| MediaError::new("INVALID_TIME", "observation interval overflow"))?;
+    let first_observations =
+        vision_observations(&payloads[0], times[0], first_end, "window-probe")?;
+    let mut tracks: Vec<WindowTrack> = first_observations
+        .into_iter()
+        .filter_map(|observation| {
+            let rect = observation.bbox?;
+            Some(WindowTrack {
+                last: rect,
+                min_x: rect.x(),
+                min_y: rect.y(),
+                max_x: rect.x() + rect.width(),
+                max_y: rect.y() + rect.height(),
+                confidence: observation.confidence,
+                alive: true,
+            })
+        })
+        .collect();
+    for frame_index in 1..payloads.len() {
+        let end = times[frame_index]
+            .checked_add(frame_duration)
+            .ok_or_else(|| MediaError::new("INVALID_TIME", "observation interval overflow"))?;
+        let observations = vision_observations(
+            &payloads[frame_index],
+            times[frame_index],
+            end,
+            "window-probe",
+        )?;
+        let mut used = vec![false; observations.len()];
+        for track in &mut tracks {
+            if !track.alive {
+                continue;
+            }
+            let mut best: Option<(usize, f64)> = None;
+            for (index, observation) in observations.iter().enumerate() {
+                if used[index] {
+                    continue;
+                }
+                let Some(rect) = observation.bbox else {
+                    continue;
+                };
+                let score = window_iou(&track.last, &rect);
+                if score > 0.2 && best.map_or(true, |(_, previous)| score > previous) {
+                    best = Some((index, score));
+                }
+            }
+            if let Some((index, _)) = best {
+                used[index] = true;
+                let rect = observations[index]
+                    .bbox
+                    .expect("matched observation has a bbox");
+                track.last = rect;
+                track.min_x = track.min_x.min(rect.x());
+                track.min_y = track.min_y.min(rect.y());
+                track.max_x = track.max_x.max(rect.x() + rect.width());
+                track.max_y = track.max_y.max(rect.y() + rect.height());
+                track.confidence = track.confidence.min(observations[index].confidence);
+            } else {
+                track.alive = false;
+            }
+        }
+    }
+    let start = times[0];
+    let end = times[times.len() - 1]
+        .checked_add(frame_duration)
+        .ok_or_else(|| MediaError::new("INVALID_TIME", "observation interval overflow"))?;
+    if end <= start {
+        return Err(MediaError::new(
+            "INVALID_TIME",
+            "observation interval must be positive",
+        ));
+    }
+    let mut output = Vec::new();
+    for (index, track) in tracks.into_iter().enumerate() {
+        if !track.alive {
+            continue;
+        }
+        let bbox = json!({
+            "x": track.min_x, "y": track.min_y,
+            "width": track.max_x - track.min_x, "height": track.max_y - track.min_y,
+        });
+        let Some(rect) = observation_rect(&bbox)? else {
+            continue;
+        };
+        output.push(PerceptionObservation {
+            observation_id: stable_uuid(&format!(
+                "perception-observation-vision-window:{seed}:{index}"
+            )),
+            kind: SemanticAnchorKind::Subject,
+            label: "person".into(),
+            start_micros: I64Micros::from_i64(start),
+            end_micros: I64Micros::from_i64(end),
+            confidence: track.confidence,
+            bbox: Some(rect),
+            classification: PerceptionClassification::Semantic,
+        });
+    }
+    Ok(output)
+}
+
 impl RenderEngine {
     /// Analyze one immutable snapshot sample with a local backend.
     ///
@@ -1744,6 +1885,138 @@ impl RenderEngine {
         })
     }
 
+    /// Multi-frame Apple Vision semantic run over one contiguous global frame window.
+    /// Every window frame is rendered and measured; a subject observation is emitted only
+    /// when the same track is measured in every frame, with the union bbox and minimum
+    /// confidence. Single-frame requests keep using [`Self::analyze_perception_run`].
+    pub fn analyze_perception_window(
+        &self,
+        snapshot: &RenderSnapshot,
+        times: &[i64],
+        backend: Option<PerceptionBackend>,
+        selection: &VariantSelection,
+    ) -> Result<PerceptionAnalysis> {
+        validate_selection(selection)?;
+        if times.len() < 2 {
+            return Err(MediaError::new(
+                "INVALID_ARGUMENTS",
+                "a perception window needs at least two frame times",
+            ));
+        }
+        if times[0] < 0 {
+            return Err(MediaError::new("INVALID_TIME", "negative analysis time"));
+        }
+        let frame_duration = frame_micros(snapshot)?;
+        for pair in times.windows(2) {
+            if pair[1] <= pair[0] || pair[1] - pair[0] != frame_duration {
+                return Err(MediaError::new(
+                    "INVALID_ARGUMENTS",
+                    "window times must be strictly increasing contiguous frame-grid times",
+                ));
+            }
+        }
+        let backend = resolve_backend(backend)?;
+        if backend != PerceptionBackend::AppleVision {
+            return Err(MediaError::new(
+                "PERCEPTION_WINDOW_UNSUPPORTED",
+                "multi-frame perception windows are supported only by the Apple Vision semantic backend",
+            ));
+        }
+        let environment = environment()?;
+        let backend_fingerprint = vision_backend_fingerprint()?;
+        let mut frames = Vec::with_capacity(times.len());
+        for time in times {
+            frames.push(self.render_frame(snapshot, *time)?);
+        }
+        let mut scope = Scope {
+            project_id: text(&snapshot.project, "id")?,
+            source_revision: snapshot.project["revision"]
+                .as_u64()
+                .ok_or_else(|| MediaError::new("INVALID_SNAPSHOT", "revision is invalid"))?,
+            canvas_id: text(&snapshot.canvas, "id")?,
+            selection: selection.clone(),
+            analysis_micros: times[0],
+            snapshot: snapshot.picture_determinant.clone(),
+            input_fingerprint: String::new(),
+        };
+        scope.input_fingerprint = scope.input_fingerprint_for(
+            &frames[0],
+            PerceptionBackend::AppleVision,
+            VISION_ALGORITHM_ID,
+            VISION_ALGORITHM_VERSION,
+            &backend_fingerprint,
+        )?;
+        let first = run_vision_helper(&frames[0])?;
+        let measured_hash = payload_hash(&first.payload)?;
+        let mut trials = vec![PerceptionTrial {
+            trial_id: "vision-window-1".into(),
+            process_id: first.process_id.clone(),
+            payload_hash: measured_hash.clone(),
+        }];
+        for index in 2..=3 {
+            let trial = run_vision_helper(&frames[0])?;
+            trials.push(PerceptionTrial {
+                trial_id: format!("vision-window-{index}"),
+                process_id: trial.process_id,
+                payload_hash: payload_hash(&trial.payload)?,
+            });
+        }
+        let status = if trials
+            .iter()
+            .any(|trial| trial.payload_hash != measured_hash)
+        {
+            PerceptionDeterminismStatus::NonDeterministic
+        } else {
+            PerceptionDeterminismStatus::Unverified
+        };
+        let mut payloads = vec![first.payload];
+        for frame in frames.iter().skip(1) {
+            payloads.push(run_vision_helper(frame)?.payload);
+        }
+        let observations =
+            vision_window_observations(&payloads, times, frame_duration, &scope.input_fingerprint)?;
+        let window_seed = serde_json::to_value(times)
+            .map_err(|error| MediaError::new("INTERNAL", error.to_string()))?;
+        let run_id_seed = format!(
+            "perception-run-window:{}:{}",
+            scope.input_fingerprint,
+            crate::digest(&crate::canonical_json(&window_seed)?)
+        );
+        let run = PerceptionRun {
+            id: stable_uuid(&run_id_seed),
+            project_id: scope.project_id.clone(),
+            backend: PerceptionBackend::AppleVision,
+            algorithm_id: VISION_ALGORITHM_ID.into(),
+            algorithm_version: VISION_ALGORITHM_VERSION.into(),
+            model_id: Some("VNDetectHumanRectangles".into()),
+            model_version: Some(environment.os_build.clone()),
+            model_fingerprint: None,
+            backend_fingerprint,
+            input_fingerprint: scope.input_fingerprint,
+            source_revision: scope.source_revision,
+            canvas_id: scope.canvas_id,
+            analysis_micros: I64Micros::from_i64(scope.analysis_micros),
+            selection: scope.selection,
+            provenance: PerceptionProvenance {
+                platform: platform(),
+                environment,
+            },
+            determinism: PerceptionDeterminism {
+                status,
+                trials,
+                cache_hit: None,
+            },
+            observations,
+        };
+        nle_core::schema::contract(nle_core::schema::Contract::Rpc)
+            .definition("PerceptionRun", &serde_json::to_value(&run)?)?;
+        Ok(PerceptionAnalysis {
+            run,
+            payload: json!({"windowTimesMicros": times, "frames": payloads}),
+            cache_hit: false,
+        })
+    }
+
     /// Apple Vision semantic run: a fresh helper process measures the exact frame.
     /// The run stays `unverified` unless all fresh trials agree; without a cache-hit
     /// comparison it never claims deterministic status.
@@ -1835,5 +2108,48 @@ impl RenderEngine {
             payload: first.payload,
             cache_hit: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod window_perception_tests {
+    use super::*;
+
+    fn frame_detection(x: f64, confidence: f64) -> Value {
+        json!([{"x": x, "y": 0.2, "width": 0.2, "height": 0.3, "confidence": confidence}])
+    }
+
+    #[test]
+    fn a_window_track_requires_every_frame_and_spans_the_whole_interval() {
+        let payloads = vec![
+            frame_detection(0.10, 0.9),
+            frame_detection(0.12, 0.8),
+            frame_detection(0.14, 0.7),
+        ];
+        let times = [0, 2_000_000, 4_000_000];
+        let observations =
+            vision_window_observations(&payloads, &times, 2_000_000, "sha256:seed").unwrap();
+        assert_eq!(observations.len(), 1);
+        let observation = &observations[0];
+        assert_eq!(observation.kind, SemanticAnchorKind::Subject);
+        assert_eq!(observation.start_micros.as_i64(), 0);
+        assert_eq!(observation.end_micros.as_i64(), 6_000_000);
+        assert_eq!(observation.confidence, 0.7);
+        let bbox = observation.bbox.unwrap();
+        assert!((bbox.x() - 0.10).abs() < 1e-9);
+        assert!((bbox.width() - 0.24).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_subject_missing_from_one_sampled_frame_is_never_claimed_for_the_window() {
+        let payloads = vec![
+            frame_detection(0.10, 0.9),
+            json!([]),
+            frame_detection(0.14, 0.7),
+        ];
+        let times = [0, 2_000_000, 4_000_000];
+        let observations =
+            vision_window_observations(&payloads, &times, 2_000_000, "sha256:seed").unwrap();
+        assert!(observations.is_empty());
     }
 }

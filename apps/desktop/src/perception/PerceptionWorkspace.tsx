@@ -7,6 +7,7 @@
  * stays read-only; nothing here writes `perceptionRuns` or the review journal.
  */
 import { useState, type ReactElement } from 'react';
+import type { AnyClip } from '../inspector/clip-model';
 import type { Project } from '@next-nle/contracts';
 import { anchorObservations } from './view';
 import { PerceptionPanel } from './PerceptionPanel';
@@ -14,7 +15,7 @@ import { PerceptionReview } from './PerceptionReview';
 import { AnalysisCuePanel } from './AnalysisCuePanel';
 import { VariantMatrixPanel } from './VariantMatrixPanel';
 
-export function PerceptionWorkspace({ project }: { readonly project: Project }): ReactElement {
+export function PerceptionWorkspace({ project, clip = null }: { readonly project: Project; readonly clip?: AnyClip | null }): ReactElement {
   const [actor, setActor] = useState('editor');
   const [status, setStatus] = useState<string | null>(null);
   const sourced = anchorObservations(project).length;
@@ -51,7 +52,7 @@ export function PerceptionWorkspace({ project }: { readonly project: Project }):
         </div>
       </section>
 
-      <AnalysisCuePanel project={project} actor={actor} onStatus={setStatus} />
+      <AnalysisCuePanel project={project} actor={actor} onStatus={setStatus} clip={clip} />
       <VariantMatrixPanel project={project} />
     </div>
   );

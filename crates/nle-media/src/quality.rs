@@ -1027,6 +1027,20 @@ mod subject_evidence_tests {
     }
 
     #[test]
+    fn a_single_frame_observation_cannot_be_stretched_over_later_frames_even_with_a_long_anchor() {
+        let resolved = ApprovedSubject {
+            anchor_start: 0,
+            anchor_end: 6_000_000,
+            observation_start: 0,
+            observation_end: 2_000_000,
+            bounds: serde_json::json!({"x":0.1,"y":0.1,"width":0.2,"height":0.2}),
+        };
+        assert!(resolved.covers(0));
+        assert!(!resolved.covers(2_000_000));
+        assert!(!resolved.covers(4_000_000));
+    }
+
+    #[test]
     fn the_legacy_supplied_box_keeps_its_manual_pass_and_fail_behavior() {
         let supplied = SubjectSource::Legacy {
             box_value: Some(serde_json::json!({"x":0.1,"y":0.1,"width":0.2,"height":0.2})),
