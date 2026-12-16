@@ -283,8 +283,8 @@ Perf side of C-3: **satisfied as to receipts** (S19 no longer "directory absent"
 | C-1 / SEC-M-01 | **FIXED** | Addendum A.1 — `mode(0o600)` + `ResolvedHelper` Drop guard; `cargo check` exit 0 (0 warnings); `web_scene_tests` 13 passed / 0 failed, exit 0 |
 | C-2 / SEC-M-02 | **FIXED** | Addendum A.2 — `.gitignore` lines 31–32; `git check-ignore -v .web-scene/foo` exit 0 |
 | C-3 (perf receipts) | **CLOSED for perf** | Addendum A.3 — `target/m4-sprint2b/perf/{m4-perf,m4-capabilities,c05-h264-sampled,c05-reference-hashes}.json` + `SUMMARY.md` |
-| C-3 (packaged `.app` real-hardware acceptance) | **OPEN — Phase 3** | not produced by this closure; unchanged from the original wording |
-| C-4 (accepted residuals R1–R3/R6, SEC-L-04) | OPEN, unchanged | original §7/§10 text untouched |
+| C-3 (packaged `.app` real-hardware acceptance) | **CLOSED (df3e1dc, ad-hoc + UNAVAILABLE_NO_DEV_CERT, target/m4-sprint2b/app-accept/wkwebview-receipt.json PASS)** | `docs/SYNC.md` `SYNC-M4-C04` — packaged `.app` real-hardware acceptance verdict PASS (8/8 items); ad-hoc signing only, no notarization (`UNAVAILABLE_NO_DEV_CERT`) |
+| C-4 (accepted residuals R1–R3/R6, SEC-L-04) | **ACCEPTED in docs/SYNC.md (SYNC-M4-C04)** | `docs/SYNC.md` `SYNC-M4-C04` — residuals formally accepted (browser-level sandbox isolation R1, unpinned Chromium R2, no fuzz/pen test R3, per-process quota/concurrency R6, env-var helper overrides SEC-L-04); original §7/§10 text untouched |
 | C-5 (recommended follow-ups) | OPEN, unchanged | original §10 text untouched |
 
 ### A.5 Addendum evidence index

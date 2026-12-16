@@ -63,7 +63,7 @@
       "libx265": true,
       "prores_ks": true
     },
-    "generatedAt": "2026-12-16T07:44:50Z",
+    "generatedAt": "2026-12-16T15:04:20Z",
     "hevcAlphaPreferredBake": {
       "codecValidation": {
         "alphaMaeLimit": 1,
@@ -199,14 +199,14 @@
           "sha256": "sha256:ca1c306d4fe1138ecb8d942f090ff838d390960e0eac18f67ba6d6bc812a7607",
           "width": 512
         },
-        "maxMs": 108.331875,
-        "medianMs": 103.7705,
-        "minMs": 102.000333,
+        "maxMs": 122.295542,
+        "medianMs": 122.015667,
+        "minMs": 119.8405,
         "note": "helper invoked through /usr/bin/time -l; RSS is that child process only",
         "quality": "accurate",
         "samples": [
           {
-            "childMaxRssBytes": 61734912,
+            "childMaxRssBytes": 61800448,
             "exitOk": true,
             "header": {
               "format": "gray8",
@@ -214,12 +214,12 @@
               "quality": "accurate",
               "width": 2016
             },
-            "milliseconds": 108.331875,
+            "milliseconds": 122.015667,
             "payloadBytes": 3048192,
             "payloadSha256": "sha256:d59ea1168b5fdbf9f3164d235c905c4b86d3aa6659f4d88eb4760951631465e6"
           },
           {
-            "childMaxRssBytes": 61587456,
+            "childMaxRssBytes": 61177856,
             "exitOk": true,
             "header": {
               "format": "gray8",
@@ -227,12 +227,12 @@
               "quality": "accurate",
               "width": 2016
             },
-            "milliseconds": 103.7705,
+            "milliseconds": 119.8405,
             "payloadBytes": 3048192,
             "payloadSha256": "sha256:d59ea1168b5fdbf9f3164d235c905c4b86d3aa6659f4d88eb4760951631465e6"
           },
           {
-            "childMaxRssBytes": 61964288,
+            "childMaxRssBytes": 61063168,
             "exitOk": true,
             "header": {
               "format": "gray8",
@@ -240,13 +240,13 @@
               "quality": "accurate",
               "width": 2016
             },
-            "milliseconds": 102.000333,
+            "milliseconds": 122.295542,
             "payloadBytes": 3048192,
             "payloadSha256": "sha256:d59ea1168b5fdbf9f3164d235c905c4b86d3aa6659f4d88eb4760951631465e6"
           }
         ],
         "warmup": {
-          "childMaxRssBytes": 61833216,
+          "childMaxRssBytes": 61259776,
           "exitOk": true,
           "header": {
             "format": "gray8",
@@ -254,7 +254,7 @@
             "quality": "accurate",
             "width": 2016
           },
-          "milliseconds": 112.110375,
+          "milliseconds": 114.784083,
           "payloadBytes": 3048192,
           "payloadSha256": "sha256:d59ea1168b5fdbf9f3164d235c905c4b86d3aa6659f4d88eb4760951631465e6"
         }
@@ -265,14 +265,14 @@
           "sha256": "sha256:ca1c306d4fe1138ecb8d942f090ff838d390960e0eac18f67ba6d6bc812a7607",
           "width": 512
         },
-        "maxMs": 64.55666599999999,
-        "medianMs": 60.945042,
-        "minMs": 60.854291999999994,
+        "maxMs": 77.17599999999999,
+        "medianMs": 74.312208,
+        "minMs": 67.4935,
         "note": "helper invoked through /usr/bin/time -l; RSS is that child process only",
         "quality": "balanced",
         "samples": [
           {
-            "childMaxRssBytes": 33488896,
+            "childMaxRssBytes": 33538048,
             "exitOk": true,
             "header": {
               "format": "gray8",
@@ -280,12 +280,12 @@
               "quality": "balanced",
               "width": 512
             },
-            "milliseconds": 64.55666599999999,
+            "milliseconds": 77.17599999999999,
             "payloadBytes": 196608,
             "payloadSha256": "sha256:da2c109ed15223b2a3d0e51de36f090871687a9ce8b96c7df0f8d39f3aa32020"
           },
           {
-            "childMaxRssBytes": 33734656,
+            "childMaxRssBytes": 33374208,
             "exitOk": true,
             "header": {
               "format": "gray8",
@@ -293,12 +293,12 @@
               "quality": "balanced",
               "width": 512
             },
-            "milliseconds": 60.945042,
+            "milliseconds": 74.312208,
             "payloadBytes": 196608,
             "payloadSha256": "sha256:da2c109ed15223b2a3d0e51de36f090871687a9ce8b96c7df0f8d39f3aa32020"
           },
           {
-            "childMaxRssBytes": 33521664,
+            "childMaxRssBytes": 33275904,
             "exitOk": true,
             "header": {
               "format": "gray8",
@@ -306,13 +306,13 @@
               "quality": "balanced",
               "width": 512
             },
-            "milliseconds": 60.854291999999994,
+            "milliseconds": 67.4935,
             "payloadBytes": 196608,
             "payloadSha256": "sha256:da2c109ed15223b2a3d0e51de36f090871687a9ce8b96c7df0f8d39f3aa32020"
           }
         ],
         "warmup": {
-          "childMaxRssBytes": 33701888,
+          "childMaxRssBytes": 33177600,
           "exitOk": true,
           "header": {
             "format": "gray8",
@@ -320,7 +320,7 @@
             "quality": "balanced",
             "width": 512
           },
-          "milliseconds": 144.72095900000002,
+          "milliseconds": 214.3175,
           "payloadBytes": 196608,
           "payloadSha256": "sha256:da2c109ed15223b2a3d0e51de36f090871687a9ce8b96c7df0f8d39f3aa32020"
         }
@@ -387,12 +387,12 @@
       "sha256": "sha256:5cffb6878e068e0f6e9605eda43680d2f141bbfcc070cc2d23c1c4d2f71c85d6"
     }
   },
-  "generatedAt": "2026-12-16T07:45:23Z",
+  "generatedAt": "2026-12-16T15:04:53Z",
   "git": {
     "branch": "feat/m4-hybrid-fusion",
-    "head": "9fd81eed18d10debb2d8a4d7b957047293c4129e",
+    "head": "df3e1dc4f78c33a2ee61583a5544badb459d4913",
     "note": "the benchmark test file and receipts of this run are uncommitted working-tree additions",
-    "statusPorcelain": "M apps/desktop/src/design-system/tokens.ts\n M apps/desktop/src/mock/demo-project.ts\n M apps/desktop/src/state/session.ts\n?? apps/desktop/scripts/m4-ui-audit.ts\n?? apps/desktop/src/design-system/contrast.ts\n?? apps/desktop/tests/m4-accessibility-resilience.test.ts\n?? crates/nle-bridge/tests/m4_perf_bench.rs\n?? docs/RELEASE-SECURITY-ROLLBACK.md"
+    "statusPorcelain": "M tests/benchmarks/results/m4-macos-aarch64.json\n?? app.pid\n?? docs/M4-SPRINT-2A-CONTEXT.md\n?? \"docs/\\345\\267\\245\\344\\275\\234Prompt.md\""
   },
   "honestStatus": {
     "aggregateChildRss": "NOT MEASURED",
@@ -413,7 +413,7 @@
     "artifactPolicy": "benchmark media/analysis artifacts live under the fresh temp project roots; receipts and capability matrix are written under target/m4-sprint2b/perf",
     "childProcesses": "FFmpeg, ffprobe, the Apple Vision helper and the Web Scene Node/Chrome helper run as child processes and are not included in parent RSS",
     "clock": "std::time::Instant, wall clock milliseconds",
-    "projectRoot": "/var/folders/19/cs23cf1s5qq1yg7pp7jg39_80000gn/T/m4-sprint2b-perf-65441",
+    "projectRoot": "/var/folders/19/cs23cf1s5qq1yg7pp7jg39_80000gn/T/m4-sprint2b-perf-19857",
     "quantile": "nearest-rank, identical to tests/benchmarks/bench_perf.rs",
     "rss": "parent process getrusage(RUSAGE_SELF).ru_maxrss (macOS: bytes), process lifetime high-water mark; checkpoints below show when it grew; NOT an aggregate child-process peak",
     "sampleCounts": {
@@ -432,7 +432,7 @@
       "renderWebSceneCacheHit": 30
     },
     "warmup": "explicit warm-up calls per metric, excluded from samples; no outlier removal",
-    "webSceneRoot": "/var/folders/19/cs23cf1s5qq1yg7pp7jg39_80000gn/T/m4-sprint2b-perf-web-65441"
+    "webSceneRoot": "/var/folders/19/cs23cf1s5qq1yg7pp7jg39_80000gn/T/m4-sprint2b-perf-web-19857"
   },
   "metrics": {
     "commandBatch100": {
@@ -442,13 +442,13 @@
         "finalRevision": 40,
         "projectId": "11111111-1111-4111-8111-11111111112b"
       },
-      "max": 2.965583,
-      "mean": 1.7444958,
-      "min": 1.405042,
+      "max": 4.1925,
+      "mean": 2.8542750000000003,
+      "min": 2.344459,
       "outliers": "none removed; only explicit warm-up calls are excluded",
-      "p50": 1.6035000000000001,
-      "p95": 2.573834,
-      "p99": 2.965583,
+      "p50": 2.676792,
+      "p95": 3.769,
+      "p99": 4.1925,
       "quantile": "nearest-rank",
       "samples": 30,
       "unit": "ms",
@@ -467,11 +467,11 @@
         },
         "frames": 30,
         "framesPerSecondEachSample": [
-          72.79942498743246,
-          75.96403103130667,
-          53.32866013099524
+          57.81860520805905,
+          62.509588059210124,
+          66.4590865833898
         ],
-        "framesPerSecondMean": 65.71433409881112,
+        "framesPerSecondMean": 62.06057484192196,
         "parity": [
           {
             "alphaPolicy": "straight-rgba",
@@ -518,13 +518,13 @@
         ],
         "samples": 3
       },
-      "max": 562.549292,
-      "mean": 456.521403,
-      "min": 394.92375000000004,
+      "max": 518.8641250000001,
+      "mean": 483.3986806666667,
+      "min": 451.40554199999997,
       "outliers": "none removed; only explicit warm-up calls are excluded",
-      "p50": 412.091167,
-      "p95": 562.549292,
-      "p99": 562.549292,
+      "p50": 479.926375,
+      "p95": 518.8641250000001,
+      "p99": 518.8641250000001,
       "quantile": "nearest-rank",
       "samples": 3,
       "unit": "ms",
@@ -543,9 +543,9 @@
       "firstFrameHash": "sha256:7a82505e08cadede6e980198a50b7688da8ccdc9fcc5c378d8a0a7fa8eae74c8",
       "frameHashParity": true,
       "frames": 6,
-      "framesPerSecond": 5.729013595081984,
+      "framesPerSecond": 7.955086472744569,
       "lastFrameHash": "sha256:d4bcea279f953e389a45ced6c104b40b2290f8f68a472202f15a378274c59079",
-      "milliseconds": 1047.3007089999999,
+      "milliseconds": 754.234416,
       "pipeline": "preview-frame-export-shared",
       "samples": 1
     },
@@ -562,11 +562,11 @@
         },
         "frames": 30,
         "framesPerSecondEachSample": [
-          23.214463577149303,
-          26.017758695251167,
-          19.633806600787608
+          27.4488553484209,
+          26.844194291073293,
+          26.752784856108864
         ],
-        "framesPerSecondMean": 22.65100789906711,
+        "framesPerSecondMean": 27.011773754183924,
         "note": "lossy 4:2:0 delivery; never comparable to lossless FFV1 throughput as a speedup",
         "receipts": [
           {
@@ -659,23 +659,29 @@
         ],
         "samples": 3
       },
-      "max": 1527.97675,
-      "mean": 1324.444375,
-      "min": 1153.058584,
+      "max": 1121.3785839999998,
+      "mean": 1110.6268056666668,
+      "min": 1092.94175,
       "outliers": "none removed; only explicit warm-up calls are excluded",
-      "p50": 1292.297791,
-      "p95": 1527.97675,
-      "p99": 1527.97675,
+      "p50": 1117.560083,
+      "p95": 1121.3785839999998,
+      "p99": 1121.3785839999998,
       "quantile": "nearest-rank",
       "samples": 3,
       "unit": "ms",
       "warmupDiscarded": 0
     },
     "mgBake": {
-      "bakeMilliseconds": 1017.019916,
+      "bakeMilliseconds": 1090.61325,
       "cacheKey": "04311c4ea706fd4805f768b6b1ff4ef1eedbe2eeef5fe0f653da0d4cbddb6dd5",
       "codecRequested": "lossless",
-      "codecValidationStatus": null,
+      "codecValidation": {
+        "cacheEpoch": 3,
+        "codec": "ffv1",
+        "encodedSha256": "sha256:9e82150d1d0d819715be7de66f2ab35f82fdcf43470fb03c19cb34a2c7ec3ee9",
+        "method": "lossless-codec-reference",
+        "roundtrip": "covered-by-external-tools-regression"
+      },
       "definition": "nle_media::mg::bake_rgba for 30 deterministic 1920x1080 RGBA frames (FFV1 encode + raw publish); single sample",
       "dimensions": [
         1920,
@@ -769,13 +775,13 @@
             7750000
           ]
         },
-        "max": 169.179875,
-        "mean": 38.2743987,
-        "min": 0.560167,
+        "max": 132.533792,
+        "mean": 43.97020143333332,
+        "min": 0.631583,
         "outliers": "none removed; only explicit warm-up calls are excluded",
-        "p50": 39.539958999999996,
-        "p95": 61.283417,
-        "p99": 169.179875,
+        "p50": 39.089875000000006,
+        "p95": 108.32445799999999,
+        "p99": 132.533792,
         "quantile": "nearest-rank",
         "samples": 30,
         "unit": "ms",
@@ -785,19 +791,26 @@
         "cache": {
           "bytes": 132710400,
           "entries": 16,
-          "evictions": 15,
-          "hits": 40,
-          "misses": 31
+          "evictions": 19,
+          "hits": 36,
+          "misses": 35
         },
-        "decodedFrames": 206,
+        "decodedFrames": 210,
         "decoderQueueFramesPerSession": 2,
-        "decoderRestarts": 4,
+        "decoderRestarts": 5,
         "decoderSessionLimit": 2,
         "decoderSessionPeak": 2,
         "decoderSessions": 2,
         "jobProcessPeak": 1
       },
-      "firstColdSeekMs": 0.954042,
+      "firstColdSeekMs": 108.32445799999999,
+      "seekWarmupTimePointsMicros": [
+        8000000,
+        8030000,
+        8060000,
+        8090000,
+        8120000
+      ],
       "warmDecode": {
         "definition": "engine.render_frame(&footage_snapshot, 2000000) at ONE time point; footage frame served from the engine 128 MiB FrameCache (MG tracks absent, no MG cache bound)",
         "input": {
@@ -810,13 +823,13 @@
           "sourceHash": "sha256:fbfb6a28d8e143bd4184008290ccf05393a0b9f9e504a4aab48dc45df3c3214d",
           "timelineMicros": 2000000
         },
-        "max": 1.154167,
-        "mean": 0.6750653000000002,
-        "min": 0.549042,
+        "max": 0.901709,
+        "mean": 0.6468708666666666,
+        "min": 0.536292,
         "outliers": "none removed; only explicit warm-up calls are excluded",
-        "p50": 0.604875,
-        "p95": 0.983208,
-        "p99": 1.154167,
+        "p50": 0.6152500000000001,
+        "p95": 0.8556250000000001,
+        "p99": 0.901709,
         "quantile": "nearest-rank",
         "samples": 30,
         "unit": "ms",
@@ -831,13 +844,13 @@
         "probeBackend": "ffprobe",
         "processSpawnPerSample": true
       },
-      "max": 82.474292,
-      "mean": 53.982211166666666,
-      "min": 50.159167,
+      "max": 80.185833,
+      "mean": 63.2531001,
+      "min": 56.990917,
       "outliers": "none removed; only explicit warm-up calls are excluded",
-      "p50": 52.526666999999996,
-      "p95": 64.123417,
-      "p99": 82.474292,
+      "p50": 62.319667,
+      "p95": 78.253917,
+      "p99": 80.185833,
       "quantile": "nearest-rank",
       "receipt": {
         "container": "mov,mp4,m4a,3gp,3g2,mj2",
@@ -864,13 +877,13 @@
           "proxyRelativePath": ".proxies/930c71d5aca243f6ae2dc045c413be5274c9b474508c63351c68768fa422c66c.mp4",
           "sourceHash": "sha256:fbfb6a28d8e143bd4184008290ccf05393a0b9f9e504a4aab48dc45df3c3214d"
         },
-        "max": 0.639667,
-        "mean": 0.4107152333333333,
-        "min": 0.382167,
+        "max": 0.49700000000000005,
+        "mean": 0.39444996666666665,
+        "min": 0.387583,
         "outliers": "none removed; only explicit warm-up calls are excluded",
-        "p50": 0.38625,
-        "p95": 0.571083,
-        "p99": 0.639667,
+        "p50": 0.3905,
+        "p95": 0.408292,
+        "p99": 0.49700000000000005,
         "quantile": "nearest-rank",
         "samples": 30,
         "unit": "ms",
@@ -885,13 +898,13 @@
           "proxyRelativePath": ".proxies/930c71d5aca243f6ae2dc045c413be5274c9b474508c63351c68768fa422c66c.mp4",
           "sourceHash": "sha256:fbfb6a28d8e143bd4184008290ccf05393a0b9f9e504a4aab48dc45df3c3214d"
         },
-        "max": 457.24954099999997,
-        "mean": 424.30238340000005,
-        "min": 410.584541,
+        "max": 502.31758299999996,
+        "mean": 481.38877080000003,
+        "min": 433.761166,
         "outliers": "none removed; only explicit warm-up calls are excluded",
-        "p50": 416.850459,
-        "p95": 457.24954099999997,
-        "p99": 457.24954099999997,
+        "p50": 486.32604200000003,
+        "p95": 502.31758299999996,
+        "p99": 502.31758299999996,
         "quantile": "nearest-rank",
         "samples": 10,
         "unit": "ms",
@@ -917,31 +930,39 @@
           "maskCacheFilesAfterCold": 1,
           "timelineMicros": 1000000
         },
-        "max": 236.445708,
-        "mean": 236.445708,
-        "min": 236.445708,
+        "max": 428.227167,
+        "mean": 428.227167,
+        "min": 428.227167,
         "outliers": "none removed; only explicit warm-up calls are excluded",
-        "p50": 236.445708,
-        "p95": 236.445708,
-        "p99": 236.445708,
+        "p50": 428.227167,
+        "p95": 428.227167,
+        "p99": 428.227167,
         "quantile": "nearest-rank",
         "samples": 1,
         "unit": "ms",
         "warmupDiscarded": 0
       },
-      "fallbackWithoutHelper": {
-        "code": null,
-        "status": "UNEXPECTED_SUCCESS"
+      "exeRelativeBundledHelperPresent": true,
+      "fallbackEnvUnset": {
+        "frameHash": "sha256:7a82505e08cadede6e980198a50b7688da8ccdc9fcc5c378d8a0a7fa8eae74c8",
+        "status": "RESOLVED_EXE_RELATIVE_HELPER"
       },
+      "fallbackMissingHelper": {
+        "code": "SEGMENTATION_UNAVAILABLE",
+        "message": "no Apple Vision helper is bundled or configured for person segmentation",
+        "status": "SEGMENTATION_UNAVAILABLE"
+      },
+      "fallbackNote": "NLE_VISION_HELPER pointing at a missing file exercises the fail-closed SEGMENTATION_UNAVAILABLE path even though warm masks exist; unsetting the env var still resolves a helper packaged next to the executable on this host, so both probes are recorded",
       "helperFingerprint": "sha256:5cffb6878e068e0f6e9605eda43680d2f141bbfcc070cc2d23c1c4d2f71c85d6",
       "masksAfterColdSample": 1,
       "masksAfterWarmSamples": 4,
-      "masksAfterWarmup": 3,
+      "masksAfterWarmup": 4,
       "masksDir": ".analysis/masks",
+      "masksReusedForEveryWarmSample": true,
       "projectRevision": 1,
       "sampleCount": 30,
       "warm": {
-        "definition": "engine.render_frame(&hybrid_snapshot, t) over 6 time points inside 1.0..1.17 s with the person matte already published; matte.rs still runs the packaged helper per frame and re-hashes the cached mask, then bilinear scaling + alpha compositing (footage frames served from the 128 MiB frame cache after warm-up)",
+        "definition": "engine.render_frame(&hybrid_snapshot, t) over 6 time points inside 1.0..1.17 s, each warmed once first so the person matte cache entry already exists; matte.rs still runs the packaged helper per frame and re-hashes the cached mask, then bilinear scaling + alpha compositing (footage frames served from the 128 MiB frame cache after warm-up)",
         "input": {
           "cachePolicy": "matte cache hit verified per read; helper still invoked per frame (see matte.rs segment_person_mask)",
           "canvas": [
@@ -950,7 +971,7 @@
           ],
           "frameHashOfLastSample": "sha256:d4bcea279f953e389a45ced6c104b40b2290f8f68a472202f15a378274c59079",
           "maskCacheFilesAfterSamples": 4,
-          "maskCacheFilesAfterWarmup": 3,
+          "maskCacheFilesAfterWarmup": 4,
           "segmentationIdentity": {
             "algorithm": "VNGeneratePersonSegmentationRequest",
             "algorithmVersion": "1.0.0",
@@ -966,17 +987,17 @@
             1166670
           ]
         },
-        "max": 142.13370799999998,
-        "mean": 100.19566523333332,
-        "min": 95.33375,
+        "max": 141.70308300000002,
+        "mean": 110.54735839999996,
+        "min": 98.653,
         "outliers": "none removed; only explicit warm-up calls are excluded",
-        "p50": 98.770791,
-        "p95": 103.999583,
-        "p99": 142.13370799999998,
+        "p50": 109.044292,
+        "p95": 141.454958,
+        "p99": 141.70308300000002,
         "quantile": "nearest-rank",
         "samples": 30,
         "unit": "ms",
-        "warmupDiscarded": 3
+        "warmupDiscarded": 6
       }
     },
     "renderMgCacheHit": {
@@ -993,13 +1014,13 @@
         "frameCount": 30,
         "frameHashOfLastSample": "sha256:130c9f84f398f1155dac37388b5daab735b15d6fc8e38206d8376cdb2b4625a6"
       },
-      "max": 5.396708,
-      "mean": 5.139927766666665,
-      "min": 4.859333,
+      "max": 7.005541,
+      "mean": 5.7990026666666665,
+      "min": 5.075083,
       "outliers": "none removed; only explicit warm-up calls are excluded",
-      "p50": 5.117958,
-      "p95": 5.378208,
-      "p99": 5.396708,
+      "p50": 5.609083,
+      "p95": 6.97675,
+      "p99": 7.005541,
       "quantile": "nearest-rank",
       "samples": 30,
       "unit": "ms",
@@ -1064,7 +1085,7 @@
         "codecValidation": {
           "cacheEpoch": 3,
           "codec": "ffv1",
-          "encodedSha256": "sha256:b52b492ae3e7b7cd66018e3a7001847ea97b6d46eef2da821147484651aa11b4",
+          "encodedSha256": "sha256:2a2a3664b2f462f9260bef1758147ba6f2f63b21996a9486189a1e84c06c104e",
           "method": "lossless-codec-reference",
           "roundtrip": "covered-by-external-tools-regression"
         },
@@ -1176,20 +1197,20 @@
             66667
           ]
         },
-        "max": 6.340916,
-        "mean": 5.306590366666666,
-        "min": 4.847792,
+        "max": 6.981958,
+        "mean": 5.7048902,
+        "min": 5.2172909999999995,
         "outliers": "none removed; only explicit warm-up calls are excluded",
-        "p50": 5.1605,
-        "p95": 6.259875,
-        "p99": 6.340916,
+        "p50": 5.544708,
+        "p95": 6.773625,
+        "p99": 6.981958,
         "quantile": "nearest-rank",
         "samples": 30,
         "unit": "ms",
         "warmupDiscarded": 5
       },
-      "sandboxRenderFramesPerSecond": 1.477147633178977,
-      "sandboxRenderSeconds": 2.030941209,
+      "sandboxRenderFramesPerSecond": 1.9957632726485166,
+      "sandboxRenderSeconds": 1.503184291,
       "sourceHash": "sha256:e97feef47e5099ab2dba529040f94fc07b9c8c91bb129135f926d5d564bdfaad",
       "status": "PASS"
     }
@@ -1200,55 +1221,55 @@
   "resources": {
     "checkpoints": [
       {
-        "parentPeakRssBytes": 24805376,
+        "parentPeakRssBytes": 28082176,
         "stage": "capabilities"
       },
       {
-        "parentPeakRssBytes": 25296896,
+        "parentPeakRssBytes": 28295168,
         "stage": "probe"
       },
       {
-        "parentPeakRssBytes": 25362432,
+        "parentPeakRssBytes": 28327936,
         "stage": "proxy"
       },
       {
-        "parentPeakRssBytes": 341213184,
+        "parentPeakRssBytes": 327991296,
         "stage": "playback"
       },
       {
-        "parentPeakRssBytes": 344653824,
+        "parentPeakRssBytes": 339181568,
         "stage": "command-batch"
       },
       {
-        "parentPeakRssBytes": 344653824,
+        "parentPeakRssBytes": 347553792,
         "stage": "mg-cache-hit"
       },
       {
-        "parentPeakRssBytes": 456949760,
+        "parentPeakRssBytes": 416595968,
         "stage": "hybrid-behind-subject"
       },
       {
-        "parentPeakRssBytes": 456949760,
+        "parentPeakRssBytes": 418217984,
         "stage": "web-scene"
       },
       {
-        "parentPeakRssBytes": 456949760,
+        "parentPeakRssBytes": 647708672,
         "stage": "export-ffv1"
       },
       {
-        "parentPeakRssBytes": 456949760,
+        "parentPeakRssBytes": 647708672,
         "stage": "export-h264"
       },
       {
-        "parentPeakRssBytes": 456949760,
+        "parentPeakRssBytes": 647708672,
         "stage": "export-hybrid"
       },
       {
-        "parentPeakRssBytes": 544129024,
+        "parentPeakRssBytes": 778502144,
         "stage": "c05-compare"
       },
       {
-        "parentPeakRssBytes": 544129024,
+        "parentPeakRssBytes": 778502144,
         "stage": "final"
       }
     ],
@@ -1256,20 +1277,21 @@
       "cache": {
         "bytes": 132710400,
         "entries": 16,
-        "evictions": 21,
+        "evictions": 25,
         "hits": 75,
-        "misses": 37
+        "misses": 41
       },
-      "decodedFrames": 212,
+      "decodedFrames": 216,
       "decoderQueueFramesPerSession": 2,
-      "decoderRestarts": 5,
+      "decoderRestarts": 6,
       "decoderSessionLimit": 2,
       "decoderSessionPeak": 2,
       "decoderSessions": 2,
       "jobProcessPeak": 1
     },
-    "parentPeakRssBytes": 544129024,
-    "parentPeakRssMiB": 518.921875,
+    "parentPeakRssBytes": 778502144,
+    "parentPeakRssMiB": 742.4375,
+    "rssDrivers": "the bounded 128 MiB engine FrameCache (~132 MiB resident after 16 cached 1080p frames) and, at the final checkpoints, a decoded RGBA buffer captured for full-sequence FFV1 hash parity (30 x 8.29 MiB); these are measurement artefacts of the benchmark, not steady-state render cost",
     "scope": "parent process only (nle_bridge test binary); ru_maxrss is the lifetime high-water mark in bytes on macOS; child processes (FFmpeg/ffprobe/Vision helper/Node+Chrome) are excluded; no FD sampling and no soak"
   }
 }

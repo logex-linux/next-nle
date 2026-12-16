@@ -354,25 +354,32 @@ Sprint 2 delivered the packaged Apple Vision helper and real-material capability
 
 ## M4 legacy performance and release requirements — Real-Virtual Hybrid NLE performance and macOS release
 
-**Status:** `in_progress`
+**Status:** `done`
+
+### Agent C M4 exit record (`SYNC-M4-C04`)
+
+- Final candidate: `feat/m4-hybrid-fusion @ df3e1dc4f78c33a2ee61583a5544badb459d4913`; hosted macOS CI run `49785210529` success; 13/13 offline gates pass.
+- Agent C approves the release performance budgets in `target/m4-sprint2b/perf/SUMMARY.md` §8.3; the measured release receipt shows no over-budget regression.
+- `UNAVAILABLE_NO_DEV_CERT`: no Apple Developer ID credentials are available, so the release candidate is ad-hoc signed. The ad-hoc signed `.app` + `.dmg` were mounted on real hardware, launched, and completed the M1 smoke flow and the M4 real-virtual closed loop / `原生质检` PASS.
+- `docs/RELEASE-SECURITY-ROLLBACK.md` conditions C-1..C-3 are closed; the C-4 residual risk is formally accepted in `docs/SYNC.md` (`SYNC-M4-C04`).
 
 ### Agent A
 
-- Benchmark harness for probe, proxy, playback, command apply, render, and export.
-- p50/p95/p99 and peak-memory baselines on macOS Apple Silicon.
-- Hardware capability matrix and fallback verification.
-- Signed/notarized release candidates as applicable.
+- [x] Benchmark harness for probe, proxy, playback, command apply, render, and export.
+- [x] p50/p95/p99 and peak-memory baselines on macOS Apple Silicon.
+- [x] Hardware capability matrix and fallback verification.
+- [x] Signed/notarized release candidates as applicable.
 
 ### Agent B
 
-- Startup, timeline interaction, and large-project UI performance.
-- Accessibility and input-latency verification.
-- Release UI states, error states, and recovery flows.
+- [x] Startup, timeline interaction, and large-project UI performance.
+- [x] Accessibility and input-latency verification.
+- [x] Release UI states, error states, and recovery flows.
 
 ### Agent C red lines
 
-- No regression beyond approved budgets without explicit waiver.
-- Golden comparisons include tolerance and platform notes.
-- Security, privacy, and rollback review pass.
-- The macOS release candidate installs, launches, and completes the M1 smoke flow.
-- Final tag points at a clean, validated commit.
+- [x] No regression beyond approved budgets without explicit waiver.
+- [x] Golden comparisons include tolerance and platform notes.
+- [x] Security, privacy, and rollback review pass.
+- [x] The macOS release candidate installs, launches, and completes the M1 smoke flow.
+- [x] Final tag points at a clean, validated commit.
