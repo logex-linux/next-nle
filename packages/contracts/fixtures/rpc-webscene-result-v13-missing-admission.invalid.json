@@ -1,0 +1,117 @@
+{
+  "clipId": "55555555-5555-4555-8555-555555555551",
+  "canvasId": "22222222-2222-4222-8222-222222222222",
+  "revision": 2,
+  "scene": {
+    "path": "scenes/hybrid-callout.html",
+    "sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "contextHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "overridesHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "locator": ".web-scene/deadbeef/frames.rgba",
+  "sourceHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "frameCount": 2,
+  "frameHashes": [
+    "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  ],
+  "key": {
+    "shotId": "web-scene",
+    "sourceHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "props": {
+      "headline": "Hybrid"
+    },
+    "seed": 7,
+    "viewport": {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "aspectRatio": "16:9",
+      "width": 1920,
+      "height": 1080,
+      "safeArea": {
+        "top": 0.05,
+        "right": 0.05,
+        "bottom": 0.05,
+        "left": 0.05
+      }
+    },
+    "handoffIn": {
+      "focusX": 0.5,
+      "focusY": 0.5,
+      "momentum": 0.5
+    },
+    "handoffOut": {
+      "focusX": 0.5,
+      "focusY": 0.5,
+      "momentum": 0.5
+    },
+    "codec": "ffv1",
+    "fps": {
+      "numerator": 30000,
+      "denominator": 1001
+    },
+    "durationMicros": "4000000",
+    "overrides": [
+      {
+        "target": "scene",
+        "key": "callout-title",
+        "property": "text",
+        "value": "REAL × VIRTUAL"
+      },
+      {
+        "target": "scene",
+        "key": "callout-card",
+        "property": "opacity",
+        "value": 0.92
+      },
+      {
+        "target": "scene",
+        "key": "callout-card",
+        "property": "visible",
+        "value": true
+      }
+    ],
+    "webScene": {
+      "path": "scenes/hybrid-callout.html",
+      "sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "contextHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "overridesHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  },
+  "admission": {
+    "status": "pass",
+    "algorithm": "web-scene-admission-v1",
+    "sampledTimesMicros": [
+      "0",
+      "1666666"
+    ],
+    "orderA": [
+      0,
+      1
+    ],
+    "orderB": [
+      1,
+      0
+    ],
+    "samples": [
+      {
+        "timeMicros": "0",
+        "frameIndex": 0,
+        "sha256A": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "sha256B": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "equal": true
+      },
+      {
+        "timeMicros": "1666666",
+        "frameIndex": 1,
+        "sha256A": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "sha256B": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "equal": true
+      }
+    ],
+    "forbiddenApis": [],
+    "blockedRequests": [],
+    "consoleErrors": [],
+    "fontErrors": [],
+    "textOverflows": []
+  }
+}

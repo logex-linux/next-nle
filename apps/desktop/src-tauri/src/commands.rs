@@ -1,5 +1,5 @@
 use crate::backend::{self, ManagedBackend, NativeError, Result, Session};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tauri::ipc::{InvokeBody, Request};
@@ -70,6 +70,84 @@ pub struct IngestInput {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DispatchInput {
     command: Value,
+}
+/// Exact v1.3 `motion.webscene.render` input. Unknown keys are rejected here
+/// before any bridge work, and the optional keys keep the frozen absence
+/// semantics instead of accepting an explicit `null`.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WebSceneRenderInput {
+    clip_id: String,
+    canvas_id: String,
+    expected_revision: u64,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    variant_id: Option<String>,
+}
+/// Exact v1.3 `media.cache.ingest` input. The legacy `media_cache_ingest`
+/// envelope stays frozen; only this additive lane may carry `admissionId`.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IngestV13Input {
+    clip_id: String,
+    key: Value,
+    locator: String,
+    expected_revision: u64,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    variant_id: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    video: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    admission_id: Option<String>,
+}
+/// Exact v1.3 `motion.composite.compile` input. The bridge compiles the recipe
+/// into one atomic `EditorCommand`; this native lane never applies it.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompositeCompileInput {
+    command_id: String,
+    expected_revision: u64,
+    recipe: Value,
+}
+/// Native-only session envelope for the additive v1.3 wrappers.
+///
+/// It carries exactly `{ input, expectedSessionId }`: no implicit version, no
+/// snapshot selector and no extra keys. `deny_unknown_fields` keeps a typo or a
+/// smuggled `contractVersion` from being silently ignored.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SessionEnvelope<T> {
+    pub(crate) input: T,
+    pub(crate) expected_session_id: String,
+}
+/// Parse one strict v1.3 native envelope and reject an empty session id.
+pub(crate) fn session_envelope<T: serde::de::DeserializeOwned>(
+    body: Value,
+) -> Result<SessionEnvelope<T>> {
+    let envelope: SessionEnvelope<T> = parse_input(body)?;
+    if envelope.expected_session_id.is_empty() {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            "expectedSessionId is required",
+            "/expectedSessionId",
+        ));
+    }
+    Ok(envelope)
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -474,10 +552,67 @@ pub async fn dispatch_v12(
     app: AppHandle,
 ) -> Result<Value> {
     let envelope = backend::perception_envelope(&invoke_body(&request)?)?;
+    if envelope.contract_version != backend::PERCEPTION_CONTRACT_VERSION {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            "perception commands require contractVersion 1.2.0",
+            "/contractVersion",
+        ));
+    }
     let backend = state.inner().clone();
     blocking(move || {
         backend.with_active_session(&envelope.session_id, |session| {
             dispatch_v12_response(session, envelope.input, |session, result| {
+                revision(&app, session, result, "dispatch")
+            })
+        })
+    })
+    .await
+}
+
+/// Window-free core of `dispatch_v13`: exactly one versioned `core.command.apply`
+/// on the explicit `1.3.0` surface. The command shape is the same `EditorCommand`
+/// accepted by the v1.2 lane, so old bodies keep their semantics while v1.3-only
+/// bodies become reachable only through this wrapper.
+pub(crate) fn dispatch_v13_response(
+    session: &Session,
+    input: Value,
+    emit: impl FnOnce(&Session, &Value) -> bool,
+) -> Result<Value> {
+    let input: DispatchInput = serde_json::from_value(input)
+        .map_err(|error| NativeError::new("VALIDATION_FAILED", error.to_string(), "/input"))?;
+    let result = backend::rpc_versioned(
+        &session.service,
+        "core.command.apply",
+        json!({"command": input.command}),
+        backend::V13_CONTRACT_VERSION,
+    )?;
+    let emitted = emit(session, &result);
+    Ok(json!({"commandResult":result,"revisionEventEmitted":emitted}))
+}
+
+/// `dispatch_v13` — the session-confined mutation lane for `EditorCommand`
+/// bodies on the v1.3 surface. It uses the same perception envelope as
+/// `dispatch_v12` but only an explicit `contractVersion: "1.3.0"` reaches it;
+/// the legacy `dispatch` and `dispatch_v12` stay frozen on their own surfaces.
+#[tauri::command]
+pub async fn dispatch_v13(
+    request: Request<'_>,
+    state: State<'_, ManagedBackend>,
+    app: AppHandle,
+) -> Result<Value> {
+    let envelope = backend::perception_envelope(&invoke_body(&request)?)?;
+    if envelope.contract_version != backend::V13_CONTRACT_VERSION {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            "dispatch_v13 requires contractVersion 1.3.0",
+            "/contractVersion",
+        ));
+    }
+    let backend = state.inner().clone();
+    blocking(move || {
+        backend.with_active_session(&envelope.session_id, |session| {
+            dispatch_v13_response(session, envelope.input, |session, result| {
                 revision(&app, session, result, "dispatch")
             })
         })
@@ -860,30 +995,54 @@ pub async fn capture_motion_window(
     let input: nle_media::capture::CaptureOptions = parse_input(input)?;
     let backend = state.inner().clone();
     blocking(move || {
-        backend.with_session(|session| {
-            if let Some(token) = snapshot_token {
-                // Pinned path: autoMg windows come from the pinned layers only.
-                let pinned = session.resolve_pin(&token)?;
-                Session::check_selectors(
-                    &pinned,
-                    input.expected_revision,
-                    input.canvas_id.as_deref(),
-                    input.variant_id.as_deref(),
-                )?;
-                let engine = session.service.engine()?;
-                let mut result = engine.capture_window(&pinned.snapshot, &input)?;
-                result["snapshotHash"] = pinned.meta.snapshot_hash.clone().into();
-                result["snapshotToken"] = token.into();
-                return Ok(result);
-            }
-            backend::rpc(
-                &session.service,
-                "motion.preview.window",
-                serde_json::to_value(input)?,
-            )
-        })
+        backend
+            .with_session(|session| capture_motion_window_response(session, snapshot_token, input))
     })
     .await
+}
+
+/// Capture a motion window. The pinned path stays identical to the M3 surface;
+/// an unpinned waveform request is the only thing that selects the additive
+/// v1.3 `motion.preview.window` surface. Default captures keep the legacy RPC
+/// (and therefore the frozen 1.1 request shape).
+pub(crate) fn capture_motion_window_response(
+    session: &Session,
+    snapshot_token: Option<String>,
+    input: nle_media::capture::CaptureOptions,
+) -> Result<Value> {
+    if let Some(token) = snapshot_token {
+        // Pinned path: autoMg windows come from the pinned layers only.
+        let pinned = session.resolve_pin(&token)?;
+        Session::check_selectors(
+            &pinned,
+            input.expected_revision,
+            input.canvas_id.as_deref(),
+            input.variant_id.as_deref(),
+        )?;
+        let engine = session.service.engine()?;
+        let mut result = engine.capture_window(&pinned.snapshot, &input)?;
+        result["snapshotHash"] = pinned.meta.snapshot_hash.clone().into();
+        result["snapshotToken"] = token.into();
+        return Ok(result);
+    }
+    let params = serde_json::to_value(input)?;
+    if capture_uses_v13(&params) {
+        backend::rpc_versioned(
+            &session.service,
+            "motion.preview.window",
+            params,
+            backend::V13_CONTRACT_VERSION,
+        )
+    } else {
+        backend::rpc(&session.service, "motion.preview.window", params)
+    }
+}
+
+/// The waveform opt-in is the only default-off capture feature added by v1.3.
+/// `CaptureOptions` omits `waveform:false`, so the serialized request keeps the
+/// legacy shape unless the caller explicitly asked for the strip.
+pub(crate) fn capture_uses_v13(params: &Value) -> bool {
+    params.get("waveform").and_then(Value::as_bool) == Some(true)
 }
 #[tauri::command]
 pub async fn quality_audit(
@@ -920,11 +1079,16 @@ pub(crate) fn audit_response(
     input: nle_media::quality::QualityOptions,
 ) -> Result<Value> {
     let Some(token) = snapshot_token else {
-        return backend::rpc(
-            &session.service,
-            "motion.audit.run",
-            serde_json::to_value(input)?,
-        );
+        let params = serde_json::to_value(input)?;
+        if quality_uses_v13(&params) {
+            return backend::rpc_versioned(
+                &session.service,
+                "motion.audit.run",
+                params,
+                backend::V13_CONTRACT_VERSION,
+            );
+        }
+        return backend::rpc(&session.service, "motion.audit.run", params);
     };
     // Pinned path: audit the admitted snapshot.
     let pinned = session.resolve_pin(&token)?;
@@ -984,6 +1148,17 @@ pub(crate) fn audit_response(
         }
     }
     Ok(result)
+}
+
+/// A waveform requested inside `QualityOptions.capture` selects the additive
+/// v1.3 audit surface; the pinned path is unaffected because the engine already
+/// accepts the option.
+pub(crate) fn quality_uses_v13(params: &Value) -> bool {
+    params
+        .get("capture")
+        .and_then(|capture| capture.get("waveform"))
+        .and_then(Value::as_bool)
+        == Some(true)
 }
 
 pub(crate) fn proxy_response(
@@ -1077,6 +1252,111 @@ fn invoke_body(request: &Request<'_>) -> Result<Value> {
     }
 }
 
+/// Window-free core of `motion_webscene_render`.
+///
+/// The revision is checked against the live editor before the bridge renders
+/// any frame, and the bridge is the only authority that issues the admission
+/// receipt. No revision event is emitted: rendering is read-only.
+pub(crate) fn webscene_render_response(
+    session: &Session,
+    input: WebSceneRenderInput,
+) -> Result<Value> {
+    session.check_revision(input.expected_revision)?;
+    backend::rpc_versioned(
+        &session.service,
+        "motion.webscene.render",
+        serde_json::to_value(input)?,
+        backend::V13_CONTRACT_VERSION,
+    )
+}
+
+/// `motion_webscene_render` — render one Web Scene clip under the offline
+/// sandbox and return the bridge's admission receipt. The native envelope is
+/// strictly `{ input, expectedSessionId }`.
+#[tauri::command]
+pub async fn motion_webscene_render(
+    request: Request<'_>,
+    state: State<'_, ManagedBackend>,
+) -> Result<Value> {
+    let envelope = session_envelope::<WebSceneRenderInput>(invoke_body(&request)?)?;
+    let backend = state.inner().clone();
+    blocking(move || {
+        backend.with_active_session(&envelope.expected_session_id, |session| {
+            webscene_render_response(session, envelope.input)
+        })
+    })
+    .await
+}
+
+/// Window-free core of `media_cache_ingest_v13`.
+///
+/// The additive `admissionId` is forwarded verbatim; the bridge re-verifies it
+/// against the service, project, revision, clip and frame hashes before it
+/// consumes the one-time receipt. The legacy ingest lane stays frozen.
+pub(crate) fn media_cache_ingest_v13_response(
+    session: &Session,
+    input: IngestV13Input,
+) -> Result<Value> {
+    session.check_revision(input.expected_revision)?;
+    let params = serde_json::to_value(input)?;
+    backend::rpc_versioned(
+        &session.service,
+        "media.cache.ingest",
+        params,
+        backend::V13_CONTRACT_VERSION,
+    )
+}
+
+/// `media_cache_ingest_v13` — the additive v1.3 ingest lane for Web Scene
+/// clips. Its strict envelope is `{ input, expectedSessionId }` and the old
+/// `media_cache_ingest` command is untouched.
+#[tauri::command]
+pub async fn media_cache_ingest_v13(
+    request: Request<'_>,
+    state: State<'_, ManagedBackend>,
+) -> Result<Value> {
+    let envelope = session_envelope::<IngestV13Input>(invoke_body(&request)?)?;
+    let backend = state.inner().clone();
+    blocking(move || {
+        backend.with_active_session(&envelope.expected_session_id, |session| {
+            media_cache_ingest_v13_response(session, envelope.input)
+        })
+    })
+    .await
+}
+
+/// Window-free core of `motion_composite_compile`. Compiling only returns the
+/// atomic `EditorCommand`; it never applies it or emits a revision event.
+pub(crate) fn composite_compile_response(
+    session: &Session,
+    input: CompositeCompileInput,
+) -> Result<Value> {
+    backend::rpc_versioned(
+        &session.service,
+        "motion.composite.compile",
+        serde_json::to_value(input)?,
+        backend::V13_CONTRACT_VERSION,
+    )
+}
+
+/// `motion_composite_compile` — compile a v1.3 composite recipe (including
+/// `hybrid_aroll_package`) into one atomic `EditorCommand`. The strict native
+/// envelope is `{ input, expectedSessionId }` and no revision event is emitted.
+#[tauri::command]
+pub async fn motion_composite_compile(
+    request: Request<'_>,
+    state: State<'_, ManagedBackend>,
+) -> Result<Value> {
+    let envelope = session_envelope::<CompositeCompileInput>(invoke_body(&request)?)?;
+    let backend = state.inner().clone();
+    blocking(move || {
+        backend.with_active_session(&envelope.expected_session_id, |session| {
+            composite_compile_response(session, envelope.input)
+        })
+    })
+    .await
+}
+
 /// Apply one admitted-run record through the bridge's admitted-run lane, then
 /// answer from the real native snapshot.
 ///
@@ -1095,6 +1375,20 @@ pub(crate) fn runs_record_response(
     })
 }
 
+/// Versioned sibling of [`runs_record_response`]. The envelope's parsed version
+/// selects the RPC surface; the admitted-run receipt is still resolved by the
+/// bridge against this activation, never by this layer.
+pub(crate) fn runs_record_response_versioned(
+    session: &Session,
+    app: &AppHandle,
+    input: Value,
+    contract_version: &str,
+) -> Result<Value> {
+    record_admitted_run_response_versioned(session, input, contract_version, |session, result| {
+        revision(app, session, result, "perception.runs.record")
+    })
+}
+
 /// The window-free core of `perception_runs_record`.
 ///
 /// `emit` only publishes the revision event; command admission, the single
@@ -1105,12 +1399,37 @@ pub(crate) fn record_admitted_run_response(
     input: Value,
     emit: impl FnOnce(&Session, &Value) -> bool,
 ) -> Result<Value> {
+    record_admitted_run_response_versioned(
+        session,
+        input,
+        backend::PERCEPTION_CONTRACT_VERSION,
+        emit,
+    )
+}
+
+pub(crate) fn record_admitted_run_response_versioned(
+    session: &Session,
+    input: Value,
+    contract_version: &str,
+    emit: impl FnOnce(&Session, &Value) -> bool,
+) -> Result<Value> {
     let command = backend::runs_record_command(&input)?;
-    // The bounded admitted-run lane is the only writer: it runs the command on the
-    // explicit 1.2.0 surface, resolves the handle against this activation and
-    // materializes the server's own run bytes through exactly one `EditorCommand`.
-    // The legacy `core.command.apply` surface never accepts a v1.2 body.
-    let result = session.service.record_admitted_run(command)?;
+    // The bounded admitted-run lane is the only writer: it resolves the handle
+    // against this activation and materializes the server's own run bytes
+    // through exactly one `EditorCommand`. The legacy `core.command.apply`
+    // surface never accepts a versioned run body. The frozen v1.2 path keeps
+    // the service helper; an explicit v1.3 envelope uses the same guarded
+    // command through the v1.3 RPC surface.
+    let result = if contract_version == backend::PERCEPTION_CONTRACT_VERSION {
+        session.service.record_admitted_run(command)?
+    } else {
+        backend::rpc_versioned(
+            &session.service,
+            "core.command.apply",
+            json!({"command": command}),
+            contract_version,
+        )?
+    };
     let emitted = emit(session, &result);
     let snapshot = session.service.project_snapshot(None)?;
     Ok(json!({
@@ -1124,6 +1443,10 @@ pub(crate) fn record_admitted_run_response(
 }
 
 /// Shared session-confined read-only perception dispatch.
+///
+/// The four-argument helper keeps the frozen `1.2.0` surface for existing
+/// callers; `perception_read_response_versioned` passes the version parsed from
+/// the invoke envelope through to the RPC layer.
 pub(crate) fn perception_read_response(
     backend: &ManagedBackend,
     session_id: String,
@@ -1133,6 +1456,34 @@ pub(crate) fn perception_read_response(
     backend.with_active_session(&session_id, |session| {
         backend::perception_read(session, method, input)
     })
+}
+
+pub(crate) fn perception_read_response_versioned(
+    backend: &ManagedBackend,
+    session_id: String,
+    method: &'static str,
+    input: Value,
+    contract_version: &str,
+) -> Result<Value> {
+    backend.with_active_session(&session_id, |session| {
+        backend::perception_read_versioned(session, method, input, contract_version)
+    })
+}
+
+/// Select the frozen v1.2 helper for a v1.2 envelope and the versioned helper
+/// for a v1.3 envelope. The old path is kept byte-for-byte identical.
+pub(crate) fn perception_read_response_on(
+    backend: &ManagedBackend,
+    session_id: String,
+    method: &'static str,
+    input: Value,
+    contract_version: &str,
+) -> Result<Value> {
+    if contract_version == backend::PERCEPTION_CONTRACT_VERSION {
+        perception_read_response(backend, session_id, method, input)
+    } else {
+        perception_read_response_versioned(backend, session_id, method, input, contract_version)
+    }
 }
 
 /// `perception.capabilities.get` — read-only capability matrix on the `1.2.0`
@@ -1145,11 +1496,12 @@ pub async fn perception_capabilities_get(
     let envelope = backend::perception_envelope(&invoke_body(&request)?)?;
     let backend = state.inner().clone();
     blocking(move || {
-        perception_read_response(
+        perception_read_response_on(
             &backend,
             envelope.session_id,
             "perception.capabilities.get",
             envelope.input,
+            &envelope.contract_version,
         )
     })
     .await
@@ -1165,11 +1517,12 @@ pub async fn perception_runs_analyze(
     let envelope = backend::perception_envelope(&invoke_body(&request)?)?;
     let backend = state.inner().clone();
     blocking(move || {
-        perception_read_response(
+        perception_read_response_on(
             &backend,
             envelope.session_id,
             "perception.runs.analyze",
             envelope.input,
+            &envelope.contract_version,
         )
     })
     .await
@@ -1184,11 +1537,12 @@ pub async fn perception_cues_suggest(
     let envelope = backend::perception_envelope(&invoke_body(&request)?)?;
     let backend = state.inner().clone();
     blocking(move || {
-        perception_read_response(
+        perception_read_response_on(
             &backend,
             envelope.session_id,
             "perception.cues.suggest",
             envelope.input,
+            &envelope.contract_version,
         )
     })
     .await
@@ -1207,11 +1561,12 @@ pub async fn perception_variants_evaluate_matrix(
     let envelope = backend::perception_envelope(&invoke_body(&request)?)?;
     let backend = state.inner().clone();
     blocking(move || {
-        perception_read_response(
+        perception_read_response_on(
             &backend,
             envelope.session_id,
             "perception.variants.evaluate_matrix",
             envelope.input,
+            &envelope.contract_version,
         )
     })
     .await
@@ -1229,7 +1584,16 @@ pub async fn perception_runs_record(
     let backend = state.inner().clone();
     blocking(move || {
         backend.with_active_session(&envelope.session_id, |session| {
-            runs_record_response(session, &app, envelope.input)
+            if envelope.contract_version == backend::PERCEPTION_CONTRACT_VERSION {
+                runs_record_response(session, &app, envelope.input)
+            } else {
+                runs_record_response_versioned(
+                    session,
+                    &app,
+                    envelope.input,
+                    &envelope.contract_version,
+                )
+            }
         })
     })
     .await

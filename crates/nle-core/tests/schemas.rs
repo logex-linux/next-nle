@@ -166,6 +166,7 @@ fn every_approved_schema_fixture_is_checked() {
     let mut v1 = 0;
     let mut v11 = 0;
     let mut v12 = 0;
+    let mut v13 = 0;
     let mut rejected_by_schema = 0;
     let mut rejected_by_typed_bounds = 0;
     for item in std::fs::read_dir(root).unwrap() {
@@ -185,7 +186,9 @@ fn every_approved_schema_fixture_is_checked() {
             "{name}: schema_ok={schema_ok} typed_bounds_ok={typed_ok}"
         );
         if valid {
-            if name.contains("-v12") {
+            if name.contains("-v13") {
+                v13 += 1;
+            } else if name.contains("-v12") {
                 v12 += 1;
             } else if name.contains("-v11.") {
                 v11 += 1;
@@ -204,6 +207,7 @@ fn every_approved_schema_fixture_is_checked() {
     assert_eq!(v1, 9, "nine v1 positives");
     assert_eq!(v11, 3, "three C-approved v1.1 positives");
     assert!(v12 >= 12, "v1.2 positives: {v12}");
+    assert!(v13 >= 5, "v1.3 positives: {v13}");
     assert!(
         rejected_by_schema >= 27,
         "schema-rejected fixtures: {rejected_by_schema}"

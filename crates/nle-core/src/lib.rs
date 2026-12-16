@@ -17,7 +17,7 @@ pub use editor::{Editor, Event, Snapshot};
 pub use truth::cue_suggestion_hash;
 /// Highest project contract version this kernel writes. Legacy negotiation responses are a
 /// bridge concern and are not derived from this constant.
-pub const CONTRACT_VERSION: &str = "1.2.0";
+pub const CONTRACT_VERSION: &str = "1.3.0";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EditError {

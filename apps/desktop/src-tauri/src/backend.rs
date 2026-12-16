@@ -311,7 +311,7 @@ impl ManagedBackend {
                 ))
             }
         };
-        let result = rpc(&service, "core.project.open", params)?;
+        let result = rpc_versioned(&service, "core.project.open", params, V13_CONTRACT_VERSION)?;
         let project = service.project_snapshot(None)?;
         let revision = project["revision"].as_u64().unwrap();
         let project_id = project["id"].as_str().unwrap().to_owned();
@@ -570,20 +570,30 @@ impl Session {
 /// The version is always explicit: a missing or older selection never silently
 /// reaches a newer method, so the wrapper refuses to infer it.
 pub(crate) const PERCEPTION_CONTRACT_VERSION: &str = "1.2.0";
+/// The additive v1.3 surface. Only an exactly matching envelope may reach the
+/// v1.3 wrappers; the legacy perception lane keeps `PERCEPTION_CONTRACT_VERSION`.
+pub(crate) const V13_CONTRACT_VERSION: &str = "1.3.0";
 
 /// The exact perception native envelope accepted from the renderer:
-/// `{ input, expectedSessionId, contractVersion: "1.2.0" }`. There is no
-/// optional/snapshot key and no default version.
+/// `{ input, expectedSessionId, contractVersion: "1.2.0" | "1.3.0" }`. There
+/// is no optional/snapshot key and no default version. The parsed version is
+/// carried to the RPC layer so an explicit v1.3 envelope reaches the v1.3
+/// surface while a v1.2 envelope keeps the frozen v1.2 behavior.
 pub(crate) struct PerceptionEnvelope {
     pub input: Value,
     pub session_id: String,
+    pub contract_version: String,
+}
+
+fn supported_perception_version(version: &str) -> bool {
+    matches!(version, PERCEPTION_CONTRACT_VERSION | V13_CONTRACT_VERSION)
 }
 
 /// Parse and strictly validate a perception invoke envelope.
 ///
 /// Missing, wrong-typed or extra keys fail with `VALIDATION_FAILED` rather than
-/// being coerced; `contractVersion` must be explicitly `1.2.0`, so a legacy
-/// caller can never be treated as a v1.2 surface by default.
+/// being coerced; `contractVersion` must be explicitly `1.2.0` or `1.3.0`, so a
+/// legacy caller can never be treated as a versioned surface by default.
 pub(crate) fn perception_envelope(body: &Value) -> Result<PerceptionEnvelope> {
     if serde_json::to_vec(body)
         .map(|bytes| bytes.len() > nle_bridge::MAX_RPC_BYTES)
@@ -634,12 +644,12 @@ pub(crate) fn perception_envelope(body: &Value) -> Result<PerceptionEnvelope> {
             ))
         }
     };
-    match body.get("contractVersion") {
-        Some(Value::String(version)) if version == PERCEPTION_CONTRACT_VERSION => {}
+    let contract_version = match body.get("contractVersion") {
+        Some(Value::String(version)) if supported_perception_version(version) => version.clone(),
         Some(Value::String(_)) => {
             return Err(NativeError::new(
                 "VALIDATION_FAILED",
-                "perception commands require contractVersion 1.2.0",
+                "perception commands require contractVersion 1.2.0 or 1.3.0",
                 "/contractVersion",
             ))
         }
@@ -650,10 +660,11 @@ pub(crate) fn perception_envelope(body: &Value) -> Result<PerceptionEnvelope> {
                 "/contractVersion",
             ))
         }
-    }
+    };
     Ok(PerceptionEnvelope {
         input: input.clone(),
         session_id,
+        contract_version,
     })
 }
 
@@ -750,6 +761,18 @@ pub(crate) fn runs_record_command(input: &Value) -> Result<Value> {
 /// here so a malformed request never reaches the bridge and always reports
 /// `VALIDATION_FAILED` rather than a transport-level error.
 pub(crate) fn perception_read(session: &Session, method: &str, input: Value) -> Result<Value> {
+    perception_read_versioned(session, method, input, PERCEPTION_CONTRACT_VERSION)
+}
+
+/// Versioned sibling of [`perception_read`]. The envelope's parsed version is
+/// passed through here, so a v1.3 caller reaches `1.3.0` while the old
+/// four-argument helper above still forwards on the frozen `1.2.0` surface.
+pub(crate) fn perception_read_versioned(
+    session: &Session,
+    method: &str,
+    input: Value,
+    contract_version: &str,
+) -> Result<Value> {
     let definition = match method {
         "perception.capabilities.get" => "PerceptionCapabilitiesParams",
         "perception.runs.analyze" => "PerceptionRunsAnalyzeParams",
@@ -764,7 +787,7 @@ pub(crate) fn perception_read(session: &Session, method: &str, input: Value) -> 
         }
     };
     nle_core::schema::contract(nle_core::schema::Contract::Rpc).definition(definition, &input)?;
-    rpc_versioned(&session.service, method, input, PERCEPTION_CONTRACT_VERSION)
+    rpc_versioned(&session.service, method, input, contract_version)
 }
 
 pub fn rpc(service: &Service, method: &str, params: Value) -> Result<Value> {

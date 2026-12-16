@@ -293,13 +293,21 @@ describe('v1.2 contract fixtures', () => {
     };
 
     assert.equal(catalogV12.schemaVersion, '1.2.0');
-    assert.equal(rpcMethodEnum.length, 26);
-    assert.equal(catalogV12.tiers.full.length, rpcMethodEnum.length);
+    assert.equal(rpcMethodEnum.length, 27);
+    assert.equal(catalogV12.tiers.full.length, 26);
+    assert.equal(catalogV12.tiers.full.includes('motion.webscene.render'), false);
+    const catalogV13 = readFixture('rpc-catalog-v13.valid.json') as {
+      schemaVersion: string;
+      tiers: { full: string[] };
+    };
+    assert.equal(catalogV13.schemaVersion, '1.3.0');
+    assert.equal(catalogV13.tiers.full.length, rpcMethodEnum.length);
+    assert.ok(catalogV13.tiers.full.includes('motion.webscene.render'));
     for (const method of rpcMethodEnum) {
-      assert.ok(catalogV12.tiers.full.includes(method), `v1.2 full tier missing ${method}`);
+      assert.ok(catalogV13.tiers.full.includes(method), `v1.3 full tier missing ${method}`);
     }
-    for (const method of catalogV11.tiers.full) {
-      assert.ok(catalogV12.tiers.full.includes(method), `v1.2 catalog dropped legacy method ${method}`);
+    for (const method of catalogV12.tiers.full) {
+      assert.ok(catalogV13.tiers.full.includes(method), `v1.3 catalog dropped legacy method ${method}`);
     }
     for (const method of NEW_V12_METHODS) {
       assert.ok(rpcMethodEnum.includes(method), `enum missing ${method}`);
@@ -591,7 +599,7 @@ describe('v1.2 contract fixtures', () => {
 
     // Documented runtime-only contract: the enum is exactly the 22 legacy methods plus
     // the four v1.2 methods, so only the four require an explicit 1.2.0 binding.
-    assert.equal(rpcMethodEnum.length, 22 + NEW_V12_METHODS.length);
+    assert.equal(rpcMethodEnum.length, 22 + NEW_V12_METHODS.length + 1);
     for (const method of LEGACY_PERCEPTION_METHODS) {
       assert.equal((NEW_V12_METHODS as readonly string[]).includes(method), false, `${method} must keep legacy semantics`);
       assert.equal(validates('rpc-mcp.schema.json', request(method, {})), true);

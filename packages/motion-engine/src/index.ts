@@ -32,6 +32,7 @@ export * from './qc/analyze';
 export * from './qc/contact-sheet';
 export * from './qc/run';
 export * from './bridge/frame-server';
+export * from './web-scene';
 export { FONT_METRICS_SOURCE } from './text/font-metrics.generated';
 
 export interface RenderOutput {

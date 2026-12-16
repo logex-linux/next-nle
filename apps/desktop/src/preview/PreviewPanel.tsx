@@ -12,6 +12,8 @@ import { canvasFor, compose, previewVariant, projectDuration } from './compositi
 import { MotionFrame } from './MotionFrame';
 import { NativeProgramFrame, type NativeProgramStatus } from './NativeProgramFrame';
 import { TransitionStrip } from './TransitionStrip';
+import { WebScenePreview } from '../webscene/WebScenePreview';
+import { isWebSceneClip } from '../webscene/model';
 
 /** Advance the playhead from rAF timestamps (no wall-clock reads in the app). */
 export function usePlayback(project: Project | null) {
@@ -230,9 +232,15 @@ export function PreviewPanel() {
               ) : (
                 <div className="frame-black" />
               )}
-              {comp.mg.map((layer) => (
-                <MotionFrame key={layer.clip.id} request={layer.request} className={layer.clip.id === selection ? 'is-selected' : undefined} onError={onError} />
-              ))}
+              {comp.mg.map((layer) =>
+                isWebSceneClip(layer.clip) ? (
+                  // A `web-scene` clip never enters the template render registry: it shows the
+                  // sandboxed Web Scene preview or the explicit native-admission placeholder.
+                  <WebScenePreview key={layer.clip.id} clip={layer.clip} project={project} frameMicros={String(frameMicros)} width={cw} height={ch} />
+                ) : (
+                  <MotionFrame key={layer.clip.id} request={layer.request} className={layer.clip.id === selection ? 'is-selected' : undefined} onError={onError} />
+                ),
+              )}
               {comp.subtitle && comp.subtitle.text && (
                 <div className="caption" style={{ bottom: `${(comp.canvas.safeArea.bottom * 100).toFixed(2)}%`, fontSize: captionSize, maxWidth: `${(1 - comp.canvas.safeArea.left - comp.canvas.safeArea.right) * 100}%` }}>
                   <span>{comp.subtitle.text}</span>

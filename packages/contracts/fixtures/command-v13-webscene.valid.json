@@ -1,0 +1,26 @@
+{
+  "commandId": "99999999-9999-4999-8999-999999999997",
+  "expectedRevision": 2,
+  "body": {
+    "type": "timeline.update_clip",
+    "clipId": "55555555-5555-4555-8555-555555555551",
+    "patch": {
+      "op": "replace",
+      "path": "/overrides",
+      "value": [
+        {
+          "target": "scene",
+          "key": "callout-title",
+          "property": "text",
+          "value": "Updated by editor"
+        },
+        {
+          "target": "template",
+          "key": "title",
+          "property": "value",
+          "value": "Edited Title"
+        }
+      ]
+    }
+  }
+}

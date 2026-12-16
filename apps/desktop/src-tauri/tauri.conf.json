@@ -32,6 +32,6 @@
   "bundle": {
     "active": true,
     "targets": ["app", "dmg"],
-    "resources": ["resources/nle-vision-helper"]
+    "resources": ["resources/nle-vision-helper", "../../../THIRD_PARTY_NOTICES.md"]
   }
 }

@@ -10,7 +10,7 @@
  *  - in a plain browser: the in-process mock (`?project=stress` for the 196-clip
  *    timeline). `?bridge=mock` forces it inside the shell for UI debugging.
  */
-import { formatI64Micros, type CommandBody, type Project } from '@next-nle/contracts';
+import { formatI64Micros, type CommandBody, type EditorCommand, type Project } from '@next-nle/contracts';
 import { getProgramPin } from '../bridge/native-render';
 import { command } from '../bridge/commands';
 import { MockBridge } from '../bridge/mock-bridge';
@@ -128,12 +128,52 @@ const ERROR_TEXT: Record<string, string> = {
 
 /** Apply one command body at the current revision. Never retries silently on conflict. */
 export async function dispatch(body: CommandBody): Promise<ApplyResult> {
+  return submit(body, (b, cmd) => b.apply(cmd));
+}
+
+/**
+ * Apply one command body on the explicit v1.3 surface (`dispatch_v13`). Same
+ * store, conflict and pending handling as `dispatch`; used whenever the body
+ * or the document carries v1.3 members (`overrides`, `webScene`,
+ * `evidenceDomain`, `admissionId`, `hybrid_aroll_package`). The mock bridge
+ * implements the same method by delegating to its local commit.
+ */
+export async function dispatchV13(body: CommandBody): Promise<ApplyResult> {
+  return submit(body, (b, cmd) => (b.dispatchV13 ? b.dispatchV13(cmd) : b.apply(cmd)));
+}
+
+/** Submit one already-compiled command verbatim (keeps commandId + expectedRevision). */
+export async function dispatchCommandV13(cmd: EditorCommand): Promise<ApplyResult> {
   const b = getBridge();
   const project = app.get().project;
   if (!project) throw new Error('no project loaded');
   app.set((s) => ({ ...s, pendingCommands: s.pendingCommands + 1 }));
   try {
-    const result = await b.apply(command(project.revision, body));
+    const result = await (b.dispatchV13 ? b.dispatchV13(cmd) : b.apply(cmd));
+    if (result.ok) {
+      app.set((s) => ({ ...s, project: result.project, variantId: b.kind === 'tauri' ? currentVariant(result.project, s.variantId) : s.variantId, conflict: null }));
+    } else {
+      const err = result.error;
+      if (err.code === 'REVISION_CONFLICT') {
+        const fresh = await b.getProject();
+        app.set((s) => ({ ...s, project: fresh, variantId: b.kind === 'tauri' ? currentVariant(fresh, s.variantId) : s.variantId, conflict: { expected: err.data.expectedRevision, actual: err.data.actualRevision ?? fresh.revision, body: cmd.body, label: describeBody(cmd.body) } }));
+      } else {
+        notify('error', `${ERROR_TEXT[err.code] ?? err.code}：${err.message}`);
+      }
+    }
+    return result;
+  } finally {
+    app.set((s) => ({ ...s, pendingCommands: Math.max(0, s.pendingCommands - 1) }));
+  }
+}
+
+async function submit(body: CommandBody, run: (b: EditorBridge, cmd: ReturnType<typeof command>) => Promise<ApplyResult>): Promise<ApplyResult> {
+  const b = getBridge();
+  const project = app.get().project;
+  if (!project) throw new Error('no project loaded');
+  app.set((s) => ({ ...s, pendingCommands: s.pendingCommands + 1 }));
+  try {
+    const result = await run(b, command(project.revision, body));
     if (result.ok) {
       app.set((s) => ({ ...s, project: result.project, variantId: b.kind === 'tauri' ? currentVariant(result.project, s.variantId) : s.variantId, conflict: null }));
     } else {

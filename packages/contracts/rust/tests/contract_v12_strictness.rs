@@ -704,7 +704,7 @@ fn canonical_microseconds_and_contract_versions_are_typed() {
             version
         );
     }
-    for bad in ["1.3.0", "2.0.0", "", "1.2"] {
+    for bad in ["1.4.0", "2.0.0", "", "1.2"] {
         assert!(bad.parse::<ContractVersion>().is_err());
     }
 
@@ -715,7 +715,7 @@ fn canonical_microseconds_and_contract_versions_are_typed() {
         "id": 1,
         "method": "perception.capabilities.get",
         "params": {},
-        "contractVersion": "1.3.0"
+        "contractVersion": "1.4.0"
     }))
     .is_err());
     let request: RpcRequest = serde_json::from_value(json!({
@@ -750,7 +750,7 @@ fn initialize_and_session_capabilities_are_typed() {
     // The method is a constant, the client identity is required and versions are closed.
     for params in [
         json!({ "protocolVersion": "2025-06-18", "contractVersion": "1.2.0" }),
-        json!({ "protocolVersion": "2025-06-18", "contractVersion": "1.3.0", "clientInfo": { "name": "a", "version": "b" } }),
+        json!({ "protocolVersion": "2025-06-18", "contractVersion": "1.4.0", "clientInfo": { "name": "a", "version": "b" } }),
         json!({ "protocolVersion": "2025-06-18", "clientInfo": { "name": "a", "version": "b" }, "extra": 1 }),
     ] {
         assert!(serde_json::from_value::<next_nle_contracts::McpInitializeParams>(params).is_err());

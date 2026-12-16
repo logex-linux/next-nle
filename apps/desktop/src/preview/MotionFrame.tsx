@@ -11,6 +11,11 @@ export interface MotionFrameResult {
 
 /** The preview path: renderShotFrame (shared entry) → sceneToSvg (shared serializer). */
 export function renderPreviewSvg(request: RenderRequest): MotionFrameResult {
+  if (request.shotId === 'web-scene') {
+    // A Web Scene is never rendered through the template shot registry: it needs
+    // native admission (`motion.webscene.render`), and the preview shows a placeholder.
+    return { svg: null, error: 'WEB_SCENE_REQUIRES_NATIVE_ADMISSION：Web Scene 不走模板渲染', transparent: true };
+  }
   try {
     const r = renderShotFrame(request);
     return { svg: sceneToSvg(r.scene), error: null, transparent: r.scene.background === null };

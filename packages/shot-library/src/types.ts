@@ -79,6 +79,40 @@ export const ADAPTIVE_SCHEMA: SchemaNode = {
   },
 };
 
+export const DEPTH_LAYER_SCHEMA: SchemaNode = {
+  type: 'string',
+  enum: ['above_subject', 'behind_subject'],
+  title: 'Depth layer',
+  description: 'Optional template composition variant; clip.depthLayer remains the compositing authority.',
+};
+
+export const TRACKING_SCHEMA: SchemaNode = {
+  type: 'object',
+  title: 'Subject tracking (derived, read-only)',
+  additionalProperties: false,
+  required: ['clipStartMicros', 'samples'],
+  properties: {
+    clipStartMicros: { type: 'string', pattern: '^-?(0|[1-9][0-9]*)$', maxLength: 20 },
+    samples: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 256,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['micros', 'bbox', 'confidence'],
+        properties: {
+          micros: { type: 'string', pattern: '^(0|[1-9][0-9]*)$', maxLength: 20 },
+          bbox: RECT_SCHEMA,
+          confidence: { type: 'number', minimum: 0, maximum: 1 },
+          breakBefore: { type: 'boolean' },
+        },
+      },
+    },
+    fallback: { enum: ['static', 'hold'] },
+  },
+};
+
 export const PLATE_COLORS_SCHEMA: SchemaNode = {
   type: 'array',
   title: 'Plate colors',

@@ -16,6 +16,7 @@ import {
   getPalette,
   group,
   HANDOFF_SCHEMA,
+  interpolateTracking,
   intersectRect,
   lerp,
   pathNode,
@@ -30,9 +31,10 @@ import {
   type SceneNode,
   type ShotContext,
   type ShotModule,
+  type TrackingSample,
 } from '@next-nle/motion-engine';
 import { revealLines, shadowDef, typeRamp, eyebrow } from '../design/kit';
-import { ADAPTIVE_SCHEMA, ALL_ORIENTATIONS, DEFAULT_HANDOFF, PLATE_COLORS_SCHEMA, RECT_SCHEMA, STANDARD_QUALITY, type LibraryShot } from '../types';
+import { ADAPTIVE_SCHEMA, ALL_ORIENTATIONS, DEFAULT_HANDOFF, DEPTH_LAYER_SCHEMA, PLATE_COLORS_SCHEMA, RECT_SCHEMA, STANDARD_QUALITY, TRACKING_SCHEMA, type LibraryShot } from '../types';
 
 type Placement = 'auto' | 'left' | 'right' | 'top' | 'bottom';
 
@@ -41,6 +43,12 @@ export interface AdaptiveCalloutProps {
   avoidRect: { x: number; y: number; width: number; height: number };
   anchorIds: string[];
   inputHash: string;
+}
+
+export interface CalloutTracking {
+  clipStartMicros: string;
+  samples: TrackingSample[];
+  fallback?: 'static' | 'hold';
 }
 
 export interface ArollSmartCalloutProps {
@@ -54,9 +62,48 @@ export interface ArollSmartCalloutProps {
   palette: string;
   /** Optional; absent keeps the shot's own free-space placement byte for byte. */
   adaptive?: AdaptiveCalloutProps;
+  depthLayer?: 'above_subject' | 'behind_subject';
+  tracking?: CalloutTracking;
 }
 
 const CARD_BG = '#0E1117';
+const CARD_BG_BEHIND = '#07090D';
+
+function resolveTracking(
+  tracking: CalloutTracking | undefined,
+  micros: string,
+  fallbackRect: Rect,
+): { bbox: Rect; source: 'tracking' | 'static' } {
+  if (!tracking) return { bbox: fallbackRect, source: 'static' };
+  try {
+    const result = interpolateTracking(tracking.samples, micros);
+    const fallback = tracking.fallback ?? 'static';
+    if (result) {
+      if (!result.lowConfidence || fallback === 'hold') return { bbox: result.bbox, source: 'tracking' };
+      return { bbox: fallbackRect, source: 'static' };
+    }
+    if (fallback === 'hold') {
+      const local = BigInt(micros);
+      let nearest: TrackingSample | null = null;
+      let nearestTime: bigint | null = null;
+      for (const sample of tracking.samples) {
+        const time = BigInt(sample.micros);
+        if (time <= local && (nearestTime === null || time > nearestTime)) {
+          nearest = sample;
+          nearestTime = time;
+        }
+      }
+      if (nearest) return { bbox: nearest.bbox, source: 'tracking' };
+    }
+    return { bbox: fallbackRect, source: 'static' };
+  } catch {
+    return { bbox: fallbackRect, source: 'static' };
+  }
+}
+
+function localMicros(ctx: ShotContext<unknown>): string {
+  return ((BigInt(ctx.frame) * 1_000_000n * BigInt(ctx.fpsRational.denominator)) / BigInt(ctx.fpsRational.numerator)).toString();
+}
 const CARD_INK = '#F5F7FA';
 const CARD_MUTED = '#B9C0CC';
 
@@ -150,13 +197,21 @@ function render(ctx: ShotContext<ArollSmartCalloutProps>) {
   const accentRaw = pickPlateAccent(p.plateColors, palette.accent);
   const avgPlate = plateLum > 0.35 ? '#C8C8C8' : '#303030';
   const accent = ensureContrast(accentRaw, avgPlate, 3);
-  const target: Rect = { x: p.target.x * ctx.width, y: p.target.y * ctx.height, width: p.target.width * ctx.width, height: p.target.height * ctx.height };
+  const behind = p.depthLayer === 'behind_subject';
+  const cardBg = behind ? CARD_BG_BEHIND : CARD_BG;
+  const baseTarget = p.target;
+  let targetBox: Rect = baseTarget;
+  if (p.tracking) {
+    const resolved = resolveTracking(p.tracking, localMicros(ctx), baseTarget);
+    if (resolved.source !== 'static') targetBox = resolved.bbox;
+  }
+  const target: Rect = { x: targetBox.x * ctx.width, y: targetBox.y * ctx.height, width: targetBox.width * ctx.width, height: targetBox.height * ctx.height };
 
   const pad = 26 * u;
   const blocks = (cardW: number) => {
     const textW = cardW - pad * 2;
     const narrow = cardW < 400 * u;
-    const eyebrowH = p.eyebrow ? eyebrow(ctx, { text: p.eyebrow, x: 0, y: 0, maxWidth: textW, size: R.label, color: CARD_MUTED, tick: palette.accent, backdrop: CARD_BG, id: 'probe', maxLines: narrow ? 3 : 1 }).height + 14 * u : 0;
+    const eyebrowH = p.eyebrow ? eyebrow(ctx, { text: p.eyebrow, x: 0, y: 0, maxWidth: textW, size: R.label, color: CARD_MUTED, tick: palette.accent, backdrop: cardBg, id: 'probe', maxLines: narrow ? 3 : 1 }).height + 14 * u : 0;
     const labelBlock = fitText(p.label, { face: 'display', weight: 700, size: R.heading }, { maxWidth: textW, maxLines: narrow ? 3 : 2, minSize: R.heading * 0.62, balance: true });
     const detailBlock = p.detail ? fitText(p.detail, { face: 'text', weight: 400, size: R.caption }, { maxWidth: textW, maxLines: narrow ? 5 : 3, minSize: R.caption * 0.72, balance: true }) : null;
     const height = pad * 2 + eyebrowH + labelBlock.height + (detailBlock ? 12 * u + detailBlock.height : 0);
@@ -187,7 +242,7 @@ function render(ctx: ShotContext<ArollSmartCalloutProps>) {
             : { x: L.card.x + L.card.width / 2, y: L.card.y + L.card.height };
   }
   const { textW, labelBlock, detailBlock, eyebrowH, narrow } = blocks(L.card.width);
-  const cardBackdrop = compositeHex(CARD_BG, lightest, 0.88);
+  const cardBackdrop = compositeHex(cardBg, lightest, 0.88);
 
   const nodes: SceneNode[] = [];
   // Subject box for occlusion QC (invisible).
@@ -233,8 +288,8 @@ function render(ctx: ShotContext<ArollSmartCalloutProps>) {
   const dy = L.side === 'bottom' ? -off : L.side === 'top' ? off : 0;
   const card: SceneNode[] = [
     rectNode({ x: L.card.x, y: L.card.y + 14 * u, width: L.card.width, height: L.card.height }, { rx: 18 * u, fill: '#000000', opacity: 0.35, filter: 'kit-shadow' }),
-    rectNode(L.card, { rx: 18 * u, fill: CARD_BG, opacity: 0.88 }),
-    rectNode(L.card, { rx: 18 * u, fill: 'none', stroke: '#FFFFFF', strokeWidth: 1.25 * u, opacity: 0.14 }),
+    rectNode(L.card, { rx: 18 * u, fill: cardBg, opacity: 0.88 }),
+    rectNode(L.card, { rx: 18 * u, fill: 'none', stroke: '#FFFFFF', strokeWidth: behind ? 1.25 * u * 1.5 : 1.25 * u, opacity: behind ? 0.28 : 0.14 }),
     rectNode({ x: L.card.x, y: L.card.y + 22 * u, width: 4 * u, height: Math.min(L.card.height - 44 * u, 64 * u) }, { fill: accent, rx: 2 * u }),
   ];
   let ty = L.card.y + pad;
@@ -248,10 +303,11 @@ function render(ctx: ShotContext<ArollSmartCalloutProps>) {
   nodes.push(group(card, { opacity: cardIn, transform: { x: dx, y: dy } }));
 
   const ringRect = { x: target.x - 4 * u, y: target.y - 4 * u, width: target.width + 8 * u, height: target.height + 8 * u };
+  const ringStroke = behind ? 3 * u * 1.5 : 3 * u;
   const stage = continuousStage(ctx, {
     palette,
     background: 'transparent',
-    hero: { rect: ringRect, radius: 18 * u, fill: accent, fillOpacity: 0, stroke: accent, strokeWidth: 3 * u, layer: 'over' },
+    hero: { rect: ringRect, radius: 18 * u, fill: accent, fillOpacity: 0, stroke: accent, strokeWidth: ringStroke, layer: 'over' },
     drift: { x: 0, y: 0 },
     content: nodes,
     defs: [shadowDef(ctx)],
@@ -261,7 +317,7 @@ function render(ctx: ShotContext<ArollSmartCalloutProps>) {
   return {
     scene: stage.scene,
     heroRect: stage.heroRect,
-    handoffOut: stageHandoffOut(ctx, { finalRect: ringRect, finalRadius: 18 * u, momentum: 0.3, heading: L.side === 'left' ? 180 : L.side === 'right' ? 0 : L.side === 'top' ? -90 : 90, accent, palette, label: p.label.slice(0, 48), fillOpacity: 0, strokeWidth: 3 * u, glow: null }),
+    handoffOut: stageHandoffOut(ctx, { finalRect: ringRect, finalRadius: 18 * u, momentum: 0.3, heading: L.side === 'left' ? 180 : L.side === 'right' ? 0 : L.side === 'top' ? -90 : 90, accent, palette, label: p.label.slice(0, 48), fillOpacity: 0, strokeWidth: ringStroke, glow: null }),
   };
 }
 
@@ -293,6 +349,8 @@ export const arollSmartCallout: LibraryShot<ArollSmartCalloutProps> = {
         detail: { type: 'string', maxLength: 80, default: '', title: 'Detail', 'x-control': 'textarea' },
         target: { ...RECT_SCHEMA, title: 'Subject box (normalized)' },
         adaptive: { ...ADAPTIVE_SCHEMA },
+        depthLayer: DEPTH_LAYER_SCHEMA,
+        tracking: TRACKING_SCHEMA,
         shape: { type: 'string', enum: ['spotlight', 'ring', 'bracket'], default: 'spotlight', title: 'Shape' },
         plateColors: { ...PLATE_COLORS_SCHEMA, default: [] },
         placement: { type: 'string', enum: ['auto', 'left', 'right', 'top', 'bottom'], default: 'auto', title: 'Placement' },

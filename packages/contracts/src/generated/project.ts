@@ -44,7 +44,7 @@ export type PerceptionPlatform = "macos-arm64" | "macos-x64" | "linux-x64" | "we
 export type PerceptionComputeUnit = "cpu" | "gpu" | "ane" | "cpu+gpu" | "unknown";
 
 export interface NextNleProject {
-  schemaVersion: "1.0.0" | "1.1.0" | "1.2.0";
+  schemaVersion: "1.0.0" | "1.1.0" | "1.2.0" | "1.3.0";
   id: Uuid;
   name: NonEmptyString;
   revision: number;
@@ -191,11 +191,43 @@ export interface MgClip {
   handoffOut?: {
     [k: string]: unknown;
   };
+  webScene?: WebSceneRef;
+  /**
+   * @maxItems 64
+   */
+  overrides?: MgOverride[];
 }
 export interface AnchorRef {
   anchorId: Uuid;
   offsetMicros?: I64Micros;
   mode?: "follow" | "attach" | "avoid";
+}
+export interface WebSceneRef {
+  /**
+   * Project-relative POSIX path to a self-contained Web Scene HTML file. Absolute paths, parent traversal, backslashes, control characters and non-HTML files are rejected by schema and by nle-core.
+   */
+  path: string;
+}
+/**
+ * Structured human override (M4 Sprint 2A v1.3). target=template requires property=value and a declared top-level shot prop key other than depthLayer/tracking/adaptive; target=scene addresses one [data-nle-id] element of the Web Scene. Uniqueness of (target,key,property) and effective prop validation are enforced by nle-core/bridge.
+ */
+export interface MgOverride {
+  target: "template" | "scene";
+  key: string;
+  property:
+    | "value"
+    | "text"
+    | "x"
+    | "y"
+    | "width"
+    | "height"
+    | "fontSize"
+    | "color"
+    | "opacity"
+    | "rotation"
+    | "scale"
+    | "visible";
+  value: string | number | boolean;
 }
 export interface OverlayClip {
   type: "overlay";
@@ -309,6 +341,10 @@ export interface PerceptionRun {
   provenance: PerceptionProvenance;
   determinism: PerceptionDeterminism;
   observations: PerceptionObservation[];
+  /**
+   * Additive v1.3 evidence domain. Absent means picture (legacy: inputFingerprint is bound to the full composited picture determinant). plate binds the fingerprint to the live-action base plate (non-MG layers) so an approved anchor stays verifiable after behind/above MG clips are composed, as long as the plate bytes, canvas and variant are unchanged.
+   */
+  evidenceDomain?: "picture" | "plate";
 }
 export interface PerceptionProvenance {
   platform: PerceptionPlatform;

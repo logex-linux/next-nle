@@ -22,6 +22,45 @@ pub struct MgKey {
     pub fps: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_micros: Option<next_nle_contracts::I64Micros>,
+    /// v1.3 structured overrides. Omitted (and therefore absent from the key hash)
+    /// for every legacy key, so pre-v1.3 cache bytes stay identical.
+    #[serde(default, skip_serializing_if = "option_vec_is_empty")]
+    pub overrides: Option<Vec<Value>>,
+    /// v1.3 Web Scene identity: path plus scene/context/overrides digests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_scene: Option<Value>,
+}
+
+fn option_vec_is_empty(value: &Option<Vec<Value>>) -> bool {
+    value.as_ref().map_or(true, Vec::is_empty)
+}
+
+fn clip_overrides(clip: &Value) -> Vec<Value> {
+    clip.get("overrides")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn web_scene_matches(clip: &Value, key: &MgKey) -> bool {
+    match (clip.get("webScene"), key.web_scene.as_ref()) {
+        (None, None) => true,
+        (Some(scene), Some(web)) => {
+            let path_ok = scene
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|path| web.get("path").and_then(Value::as_str) == Some(path));
+            let hashes = ["sha256", "contextHash", "overridesHash"]
+                .iter()
+                .all(|field| {
+                    web.get(*field)
+                        .and_then(Value::as_str)
+                        .is_some_and(|value| !value.is_empty())
+                });
+            path_ok && hashes
+        }
+        _ => false,
+    }
 }
 impl MgKey {
     pub fn hash(&self) -> Result<String> {
@@ -64,6 +103,41 @@ impl MgKey {
                 "invalid duration/codec profile",
             ));
         }
+        if self
+            .overrides
+            .as_ref()
+            .is_some_and(|overrides| overrides.len() > 64)
+        {
+            return Err(MediaError::new(
+                "INVALID_MG_KEY",
+                "at most 64 structured overrides",
+            ));
+        }
+        if let Some(scene) = &self.web_scene {
+            let well_formed = scene.is_object()
+                && scene["path"]
+                    .as_str()
+                    .is_some_and(|path| !path.is_empty() && path.ends_with(".html"));
+            let digest = |field: &str| {
+                scene[field].as_str().is_some_and(|value| {
+                    value.len() == 71
+                        && value.starts_with("sha256:")
+                        && value[7..]
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                })
+            };
+            if !well_formed
+                || !digest("sha256")
+                || !digest("contextHash")
+                || !digest("overridesHash")
+            {
+                return Err(MediaError::new(
+                    "INVALID_MG_KEY",
+                    "invalid Web Scene identity",
+                ));
+            }
+        }
         crate::render::dimensions(&self.viewport)?;
         let mut key = serde_json::to_value(self)?;
         if self.codec == "lossless" {
@@ -72,6 +146,13 @@ impl MgKey {
         Ok(crate::digest(&crate::canonical_json(
             &serde_json::json!({"version":MG_CACHE_EPOCH,"determinants":key}),
         )?))
+    }
+    /// Whether the v1.3 clip fields (structured overrides and Web Scene identity)
+    /// of a live clip match this key. Legacy clips carry neither and match keys
+    /// that carry neither, so old bindings keep their exact semantics.
+    pub fn matches_clip_features(&self, clip: &Value) -> bool {
+        let key_overrides = self.overrides.clone().unwrap_or_default();
+        key_overrides == clip_overrides(clip) && web_scene_matches(clip, self)
     }
     pub fn sequence_duration(&self, count: u64) -> Result<i64> {
         if let Some(duration) = &self.duration_micros {
@@ -184,6 +265,7 @@ impl MgCache {
             || clip.get("handoffOut").is_some_and(|h| h != &d.handoff_out)
             || canvas != &d.viewport
             || fps != &d.fps
+            || !d.matches_clip_features(clip)
             || nle_core::timeline::micros(&clip["durationMicros"])?
                 != d.sequence_duration(self.frame_count)?
         {

@@ -25,7 +25,7 @@ pub use service::Service;
 /// The frozen legacy surface an omitted `contractVersion` keeps.
 pub const BRIDGE_CONTRACT_VERSION: &str = "1.1.0";
 /// Every contract surface this build serves, oldest first.
-pub const SUPPORTED_CONTRACT_VERSIONS: [ContractVersion; 3] = ContractVersion::ALL;
+pub const SUPPORTED_CONTRACT_VERSIONS: [ContractVersion; 4] = ContractVersion::ALL;
 pub const MAX_RPC_BYTES: usize = 16 * 1024 * 1024;
 
 /// The negotiated contract surface of one request.
@@ -52,6 +52,10 @@ impl Surface {
     /// Whether this surface carries the v1.2 methods and command bodies.
     pub fn v12(&self) -> bool {
         self.version >= ContractVersion::V1_2_0
+    }
+    /// Whether this surface carries the v1.3 methods and additive fields.
+    pub fn v13(&self) -> bool {
+        self.version >= ContractVersion::V1_3_0
     }
 }
 

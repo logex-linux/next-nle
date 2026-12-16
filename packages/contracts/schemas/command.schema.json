@@ -3,11 +3,18 @@
   "$id": "https://next-nle.local/schemas/command.schema.json",
   "title": "next-nle Editor Command",
   "oneOf": [
-    { "$ref": "#/definitions/EditorCommand" },
-    { "$ref": "#/definitions/CommandError" }
+    {
+      "$ref": "#/definitions/EditorCommand"
+    },
+    {
+      "$ref": "#/definitions/CommandError"
+    }
   ],
   "definitions": {
-    "Uuid": { "type": "string", "format": "uuid" },
+    "Uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
     "I64Micros": {
       "type": "string",
       "pattern": "^((0|[1-9][0-9]*)|-[1-9][0-9]*)$",
@@ -17,42 +24,96 @@
     "Rational": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["numerator", "denominator"],
+      "required": [
+        "numerator",
+        "denominator"
+      ],
       "properties": {
-        "numerator": { "type": "integer" },
-        "denominator": { "type": "integer", "minimum": 1 }
+        "numerator": {
+          "type": "integer"
+        },
+        "denominator": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "NormalizedRect": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["x", "y", "width", "height"],
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
       "properties": {
-        "x": { "type": "number", "minimum": 0, "maximum": 1 },
-        "y": { "type": "number", "minimum": 0, "maximum": 1 },
-        "width": { "type": "number", "minimum": 0, "maximum": 1 },
-        "height": { "type": "number", "minimum": 0, "maximum": 1 }
+        "x": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "y": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
       }
     },
     "AnchorRef": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["anchorId"],
+      "required": [
+        "anchorId"
+      ],
       "properties": {
-        "anchorId": { "$ref": "#/definitions/Uuid" },
-        "offsetMicros": { "$ref": "#/definitions/I64Micros" },
-        "mode": { "enum": ["follow", "attach", "avoid"] }
+        "anchorId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "offsetMicros": {
+          "$ref": "#/definitions/I64Micros"
+        },
+        "mode": {
+          "enum": [
+            "follow",
+            "attach",
+            "avoid"
+          ]
+        }
       }
     },
     "Checkpoint": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "timeMicros"],
+      "required": [
+        "id",
+        "name",
+        "timeMicros"
+      ],
       "properties": {
-        "id": { "$ref": "#/definitions/Uuid" },
-        "name": { "type": "string", "minLength": 1 },
-        "timeMicros": { "$ref": "#/definitions/I64Micros" },
-        "metadata": { "type": "object" }
+        "id": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timeMicros": {
+          "$ref": "#/definitions/I64Micros"
+        },
+        "metadata": {
+          "type": "object"
+        }
       }
     },
     "ExpectedRevision": {
@@ -63,93 +124,257 @@
     "JsonPointer": {
       "type": "string",
       "pattern": "^(/.*)?$",
-      "not": { "pattern": "^/(perceptionRuns|perceptionReviewEvents)(?:/|$)" },
+      "not": {
+        "pattern": "^/(perceptionRuns|perceptionReviewEvents)(?:/|$)"
+      },
       "$comment": "Prefix denial for immutable perception truth: no JSON Patch path or from may address /perceptionRuns or /perceptionReviewEvents (or their children). Unrelated paths, near-miss names such as /perceptionRunsX and the document root remain allowed. The denial uses not+pattern so the pattern stays inside the look-around-free vocabulary the Rust validator can compile."
     },
     "JsonPatchOperation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["op", "path"],
+      "required": [
+        "op",
+        "path"
+      ],
       "properties": {
-        "op": { "enum": ["add", "remove", "replace", "move", "copy", "test"] },
-        "path": { "$ref": "#/definitions/JsonPointer" },
-        "from": { "$ref": "#/definitions/JsonPointer" },
+        "op": {
+          "enum": [
+            "add",
+            "remove",
+            "replace",
+            "move",
+            "copy",
+            "test"
+          ]
+        },
+        "path": {
+          "$ref": "#/definitions/JsonPointer"
+        },
+        "from": {
+          "$ref": "#/definitions/JsonPointer"
+        },
         "value": {}
       }
     },
     "ProjectPatch": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["operations"],
+      "required": [
+        "operations"
+      ],
       "properties": {
         "operations": {
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "#/definitions/JsonPatchOperation" }
+          "items": {
+            "$ref": "#/definitions/JsonPatchOperation"
+          }
         }
       }
     },
     "Clip": {
       "type": "object",
-      "required": ["id", "type", "name", "startMicros", "durationMicros"],
+      "required": [
+        "id",
+        "type",
+        "name",
+        "startMicros",
+        "durationMicros"
+      ],
       "properties": {
-        "id": { "$ref": "#/definitions/Uuid" },
-        "type": { "enum": ["footage", "audio", "subtitle", "mg", "overlay"] },
-        "name": { "type": "string", "minLength": 1 },
-        "startMicros": { "$ref": "#/definitions/I64Micros" },
-        "durationMicros": { "$ref": "#/definitions/I64Micros" },
-        "sourceInMicros": { "$ref": "#/definitions/I64Micros" },
-        "sourceOutMicros": { "$ref": "#/definitions/I64Micros" },
-        "assetId": { "$ref": "#/definitions/Uuid" },
-        "playbackRate": { "$ref": "#/definitions/Rational" },
-        "gainDb": { "type": "number" },
-        "pan": { "type": "number", "minimum": -1, "maximum": 1 },
-        "transform": { "$ref": "#/definitions/NormalizedRect" },
-        "text": { "type": "string" },
-        "language": { "type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$" },
-        "styleRef": { "type": "string" },
-        "linkGroupId": { "$ref": "#/definitions/Uuid" },
-        "shotId": { "type": "string", "minLength": 1 },
-        "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "id": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "type": {
+          "enum": [
+            "footage",
+            "audio",
+            "subtitle",
+            "mg",
+            "overlay"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "startMicros": {
+          "$ref": "#/definitions/I64Micros"
+        },
+        "durationMicros": {
+          "$ref": "#/definitions/I64Micros"
+        },
+        "sourceInMicros": {
+          "$ref": "#/definitions/I64Micros"
+        },
+        "sourceOutMicros": {
+          "$ref": "#/definitions/I64Micros"
+        },
+        "assetId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "playbackRate": {
+          "$ref": "#/definitions/Rational"
+        },
+        "gainDb": {
+          "type": "number"
+        },
+        "pan": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "transform": {
+          "$ref": "#/definitions/NormalizedRect"
+        },
+        "text": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string",
+          "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"
+        },
+        "styleRef": {
+          "type": "string"
+        },
+        "linkGroupId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "shotId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
         "anchorRefs": {
           "type": "array",
-          "items": { "$ref": "#/definitions/AnchorRef" }
+          "items": {
+            "$ref": "#/definitions/AnchorRef"
+          }
         },
-        "props": { "type": "object" },
-        "handoff": { "type": "object" },
-        "handoffIn": { "type": "object" },
-        "handoffOut": { "type": "object" },
-        "variantId": { "$ref": "#/definitions/Uuid" },
-        "enabled": { "type": "boolean" }
+        "props": {
+          "type": "object"
+        },
+        "handoff": {
+          "type": "object"
+        },
+        "handoffIn": {
+          "type": "object"
+        },
+        "handoffOut": {
+          "type": "object"
+        },
+        "variantId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "webScene": {
+          "$ref": "#/definitions/WebSceneRef"
+        },
+        "overrides": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/definitions/MgOverride"
+          }
+        },
+        "depthLayer": {
+          "enum": [
+            "above_subject",
+            "behind_subject"
+          ]
+        }
       }
     },
     "SemanticAnchor": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "label", "startMicros", "endMicros", "confidence"],
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "startMicros",
+        "endMicros",
+        "confidence"
+      ],
       "properties": {
-        "id": { "$ref": "#/definitions/Uuid" },
-        "kind": { "enum": ["subject", "object", "action", "beat", "transcript", "scene"] },
-        "label": { "type": "string", "minLength": 1 },
-        "startMicros": { "$ref": "#/definitions/I64Micros" },
-        "endMicros": { "$ref": "#/definitions/I64Micros" },
-        "bbox": { "$ref": "#/definitions/NormalizedRect" },
-        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-        "metadata": { "type": "object" },
-        "source": { "$ref": "#/definitions/AnchorSource" },
-        "review": { "$ref": "#/definitions/AnchorReview" }
+        "id": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "kind": {
+          "enum": [
+            "subject",
+            "object",
+            "action",
+            "beat",
+            "transcript",
+            "scene"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "startMicros": {
+          "$ref": "#/definitions/I64Micros"
+        },
+        "endMicros": {
+          "$ref": "#/definitions/I64Micros"
+        },
+        "bbox": {
+          "$ref": "#/definitions/NormalizedRect"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "metadata": {
+          "type": "object"
+        },
+        "source": {
+          "$ref": "#/definitions/AnchorSource"
+        },
+        "review": {
+          "$ref": "#/definitions/AnchorReview"
+        }
       },
-      "if": { "required": ["source"] },
+      "if": {
+        "required": [
+          "source"
+        ]
+      },
       "then": {
-        "required": ["review"],
-        "properties": { "bbox": { "$ref": "#/definitions/PerceptionRect" } },
+        "required": [
+          "review"
+        ],
+        "properties": {
+          "bbox": {
+            "$ref": "#/definitions/PerceptionRect"
+          }
+        },
         "allOf": [
           {
             "if": {
-              "required": ["source"],
-              "properties": { "kind": { "const": "subject" } }
+              "required": [
+                "source"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "subject"
+                }
+              }
             },
-            "then": { "required": ["bbox"] }
+            "then": {
+              "required": [
+                "bbox"
+              ]
+            }
           }
         ]
       },
@@ -158,32 +383,81 @@
     "CueToSfx": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "cueId", "atMicros", "sfxAssetId", "gainDb"],
+      "required": [
+        "id",
+        "cueId",
+        "atMicros",
+        "sfxAssetId",
+        "gainDb"
+      ],
       "properties": {
-        "id": { "$ref": "#/definitions/Uuid" },
-        "cueId": { "type": "string", "minLength": 1 },
-        "atMicros": { "$ref": "#/definitions/I64Micros" },
-        "sfxAssetId": { "$ref": "#/definitions/Uuid" },
-        "gainDb": { "type": "number" },
-        "reason": { "type": "string" },
-        "source": { "$ref": "#/definitions/CueSource" },
-        "approval": { "$ref": "#/definitions/CueApproval" }
+        "id": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "cueId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "atMicros": {
+          "$ref": "#/definitions/I64Micros"
+        },
+        "sfxAssetId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "gainDb": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/definitions/CueSource"
+        },
+        "approval": {
+          "$ref": "#/definitions/CueApproval"
+        }
       },
-      "if": { "required": ["source"] },
-      "then": { "required": ["approval"] }
+      "if": {
+        "required": [
+          "source"
+        ]
+      },
+      "then": {
+        "required": [
+          "approval"
+        ]
+      }
     },
     "VariantOverlay": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "baseRevision", "enabled", "overrides"],
+      "required": [
+        "id",
+        "name",
+        "baseRevision",
+        "enabled",
+        "overrides"
+      ],
       "properties": {
-        "id": { "$ref": "#/definitions/Uuid" },
-        "name": { "type": "string", "minLength": 1 },
-        "baseRevision": { "type": "integer", "minimum": 0 },
-        "enabled": { "type": "boolean" },
+        "id": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "enabled": {
+          "type": "boolean"
+        },
         "overrides": {
           "type": "array",
-          "items": { "$ref": "#/definitions/JsonPatchOperation" }
+          "items": {
+            "$ref": "#/definitions/JsonPatchOperation"
+          }
         }
       }
     },
@@ -192,72 +466,163 @@
       "pattern": "^sha256:[a-f0-9]{64}$"
     },
     "PerceptionPlatform": {
-      "enum": ["macos-arm64", "macos-x64", "linux-x64", "web"]
+      "enum": [
+        "macos-arm64",
+        "macos-x64",
+        "linux-x64",
+        "web"
+      ]
     },
     "PerceptionBackend": {
-      "enum": ["rgba-edge-saliency-v1", "apple-vision", "coreml"]
+      "enum": [
+        "rgba-edge-saliency-v1",
+        "apple-vision",
+        "coreml"
+      ]
     },
     "PerceptionComputeUnit": {
-      "enum": ["cpu", "gpu", "ane", "cpu+gpu", "unknown"]
+      "enum": [
+        "cpu",
+        "gpu",
+        "ane",
+        "cpu+gpu",
+        "unknown"
+      ]
     },
     "PerceptionEnvironment": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["osVersion", "osBuild", "hardware", "computeUnit"],
+      "required": [
+        "osVersion",
+        "osBuild",
+        "hardware",
+        "computeUnit"
+      ],
       "properties": {
-        "osVersion": { "type": "string", "minLength": 1 },
-        "osBuild": { "type": "string", "minLength": 1 },
-        "sdk": { "type": "string" },
-        "hardware": { "type": "string", "minLength": 1 },
-        "computeUnit": { "$ref": "#/definitions/PerceptionComputeUnit" }
+        "osVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "osBuild": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sdk": {
+          "type": "string"
+        },
+        "hardware": {
+          "type": "string",
+          "minLength": 1
+        },
+        "computeUnit": {
+          "$ref": "#/definitions/PerceptionComputeUnit"
+        }
       }
     },
     "PerceptionProvenance": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["platform", "environment"],
+      "required": [
+        "platform",
+        "environment"
+      ],
       "properties": {
-        "platform": { "$ref": "#/definitions/PerceptionPlatform" },
-        "environment": { "$ref": "#/definitions/PerceptionEnvironment" }
+        "platform": {
+          "$ref": "#/definitions/PerceptionPlatform"
+        },
+        "environment": {
+          "$ref": "#/definitions/PerceptionEnvironment"
+        }
       }
     },
     "PerceptionTrial": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["trialId", "processId", "payloadHash"],
+      "required": [
+        "trialId",
+        "processId",
+        "payloadHash"
+      ],
       "properties": {
-        "trialId": { "type": "string", "minLength": 1 },
-        "processId": { "type": "string", "minLength": 1 },
-        "payloadHash": { "$ref": "#/definitions/Sha256" }
+        "trialId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "processId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payloadHash": {
+          "$ref": "#/definitions/Sha256"
+        }
       }
     },
     "PerceptionCacheHit": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["payloadHash", "matched"],
+      "required": [
+        "payloadHash",
+        "matched"
+      ],
       "properties": {
-        "payloadHash": { "$ref": "#/definitions/Sha256" },
-        "matched": { "type": "boolean" }
+        "payloadHash": {
+          "$ref": "#/definitions/Sha256"
+        },
+        "matched": {
+          "type": "boolean"
+        }
       }
     },
     "PerceptionDeterminism": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "trials"],
+      "required": [
+        "status",
+        "trials"
+      ],
       "properties": {
-        "status": { "enum": ["deterministic", "non_deterministic", "unverified"] },
+        "status": {
+          "enum": [
+            "deterministic",
+            "non_deterministic",
+            "unverified"
+          ]
+        },
         "trials": {
           "type": "array",
-          "items": { "$ref": "#/definitions/PerceptionTrial" }
+          "items": {
+            "$ref": "#/definitions/PerceptionTrial"
+          }
         },
-        "cacheHit": { "$ref": "#/definitions/PerceptionCacheHit" }
+        "cacheHit": {
+          "$ref": "#/definitions/PerceptionCacheHit"
+        }
       },
-      "if": { "properties": { "status": { "const": "deterministic" } }, "required": ["status"] },
-      "then": {
-        "required": ["cacheHit"],
+      "if": {
         "properties": {
-          "trials": { "minItems": 3 },
-          "cacheHit": { "properties": { "matched": { "const": true } } }
+          "status": {
+            "const": "deterministic"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "cacheHit"
+        ],
+        "properties": {
+          "trials": {
+            "minItems": 3
+          },
+          "cacheHit": {
+            "properties": {
+              "matched": {
+                "const": true
+              }
+            }
+          }
         }
       }
     },
@@ -266,31 +631,49 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind"],
+          "required": [
+            "kind"
+          ],
           "properties": {
-            "kind": { "const": "base" }
+            "kind": {
+              "const": "base"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "variantId"],
+          "required": [
+            "kind",
+            "variantId"
+          ],
           "properties": {
-            "kind": { "const": "single" },
-            "variantId": { "$ref": "#/definitions/Uuid" }
+            "kind": {
+              "const": "single"
+            },
+            "variantId": {
+              "$ref": "#/definitions/Uuid"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "variantIds"],
+          "required": [
+            "kind",
+            "variantIds"
+          ],
           "properties": {
-            "kind": { "const": "matrix" },
+            "kind": {
+              "const": "matrix"
+            },
             "variantIds": {
               "type": "array",
               "minItems": 1,
               "uniqueItems": true,
-              "items": { "$ref": "#/definitions/Uuid" }
+              "items": {
+                "$ref": "#/definitions/Uuid"
+              }
             }
           }
         }
@@ -299,141 +682,374 @@
     "PerceptionRect": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["x", "y", "width", "height"],
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
       "properties": {
-        "x": { "type": "number", "minimum": 0, "maximum": 1 },
-        "y": { "type": "number", "minimum": 0, "maximum": 1 },
-        "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
-        "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+        "x": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "y": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "width": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "height": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        }
       }
     },
     "PerceptionObservation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["observationId", "kind", "label", "startMicros", "endMicros", "confidence", "classification"],
+      "required": [
+        "observationId",
+        "kind",
+        "label",
+        "startMicros",
+        "endMicros",
+        "confidence",
+        "classification"
+      ],
       "properties": {
-        "observationId": { "$ref": "#/definitions/Uuid" },
-        "kind": { "enum": ["subject", "object", "action", "beat", "transcript", "scene"] },
-        "label": { "type": "string", "minLength": 1 },
-        "startMicros": { "$ref": "#/definitions/I64Micros" },
-        "endMicros": { "$ref": "#/definitions/I64Micros" },
-        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-        "bbox": { "$ref": "#/definitions/PerceptionRect" },
-        "classification": { "enum": ["semantic", "saliency"] }
+        "observationId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "kind": {
+          "enum": [
+            "subject",
+            "object",
+            "action",
+            "beat",
+            "transcript",
+            "scene"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "startMicros": {
+          "$ref": "#/definitions/I64Micros"
+        },
+        "endMicros": {
+          "$ref": "#/definitions/I64Micros"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "bbox": {
+          "$ref": "#/definitions/PerceptionRect"
+        },
+        "classification": {
+          "enum": [
+            "semantic",
+            "saliency"
+          ]
+        }
       }
     },
     "PerceptionRun": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "projectId", "backend", "algorithmId", "algorithmVersion", "backendFingerprint", "inputFingerprint", "sourceRevision", "canvasId", "analysisMicros", "selection", "provenance", "determinism", "observations"],
+      "required": [
+        "id",
+        "projectId",
+        "backend",
+        "algorithmId",
+        "algorithmVersion",
+        "backendFingerprint",
+        "inputFingerprint",
+        "sourceRevision",
+        "canvasId",
+        "analysisMicros",
+        "selection",
+        "provenance",
+        "determinism",
+        "observations"
+      ],
       "properties": {
-        "id": { "$ref": "#/definitions/Uuid" },
-        "projectId": { "$ref": "#/definitions/Uuid" },
-        "backend": { "$ref": "#/definitions/PerceptionBackend" },
-        "algorithmId": { "type": "string", "minLength": 1 },
-        "algorithmVersion": { "type": "string", "minLength": 1 },
-        "modelId": { "type": "string", "minLength": 1 },
-        "modelVersion": { "type": "string", "minLength": 1 },
-        "modelFingerprint": { "$ref": "#/definitions/Sha256" },
-        "backendFingerprint": { "$ref": "#/definitions/Sha256" },
-        "inputFingerprint": { "$ref": "#/definitions/Sha256" },
-        "sourceRevision": { "type": "integer", "minimum": 0 },
-        "canvasId": { "$ref": "#/definitions/Uuid" },
-        "analysisMicros": { "$ref": "#/definitions/I64Micros" },
+        "id": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "projectId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "backend": {
+          "$ref": "#/definitions/PerceptionBackend"
+        },
+        "algorithmId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "algorithmVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "modelId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "modelVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "modelFingerprint": {
+          "$ref": "#/definitions/Sha256"
+        },
+        "backendFingerprint": {
+          "$ref": "#/definitions/Sha256"
+        },
+        "inputFingerprint": {
+          "$ref": "#/definitions/Sha256"
+        },
+        "sourceRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "canvasId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "analysisMicros": {
+          "$ref": "#/definitions/I64Micros"
+        },
         "windowTimesMicros": {
           "type": "array",
           "minItems": 2,
           "maxItems": 64,
           "uniqueItems": true,
-          "items": { "$ref": "#/definitions/I64Micros" },
+          "items": {
+            "$ref": "#/definitions/I64Micros"
+          },
           "description": "Optional ordered contiguous frame times measured by a multi-frame Apple Vision run; absent for single-frame runs."
         },
-        "selection": { "$ref": "#/definitions/VariantSelection" },
-        "provenance": { "$ref": "#/definitions/PerceptionProvenance" },
-        "determinism": { "$ref": "#/definitions/PerceptionDeterminism" },
+        "selection": {
+          "$ref": "#/definitions/VariantSelection"
+        },
+        "provenance": {
+          "$ref": "#/definitions/PerceptionProvenance"
+        },
+        "determinism": {
+          "$ref": "#/definitions/PerceptionDeterminism"
+        },
         "observations": {
           "type": "array",
-          "items": { "$ref": "#/definitions/PerceptionObservation" }
+          "items": {
+            "$ref": "#/definitions/PerceptionObservation"
+          }
+        },
+        "evidenceDomain": {
+          "enum": [
+            "picture",
+            "plate"
+          ],
+          "description": "Additive v1.3 evidence domain. Absent means picture (legacy: inputFingerprint is bound to the full composited picture determinant). plate binds the fingerprint to the live-action base plate (non-MG layers) so an approved anchor stays verifiable after behind/above MG clips are composed, as long as the plate bytes, canvas and variant are unchanged."
         }
       }
     },
     "PerceptionAnchorField": {
-      "enum": ["label", "startMicros", "endMicros", "bbox"]
+      "enum": [
+        "label",
+        "startMicros",
+        "endMicros",
+        "bbox"
+      ]
     },
     "AnchorReviewStatus": {
-      "enum": ["proposed", "approved", "rejected"]
+      "enum": [
+        "proposed",
+        "approved",
+        "rejected"
+      ]
     },
     "AnchorSource": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["runId", "observationId"],
+      "required": [
+        "runId",
+        "observationId"
+      ],
       "properties": {
-        "runId": { "$ref": "#/definitions/Uuid" },
-        "observationId": { "$ref": "#/definitions/Uuid" }
+        "runId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "observationId": {
+          "$ref": "#/definitions/Uuid"
+        }
       }
     },
     "AnchorReview": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "actor"],
+      "required": [
+        "status",
+        "actor"
+      ],
       "properties": {
-        "status": { "$ref": "#/definitions/AnchorReviewStatus" },
-        "actor": { "type": "string", "minLength": 1 },
+        "status": {
+          "$ref": "#/definitions/AnchorReviewStatus"
+        },
+        "actor": {
+          "type": "string",
+          "minLength": 1
+        },
         "overriddenFields": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "$ref": "#/definitions/PerceptionAnchorField" }
+          "items": {
+            "$ref": "#/definitions/PerceptionAnchorField"
+          }
         }
       }
     },
     "CueSource": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["runId", "observationId", "anchorId", "suggestionId", "canvasId", "selection", "suggestionHash", "confidence"],
+      "required": [
+        "runId",
+        "observationId",
+        "anchorId",
+        "suggestionId",
+        "canvasId",
+        "selection",
+        "suggestionHash",
+        "confidence"
+      ],
       "properties": {
-        "runId": { "$ref": "#/definitions/Uuid" },
-        "observationId": { "$ref": "#/definitions/Uuid" },
-        "anchorId": { "$ref": "#/definitions/Uuid" },
-        "suggestionId": { "$ref": "#/definitions/Uuid" },
-        "canvasId": { "$ref": "#/definitions/Uuid" },
-        "selection": { "$ref": "#/definitions/VariantSelection" },
-        "suggestionHash": { "$ref": "#/definitions/Sha256" },
-        "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+        "runId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "observationId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "anchorId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "suggestionId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "canvasId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "selection": {
+          "$ref": "#/definitions/VariantSelection"
+        },
+        "suggestionHash": {
+          "$ref": "#/definitions/Sha256"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
       }
     },
     "CueApproval": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["actor", "approvedRevision"],
+      "required": [
+        "actor",
+        "approvedRevision"
+      ],
       "properties": {
-        "actor": { "type": "string", "minLength": 1 },
-        "approvedRevision": { "type": "integer", "minimum": 0 }
+        "actor": {
+          "type": "string",
+          "minLength": 1
+        },
+        "approvedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "CueSfxSuggestion": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["suggestionId", "projectId", "sourceRevision", "runId", "observationId", "anchorId", "cueId", "atMicros", "sfxAssetId", "gainDb", "reason", "confidence", "canvasId", "selection", "suggestionHash"],
+      "required": [
+        "suggestionId",
+        "projectId",
+        "sourceRevision",
+        "runId",
+        "observationId",
+        "anchorId",
+        "cueId",
+        "atMicros",
+        "sfxAssetId",
+        "gainDb",
+        "reason",
+        "confidence",
+        "canvasId",
+        "selection",
+        "suggestionHash"
+      ],
       "properties": {
-        "suggestionId": { "$ref": "#/definitions/Uuid" },
-        "projectId": { "$ref": "#/definitions/Uuid" },
-        "sourceRevision": { "type": "integer", "minimum": 0 },
-        "runId": { "$ref": "#/definitions/Uuid" },
-        "observationId": { "$ref": "#/definitions/Uuid" },
-        "anchorId": { "$ref": "#/definitions/Uuid" },
-        "cueId": { "type": "string", "minLength": 1 },
-        "atMicros": { "$ref": "#/definitions/I64Micros" },
-        "sfxAssetId": { "$ref": "#/definitions/Uuid" },
-        "gainDb": { "type": "number", "minimum": -60, "maximum": 12 },
+        "suggestionId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "projectId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "sourceRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "observationId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "anchorId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "cueId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "atMicros": {
+          "$ref": "#/definitions/I64Micros"
+        },
+        "sfxAssetId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "gainDb": {
+          "type": "number",
+          "minimum": -60,
+          "maximum": 12
+        },
         "reason": {
           "type": "string",
           "minLength": 1,
           "description": "Sprint 1 uses the fixed algorithm id approved-anchor-audio-v1."
         },
-        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-        "canvasId": { "$ref": "#/definitions/Uuid" },
-        "selection": { "$ref": "#/definitions/VariantSelection" },
-        "suggestionHash": { "$ref": "#/definitions/Sha256" }
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "canvasId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "selection": {
+          "$ref": "#/definitions/VariantSelection"
+        },
+        "suggestionHash": {
+          "$ref": "#/definitions/Sha256"
+        }
       }
     },
     "AnchorOverrideOperation": {
@@ -441,60 +1057,118 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["op", "path", "value"],
+          "required": [
+            "op",
+            "path",
+            "value"
+          ],
           "properties": {
-            "op": { "const": "replace" },
-            "path": { "const": "/label" },
-            "value": { "type": "string", "minLength": 1 }
+            "op": {
+              "const": "replace"
+            },
+            "path": {
+              "const": "/label"
+            },
+            "value": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["op", "path", "value"],
+          "required": [
+            "op",
+            "path",
+            "value"
+          ],
           "properties": {
-            "op": { "const": "replace" },
-            "path": { "const": "/startMicros" },
-            "value": { "$ref": "#/definitions/I64Micros" }
+            "op": {
+              "const": "replace"
+            },
+            "path": {
+              "const": "/startMicros"
+            },
+            "value": {
+              "$ref": "#/definitions/I64Micros"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["op", "path", "value"],
+          "required": [
+            "op",
+            "path",
+            "value"
+          ],
           "properties": {
-            "op": { "const": "replace" },
-            "path": { "const": "/endMicros" },
-            "value": { "$ref": "#/definitions/I64Micros" }
+            "op": {
+              "const": "replace"
+            },
+            "path": {
+              "const": "/endMicros"
+            },
+            "value": {
+              "$ref": "#/definitions/I64Micros"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["op", "path", "value"],
+          "required": [
+            "op",
+            "path",
+            "value"
+          ],
           "properties": {
-            "op": { "const": "replace" },
-            "path": { "const": "/bbox" },
-            "value": { "$ref": "#/definitions/PerceptionRect" }
+            "op": {
+              "const": "replace"
+            },
+            "path": {
+              "const": "/bbox"
+            },
+            "value": {
+              "$ref": "#/definitions/PerceptionRect"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["op", "path", "value"],
+          "required": [
+            "op",
+            "path",
+            "value"
+          ],
           "properties": {
-            "op": { "const": "add" },
-            "path": { "const": "/bbox" },
-            "value": { "$ref": "#/definitions/PerceptionRect" }
+            "op": {
+              "const": "add"
+            },
+            "path": {
+              "const": "/bbox"
+            },
+            "value": {
+              "$ref": "#/definitions/PerceptionRect"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["op", "path"],
+          "required": [
+            "op",
+            "path"
+          ],
           "properties": {
-            "op": { "const": "remove" },
-            "path": { "const": "/bbox" }
+            "op": {
+              "const": "remove"
+            },
+            "path": {
+              "const": "/bbox"
+            }
           }
         }
       ],
@@ -503,12 +1177,16 @@
     "AnchorOverridePatch": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["operations"],
+      "required": [
+        "operations"
+      ],
       "properties": {
         "operations": {
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "#/definitions/AnchorOverrideOperation" }
+          "items": {
+            "$ref": "#/definitions/AnchorOverrideOperation"
+          }
         }
       }
     },
@@ -517,173 +1195,320 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["type", "patch"],
+          "required": [
+            "type",
+            "patch"
+          ],
           "properties": {
-            "type": { "const": "project.patch" },
-            "patch": { "$ref": "#/definitions/ProjectPatch" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "trackId", "clip"],
-          "properties": {
-            "type": { "const": "timeline.insert_clip" },
-            "trackId": { "$ref": "#/definitions/Uuid" },
-            "clip": { "$ref": "#/definitions/Clip" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "clipId", "patch"],
-          "properties": {
-            "type": { "const": "timeline.update_clip" },
-            "clipId": { "$ref": "#/definitions/Uuid" },
-            "patch": { "$ref": "#/definitions/JsonPatchOperation" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "clipId"],
-          "properties": {
-            "type": { "const": "timeline.remove_clip" },
-            "clipId": { "$ref": "#/definitions/Uuid" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "anchor"],
-          "properties": {
-            "type": { "const": "anchors.upsert" },
-            "anchor": { "$ref": "#/definitions/SemanticAnchor" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "anchorId"],
-          "properties": {
-            "type": { "const": "anchors.remove" },
-            "anchorId": { "$ref": "#/definitions/Uuid" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "cue"],
-          "properties": {
-            "type": { "const": "cue.link_sfx" },
-            "cue": { "$ref": "#/definitions/CueToSfx" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "variant"],
-          "properties": {
-            "type": { "const": "variants.upsert" },
-            "variant": { "$ref": "#/definitions/VariantOverlay" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "variantId"],
-          "properties": {
-            "type": { "const": "variants.remove" },
-            "variantId": { "$ref": "#/definitions/Uuid" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "trackId", "clip"],
-          "properties": {
-            "type": { "const": "timeline.ripple_insert" },
-            "trackId": { "$ref": "#/definitions/Uuid" },
-            "clip": { "$ref": "#/definitions/Clip" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "trackId", "clipId"],
-          "properties": {
-            "type": { "const": "timeline.ripple_remove" },
-            "trackId": { "$ref": "#/definitions/Uuid" },
-            "clipId": { "$ref": "#/definitions/Uuid" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "trackId", "clipId", "edge", "timeMicros"],
-          "properties": {
-            "type": { "const": "timeline.ripple_trim" },
-            "trackId": { "$ref": "#/definitions/Uuid" },
-            "clipId": { "$ref": "#/definitions/Uuid" },
-            "edge": { "enum": ["in", "out"] },
-            "timeMicros": { "$ref": "#/definitions/I64Micros" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "checkpoint"],
-          "properties": {
-            "type": { "const": "checkpoints.upsert" },
-            "checkpoint": { "$ref": "#/definitions/Checkpoint" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "checkpointId"],
-          "properties": {
-            "type": { "const": "checkpoints.remove" },
-            "checkpointId": { "$ref": "#/definitions/Uuid" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type"],
-          "properties": {
-            "type": { "const": "history.undo" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type"],
-          "properties": {
-            "type": { "const": "history.redo" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["type", "mode", "commands"],
-          "properties": {
-            "type": { "const": "transaction.apply" },
-            "mode": { "const": "all_or_nothing" },
-            "commands": {
-              "type": "array",
-              "minItems": 1,
-              "items": { "$ref": "#/definitions/CommandBody" }
+            "type": {
+              "const": "project.patch"
+            },
+            "patch": {
+              "$ref": "#/definitions/ProjectPatch"
             }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["type", "run"],
+          "required": [
+            "type",
+            "trackId",
+            "clip"
+          ],
           "properties": {
-            "type": { "const": "perception.runs.record" },
-            "run": { "$ref": "#/definitions/PerceptionRun" },
+            "type": {
+              "const": "timeline.insert_clip"
+            },
+            "trackId": {
+              "$ref": "#/definitions/Uuid"
+            },
+            "clip": {
+              "$ref": "#/definitions/Clip"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "clipId",
+            "patch"
+          ],
+          "properties": {
+            "type": {
+              "const": "timeline.update_clip"
+            },
+            "clipId": {
+              "$ref": "#/definitions/Uuid"
+            },
+            "patch": {
+              "$ref": "#/definitions/JsonPatchOperation"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "clipId"
+          ],
+          "properties": {
+            "type": {
+              "const": "timeline.remove_clip"
+            },
+            "clipId": {
+              "$ref": "#/definitions/Uuid"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "anchor"
+          ],
+          "properties": {
+            "type": {
+              "const": "anchors.upsert"
+            },
+            "anchor": {
+              "$ref": "#/definitions/SemanticAnchor"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "anchorId"
+          ],
+          "properties": {
+            "type": {
+              "const": "anchors.remove"
+            },
+            "anchorId": {
+              "$ref": "#/definitions/Uuid"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "cue"
+          ],
+          "properties": {
+            "type": {
+              "const": "cue.link_sfx"
+            },
+            "cue": {
+              "$ref": "#/definitions/CueToSfx"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "variant"
+          ],
+          "properties": {
+            "type": {
+              "const": "variants.upsert"
+            },
+            "variant": {
+              "$ref": "#/definitions/VariantOverlay"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "variantId"
+          ],
+          "properties": {
+            "type": {
+              "const": "variants.remove"
+            },
+            "variantId": {
+              "$ref": "#/definitions/Uuid"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "trackId",
+            "clip"
+          ],
+          "properties": {
+            "type": {
+              "const": "timeline.ripple_insert"
+            },
+            "trackId": {
+              "$ref": "#/definitions/Uuid"
+            },
+            "clip": {
+              "$ref": "#/definitions/Clip"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "trackId",
+            "clipId"
+          ],
+          "properties": {
+            "type": {
+              "const": "timeline.ripple_remove"
+            },
+            "trackId": {
+              "$ref": "#/definitions/Uuid"
+            },
+            "clipId": {
+              "$ref": "#/definitions/Uuid"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "trackId",
+            "clipId",
+            "edge",
+            "timeMicros"
+          ],
+          "properties": {
+            "type": {
+              "const": "timeline.ripple_trim"
+            },
+            "trackId": {
+              "$ref": "#/definitions/Uuid"
+            },
+            "clipId": {
+              "$ref": "#/definitions/Uuid"
+            },
+            "edge": {
+              "enum": [
+                "in",
+                "out"
+              ]
+            },
+            "timeMicros": {
+              "$ref": "#/definitions/I64Micros"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "checkpoint"
+          ],
+          "properties": {
+            "type": {
+              "const": "checkpoints.upsert"
+            },
+            "checkpoint": {
+              "$ref": "#/definitions/Checkpoint"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "checkpointId"
+          ],
+          "properties": {
+            "type": {
+              "const": "checkpoints.remove"
+            },
+            "checkpointId": {
+              "$ref": "#/definitions/Uuid"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "history.undo"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "history.redo"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "mode",
+            "commands"
+          ],
+          "properties": {
+            "type": {
+              "const": "transaction.apply"
+            },
+            "mode": {
+              "const": "all_or_nothing"
+            },
+            "commands": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/definitions/CommandBody"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "run"
+          ],
+          "properties": {
+            "type": {
+              "const": "perception.runs.record"
+            },
+            "run": {
+              "$ref": "#/definitions/PerceptionRun"
+            },
             "runHandle": {
               "type": "string",
               "minLength": 1,
@@ -694,60 +1519,129 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["type", "runId", "observationId", "actor"],
+          "required": [
+            "type",
+            "runId",
+            "observationId",
+            "actor"
+          ],
           "properties": {
-            "type": { "const": "anchors.propose" },
-            "runId": { "$ref": "#/definitions/Uuid" },
-            "observationId": { "$ref": "#/definitions/Uuid" },
-            "actor": { "type": "string", "minLength": 1 },
-            "anchorId": { "$ref": "#/definitions/Uuid" }
+            "type": {
+              "const": "anchors.propose"
+            },
+            "runId": {
+              "$ref": "#/definitions/Uuid"
+            },
+            "observationId": {
+              "$ref": "#/definitions/Uuid"
+            },
+            "actor": {
+              "type": "string",
+              "minLength": 1
+            },
+            "anchorId": {
+              "$ref": "#/definitions/Uuid"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["type", "anchorId", "actor", "status"],
+          "required": [
+            "type",
+            "anchorId",
+            "actor",
+            "status"
+          ],
           "properties": {
-            "type": { "const": "anchors.review" },
-            "anchorId": { "$ref": "#/definitions/Uuid" },
-            "actor": { "type": "string", "minLength": 1 },
-            "status": { "enum": ["approved", "rejected"] },
-            "rationale": { "type": "string" }
+            "type": {
+              "const": "anchors.review"
+            },
+            "anchorId": {
+              "$ref": "#/definitions/Uuid"
+            },
+            "actor": {
+              "type": "string",
+              "minLength": 1
+            },
+            "status": {
+              "enum": [
+                "approved",
+                "rejected"
+              ]
+            },
+            "rationale": {
+              "type": "string"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["type", "anchorId", "actor", "patch"],
+          "required": [
+            "type",
+            "anchorId",
+            "actor",
+            "patch"
+          ],
           "properties": {
-            "type": { "const": "anchors.override" },
-            "anchorId": { "$ref": "#/definitions/Uuid" },
-            "actor": { "type": "string", "minLength": 1 },
-            "patch": { "$ref": "#/definitions/AnchorOverridePatch" },
-            "rationale": { "type": "string" }
+            "type": {
+              "const": "anchors.override"
+            },
+            "anchorId": {
+              "$ref": "#/definitions/Uuid"
+            },
+            "actor": {
+              "type": "string",
+              "minLength": 1
+            },
+            "patch": {
+              "$ref": "#/definitions/AnchorOverridePatch"
+            },
+            "rationale": {
+              "type": "string"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["type", "suggestion", "actor"],
+          "required": [
+            "type",
+            "suggestion",
+            "actor"
+          ],
           "properties": {
-            "type": { "const": "cue.accept_suggestion" },
-            "suggestion": { "$ref": "#/definitions/CueSfxSuggestion" },
-            "actor": { "type": "string", "minLength": 1 }
+            "type": {
+              "const": "cue.accept_suggestion"
+            },
+            "suggestion": {
+              "$ref": "#/definitions/CueSfxSuggestion"
+            },
+            "actor": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["type", "variantIds"],
+          "required": [
+            "type",
+            "variantIds"
+          ],
           "properties": {
-            "type": { "const": "variants.rebase" },
+            "type": {
+              "const": "variants.rebase"
+            },
             "variantIds": {
               "type": "array",
               "minItems": 1,
               "uniqueItems": true,
-              "items": { "$ref": "#/definitions/Uuid" }
+              "items": {
+                "$ref": "#/definitions/Uuid"
+              }
             }
           }
         }
@@ -756,21 +1650,42 @@
     "EditorCommand": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["commandId", "expectedRevision", "body"],
+      "required": [
+        "commandId",
+        "expectedRevision",
+        "body"
+      ],
       "properties": {
-        "commandId": { "$ref": "#/definitions/Uuid" },
-        "expectedRevision": { "$ref": "#/definitions/ExpectedRevision" },
-        "body": { "$ref": "#/definitions/CommandBody" }
+        "commandId": {
+          "$ref": "#/definitions/Uuid"
+        },
+        "expectedRevision": {
+          "$ref": "#/definitions/ExpectedRevision"
+        },
+        "body": {
+          "$ref": "#/definitions/CommandBody"
+        }
       }
     },
     "RevisionConflictData": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["expectedRevision", "actualRevision"],
+      "required": [
+        "expectedRevision",
+        "actualRevision"
+      ],
       "properties": {
-        "expectedRevision": { "type": "integer", "minimum": 0 },
-        "actualRevision": { "type": "integer", "minimum": 0 },
-        "commandId": { "$ref": "#/definitions/Uuid" }
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actualRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "commandId": {
+          "$ref": "#/definitions/Uuid"
+        }
       }
     },
     "CommandError": {
@@ -778,26 +1693,127 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["code", "message", "data"],
+          "required": [
+            "code",
+            "message",
+            "data"
+          ],
           "properties": {
-            "code": { "const": "REVISION_CONFLICT" },
-            "message": { "type": "string", "minLength": 1 },
-            "data": { "$ref": "#/definitions/RevisionConflictData" },
-            "retryable": { "const": false }
+            "code": {
+              "const": "REVISION_CONFLICT"
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            },
+            "data": {
+              "$ref": "#/definitions/RevisionConflictData"
+            },
+            "retryable": {
+              "const": false
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["code", "message"],
+          "required": [
+            "code",
+            "message"
+          ],
           "properties": {
-            "code": { "enum": ["TRANSACTION_CONFLICT", "VALIDATION_FAILED", "NOT_FOUND", "UNSUPPORTED", "INTERNAL"] },
-            "message": { "type": "string", "minLength": 1 },
-            "data": { "type": "object" },
-            "retryable": { "type": "boolean" }
+            "code": {
+              "enum": [
+                "TRANSACTION_CONFLICT",
+                "VALIDATION_FAILED",
+                "NOT_FOUND",
+                "UNSUPPORTED",
+                "INTERNAL"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            },
+            "data": {
+              "type": "object"
+            },
+            "retryable": {
+              "type": "boolean"
+            }
           }
         }
       ]
+    },
+    "WebSceneRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^[A-Za-z0-9_\\-\\u0080-\\uFFFF][A-Za-z0-9._\\-\\u0080-\\uFFFF]*(/[A-Za-z0-9_\\-\\u0080-\\uFFFF][A-Za-z0-9._\\-\\u0080-\\uFFFF]*)*\\.html$",
+          "description": "Project-relative POSIX path to a self-contained Web Scene HTML file. Absolute paths, parent traversal, backslashes, control characters and non-HTML files are rejected by schema and by nle-core."
+        }
+      }
+    },
+    "MgOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "key",
+        "property",
+        "value"
+      ],
+      "properties": {
+        "target": {
+          "enum": [
+            "template",
+            "scene"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "property": {
+          "enum": [
+            "value",
+            "text",
+            "x",
+            "y",
+            "width",
+            "height",
+            "fontSize",
+            "color",
+            "opacity",
+            "rotation",
+            "scale",
+            "visible"
+          ]
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 2000
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        }
+      },
+      "description": "Structured human override (M4 Sprint 2A v1.3). target=template requires property=value and a declared top-level shot prop key other than depthLayer/tracking/adaptive; target=scene addresses one [data-nle-id] element of the Web Scene. Uniqueness of (target,key,property) and effective prop validation are enforced by nle-core/bridge."
     }
   }
 }

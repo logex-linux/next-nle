@@ -411,10 +411,20 @@ fn the_cli_envelope_helper_names_the_selected_surface_and_never_the_default() {
     );
     // An unsupported version in the request is refused, not negotiated forward.
     let mut unknown = request(json!(1), "core.health", json!({}));
-    unknown["contractVersion"] = json!("1.3.0");
+    unknown["contractVersion"] = json!("9.9.9");
     assert_eq!(
         selected.outgoing(unknown),
-        Err(VersionFault::Unsupported("1.3.0".into()))
+        Err(VersionFault::Unsupported("9.9.9".into()))
+    );
+    // A supported but differently selected surface is still a client conflict.
+    let mut newer = request(json!(1), "core.health", json!({}));
+    newer["contractVersion"] = json!("1.3.0");
+    assert_eq!(
+        selected.outgoing(newer),
+        Err(VersionFault::Conflict {
+            request: "1.3.0".into(),
+            selected: "1.2.0".into()
+        })
     );
     assert_eq!(VersionFault::Unsupported(String::new()).code(), -32601);
 
@@ -613,6 +623,8 @@ fn bind_base_mg(service: &Service, project: &Value) {
         codec: "ffv1".into(),
         fps: json!({"numerator":30,"denominator":1}),
         duration_micros: Some(I64Micros::from_i64(2_000_000)),
+        overrides: None,
+        web_scene: None,
     };
     let hash = key.hash().unwrap();
     let bytes = nle_media::render::frame_bytes(64, 36).unwrap();

@@ -28,7 +28,9 @@ export type NextNleRPCAndMCPContract =
   | PerceptionCuesSuggestParams
   | PerceptionVariantsEvaluateMatrixParams
   | PerceptionCapabilitiesParams
-  | VariantMatrixResult;
+  | VariantMatrixResult
+  | WebSceneRenderResult
+  | WebSceneRenderParams;
 export type RequestId = string | number;
 export type RpcMethod =
   | "core.health"
@@ -56,11 +58,12 @@ export type RpcMethod =
   | "perception.runs.analyze"
   | "perception.cues.suggest"
   | "perception.variants.evaluate_matrix"
-  | "full.session.capabilities";
+  | "full.session.capabilities"
+  | "motion.webscene.render";
 /**
  * Versioned contract surface. An unsupported version is rejected; it never negotiates forward to a newer catalog.
  */
-export type ContractVersion = "1.0.0" | "1.1.0" | "1.2.0";
+export type ContractVersion = "1.0.0" | "1.1.0" | "1.2.0" | "1.3.0";
 export type ToolTier = "core" | "motion" | "full";
 /**
  * Tool input/output schema. A tool may reference an existing typed contract definition instead of degrading to an anonymous object.
@@ -169,7 +172,7 @@ export interface RpcRequest {
   /**
    * Omitted means the legacy 1.1.0 surface. An explicit version selects that catalog; new v1.2 methods require 1.2.0 and are rejected under an older selection by the bridge runtime.
    */
-  contractVersion?: "1.0.0" | "1.1.0" | "1.2.0";
+  contractVersion?: "1.0.0" | "1.1.0" | "1.2.0" | "1.3.0";
 }
 export interface RpcResponse {
   jsonrpc: "2.0";
@@ -315,6 +318,10 @@ export interface PerceptionRun {
   provenance: PerceptionProvenance;
   determinism: PerceptionDeterminism;
   observations: PerceptionObservation[];
+  /**
+   * Additive v1.3 evidence domain. Absent means picture (legacy: inputFingerprint is bound to the full composited picture determinant). plate binds the fingerprint to the live-action base plate (non-MG layers) so an approved anchor stays verifiable after behind/above MG clips are composed, as long as the plate bytes, canvas and variant are unchanged.
+   */
+  evidenceDomain?: "picture" | "plate";
 }
 export interface PerceptionProvenance {
   platform: PerceptionPlatform;
@@ -393,6 +400,10 @@ export interface PerceptionRunsAnalyzeParams {
   canvasId?: Uuid;
   backend?: PerceptionBackend;
   selection: VariantSelection;
+  /**
+   * Additive v1.3 evidence domain. Absent means picture (legacy: inputFingerprint is bound to the full composited picture determinant). plate binds the fingerprint to the live-action base plate (non-MG layers) so an approved anchor stays verifiable after behind/above MG clips are composed, as long as the plate bytes, canvas and variant are unchanged.
+   */
+  evidenceDomain?: "picture" | "plate";
 }
 export interface PerceptionCuesSuggestParams {
   expectedRevision: number;
@@ -575,11 +586,44 @@ export interface ProjectMgClip {
   handoffOut?: {
     [k: string]: unknown;
   };
+  depthLayer?: "above_subject" | "behind_subject";
+  webScene?: ProjectWebSceneRef;
+  /**
+   * @maxItems 64
+   */
+  overrides?: ProjectMgOverride[];
 }
 export interface ProjectAnchorRef {
   anchorId: Uuid;
   offsetMicros?: I64Micros;
   mode?: "follow" | "attach" | "avoid";
+}
+export interface ProjectWebSceneRef {
+  /**
+   * Project-relative POSIX path to a self-contained Web Scene HTML file. Absolute paths, parent traversal, backslashes, control characters and non-HTML files are rejected by schema and by nle-core.
+   */
+  path: string;
+}
+/**
+ * Structured human override (M4 Sprint 2A v1.3). target=template requires property=value and a declared top-level shot prop key other than depthLayer/tracking/adaptive; target=scene addresses one [data-nle-id] element of the Web Scene. Uniqueness of (target,key,property) and effective prop validation are enforced by nle-core/bridge.
+ */
+export interface ProjectMgOverride {
+  target: "template" | "scene";
+  key: string;
+  property:
+    | "value"
+    | "text"
+    | "x"
+    | "y"
+    | "width"
+    | "height"
+    | "fontSize"
+    | "color"
+    | "opacity"
+    | "rotation"
+    | "scale"
+    | "visible";
+  value: string | number | boolean;
 }
 export interface ProjectOverlayClip {
   type: "overlay";
@@ -733,4 +777,141 @@ export interface VariantConflict {
     | "unprovable_identity";
   baseValue?: unknown;
   currentValue?: unknown;
+}
+export interface WebSceneRenderResult {
+  clipId: Uuid;
+  canvasId: Uuid;
+  revision: number;
+  scene: {
+    /**
+     * Project-relative POSIX path to a self-contained Web Scene HTML file. Absolute paths, parent traversal, backslashes, control characters and non-HTML files are rejected by schema and by nle-core.
+     */
+    path: string;
+    sha256: Sha256;
+  };
+  contextHash: Sha256;
+  overridesHash: Sha256;
+  admissionId: Uuid;
+  locator: string;
+  sourceHash: Sha256;
+  frameCount: number;
+  /**
+   * @minItems 1
+   * @maxItems 600
+   */
+  frameHashes: [Sha256, ...Sha256[]];
+  key: {
+    shotId: string;
+    sourceHash: Sha256;
+    props: {
+      [k: string]: unknown;
+    };
+    viewport: ProjectCanvasSpec;
+    seed: number;
+    handoffIn: {
+      [k: string]: unknown;
+    };
+    handoffOut: {
+      [k: string]: unknown;
+    };
+    codec: "preferred" | "ffv1" | "lossless" | "hevc-alpha" | "prores4444";
+    fps: ProjectRational;
+    durationMicros?: I64Micros;
+    /**
+     * @maxItems 64
+     */
+    overrides?: ProjectMgOverride[];
+    webScene: {
+      /**
+       * Project-relative POSIX path to a self-contained Web Scene HTML file. Absolute paths, parent traversal, backslashes, control characters and non-HTML files are rejected by schema and by nle-core.
+       */
+      path: string;
+      sha256: Sha256;
+      contextHash: Sha256;
+      overridesHash: Sha256;
+    };
+  };
+  admission: WebSceneAdmission;
+}
+export interface WebSceneAdmission {
+  status: "pass";
+  algorithm: "web-scene-admission-v1";
+  /**
+   * @minItems 1
+   * @maxItems 6
+   */
+  sampledTimesMicros:
+    | [I64Micros]
+    | [I64Micros, I64Micros]
+    | [I64Micros, I64Micros, I64Micros]
+    | [I64Micros, I64Micros, I64Micros, I64Micros]
+    | [I64Micros, I64Micros, I64Micros, I64Micros, I64Micros]
+    | [I64Micros, I64Micros, I64Micros, I64Micros, I64Micros, I64Micros];
+  /**
+   * @minItems 1
+   * @maxItems 6
+   */
+  orderA:
+    | [number]
+    | [number, number]
+    | [number, number, number]
+    | [number, number, number, number]
+    | [number, number, number, number, number]
+    | [number, number, number, number, number, number];
+  /**
+   * @minItems 1
+   * @maxItems 6
+   */
+  orderB:
+    | [number]
+    | [number, number]
+    | [number, number, number]
+    | [number, number, number, number]
+    | [number, number, number, number, number]
+    | [number, number, number, number, number, number];
+  /**
+   * @minItems 1
+   * @maxItems 6
+   */
+  samples:
+    | [WebSceneAdmissionSample]
+    | [WebSceneAdmissionSample, WebSceneAdmissionSample]
+    | [WebSceneAdmissionSample, WebSceneAdmissionSample, WebSceneAdmissionSample]
+    | [WebSceneAdmissionSample, WebSceneAdmissionSample, WebSceneAdmissionSample, WebSceneAdmissionSample]
+    | [
+        WebSceneAdmissionSample,
+        WebSceneAdmissionSample,
+        WebSceneAdmissionSample,
+        WebSceneAdmissionSample,
+        WebSceneAdmissionSample
+      ]
+    | [
+        WebSceneAdmissionSample,
+        WebSceneAdmissionSample,
+        WebSceneAdmissionSample,
+        WebSceneAdmissionSample,
+        WebSceneAdmissionSample,
+        WebSceneAdmissionSample
+      ];
+  forbiddenApis: string[];
+  blockedRequests: string[];
+  consoleErrors: string[];
+  fontErrors: string[];
+  textOverflows: string[];
+}
+export interface WebSceneAdmissionSample {
+  timeMicros: I64Micros;
+  frameIndex: number;
+  sha256A: Sha256;
+  sha256B: Sha256;
+  equal: boolean;
+}
+/**
+ * v1.3 motion.webscene.render request: read-only, renders all frames of a Web Scene MG clip under the offline sandbox, runs double-shuffled admission and publishes an ingest admission token.
+ */
+export interface WebSceneRenderParams {
+  clipId: Uuid;
+  canvasId: Uuid;
+  expectedRevision: number;
+  variantId?: Uuid;
 }

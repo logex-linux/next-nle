@@ -60,6 +60,54 @@ export interface RevisionEventReceipt {
 
 export type ApplyResult = { ok: true; revision: number; project: Project } | { ok: false; error: CommandError };
 
+/**
+ * Structural `motion.webscene.render` receipt (contracts rpc-mcp
+ * `WebSceneRenderResult`): the opaque admission id, the rendered locator and
+ * the exact MgKey the cache ingest must forward. The bridge never fabricates
+ * one: only the native v1.3 surface issues it.
+ */
+export interface WebSceneRenderResult {
+  clipId: string;
+  canvasId: string;
+  revision: number;
+  admissionId: string;
+  locator: string;
+  sourceHash: string;
+  key: Record<string, unknown>;
+  contextHash?: string;
+  overridesHash?: string;
+  frameCount?: number;
+  frameHashes?: string[];
+  scene?: { path: string; sha256: string };
+  admission?: Record<string, unknown>;
+}
+
+/** `motion_webscene_render` input: one clip on one canvas at one revision. */
+export interface MotionWebsceneRenderInput {
+  clipId: string;
+  canvasId: string;
+  expectedRevision: number;
+  variantId?: string;
+}
+
+/** `media_cache_ingest_v13` input: the additive v1.3 ingest lane (carries `admissionId`). */
+export interface MediaCacheIngestV13Input {
+  clipId: string;
+  key: Record<string, unknown>;
+  locator: string;
+  expectedRevision: number;
+  variantId?: string;
+  video?: boolean;
+  admissionId?: string;
+}
+
+/** `motion_composite_compile` input: one deterministic composite recipe. */
+export interface MotionCompositeCompileInput {
+  commandId: string;
+  expectedRevision: number;
+  recipe: Record<string, unknown>;
+}
+
 export type AssetKind = 'footage' | 'audio' | 'image';
 
 export interface MediaProbeReceipt {
@@ -188,6 +236,18 @@ export interface EditorBridge {
   getProject(): Promise<Project>;
   /** The only mutation entry point. */
   apply(command: EditorCommand): Promise<ApplyResult>;
+  /**
+   * The v1.3 mutation lane (`dispatch_v13`, explicit `1.3.0` surface). Same
+   * `EditorCommand` shape and `ApplyResult` as `apply`, but v1.3 bodies and
+   * documents with v1.3 MgClip members are only reachable here.
+   */
+  dispatchV13?(command: EditorCommand): Promise<ApplyResult>;
+  /** `motion.webscene.render` — admitted Web Scene frames + one-time admission id. */
+  motionWebsceneRender?(input: MotionWebsceneRenderInput): Promise<WebSceneRenderResult>;
+  /** `media_cache_ingest_v13` — binds an admitted Web Scene render (requires `admissionId`). */
+  mediaCacheIngestV13?(input: MediaCacheIngestV13Input): Promise<unknown>;
+  /** `motion.composite.compile` — compiles a v1.3 recipe into one atomic EditorCommand (never applies it). */
+  motionCompositeCompile?(input: MotionCompositeCompileInput): Promise<EditorCommand>;
 
   probeMedia?(locator: string): Promise<MediaProbeReceipt>;
   importAsset?(request: AssetImportRequest): Promise<AssetImportReceipt>;

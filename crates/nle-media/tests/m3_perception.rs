@@ -1169,6 +1169,8 @@ fn bind_test_mg(
         codec: "ffv1".into(),
         fps,
         duration_micros: Some(I64Micros::from_i64(1_000_000)),
+        overrides: None,
+        web_scene: None,
     };
     let hash = key.hash().unwrap();
     let frame_count = 30u64;

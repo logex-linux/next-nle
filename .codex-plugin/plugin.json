@@ -1,0 +1,23 @@
+{
+  "name": "next-nle",
+  "description": "AI-native macOS NLE and deterministic code-motion engine; skills teach coding agents to direct Vibe Motion, hybrid live-action/Web Scene composition, and evidence-based QC.",
+  "author": {
+    "name": "next-nle contributors"
+  },
+  "keywords": [
+    "video",
+    "nle",
+    "motion-graphics",
+    "agents",
+    "animation"
+  ],
+  "skills": [
+    "./skills/"
+  ],
+  "interface": {
+    "displayName": "next-nle",
+    "shortDescription": "AI-native NLE and deterministic motion engine for coding agents.",
+    "category": "Coding",
+    "developerName": "next-nle contributors"
+  }
+}

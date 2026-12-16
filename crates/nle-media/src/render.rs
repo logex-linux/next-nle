@@ -114,6 +114,61 @@ struct MgBindingKey {
 /// Normalize an optional variant selector to a distinct, non-colliding token.
 /// `None` (base project) and every variant id keep separate identities even when
 /// their evaluated content is equal.
+/// Tracks of the live-action plate: MG tracks and MG clips are stripped while every
+/// non-MG track, its order and its remaining clips are kept verbatim.
+fn plate_tracks(project: &Value) -> Result<Vec<Value>> {
+    let tracks = project["tracks"]
+        .as_array()
+        .ok_or_else(|| MediaError::new("INVALID_SNAPSHOT", "track list is invalid"))?;
+    let mut output = Vec::new();
+    for track in tracks {
+        let clips = track["clips"]
+            .as_array()
+            .ok_or_else(|| MediaError::new("INVALID_SNAPSHOT", "clip list is invalid"))?;
+        let kept: Vec<Value> = clips
+            .iter()
+            .filter(|clip| clip["type"] != "mg")
+            .cloned()
+            .collect();
+        // An MG track (or a track whose only clips were MG) is not part of the plate.
+        if track["kind"] == "mg" || (!clips.is_empty() && kept.is_empty()) {
+            continue;
+        }
+        let mut filtered = track.clone();
+        filtered["clips"] = Value::Array(kept);
+        output.push(filtered);
+    }
+    Ok(output)
+}
+
+fn plate_project(snapshot: &RenderSnapshot) -> Result<Value> {
+    Ok(json!({
+        "id": snapshot.project["id"],
+        "timebase": snapshot.project["timebase"],
+        "canvases": snapshot.project["canvases"],
+        "assets": snapshot.project["assets"],
+        "tracks": plate_tracks(&snapshot.project)?,
+        "variants": snapshot.project["variants"],
+    }))
+}
+
+/// Identity of the live-action plate: non-MG picture material plus canvas, variant and
+/// asset/timebase identity. MG clips, MG bindings, anchors, review metadata and provenance
+/// never enter this determinant, so inserting or rebinding MG cannot invalidate a plate run.
+pub fn plate_picture_determinant(snapshot: &RenderSnapshot) -> Result<String> {
+    let project = plate_project(snapshot)?;
+    let identity = json!({
+        "version": 1,
+        "variant": snapshot.variant,
+        "project": project,
+        "canvas": snapshot.canvas,
+    });
+    Ok(crate::digest(&crate::canonical_json(&identity)?))
+}
+
+/// Normalize an optional variant selector to a distinct, non-colliding token.
+/// `None` (base project) and every variant id keep separate identities even when
+/// their evaluated content is equal.
 pub fn normalize_variant(variant: Option<&str>) -> Result<String> {
     match variant {
         None => Ok("base:".into()),
@@ -217,6 +272,30 @@ impl RenderEngine {
         canvas_id: Option<&str>,
     ) -> Result<RenderSnapshot> {
         self.snapshot_variant(project, canvas_id, None)
+    }
+    /// Derive a snapshot that contains only the non-MG live-action plate layers.
+    /// The project keeps its id/timebase/canvases/assets/variants and non-MG tracks in order,
+    /// with every MG clip and MG binding removed.
+    pub fn plate_snapshot(&self, snapshot: &RenderSnapshot) -> Result<RenderSnapshot> {
+        let project = plate_project(snapshot)?;
+        let plate_determinant = plate_picture_determinant(snapshot)?;
+        let layers: Vec<RenderLayer> = snapshot
+            .layers
+            .iter()
+            .filter(|layer| layer.clip["type"] != "mg")
+            .cloned()
+            .collect();
+        Ok(RenderSnapshot {
+            project: Arc::new(project),
+            canvas: snapshot.canvas.clone(),
+            mg: BTreeMap::new(),
+            determinant: plate_determinant.clone(),
+            picture_determinant: plate_determinant,
+            variant: snapshot.variant.clone(),
+            semantic_anchors: snapshot.semantic_anchors.clone(),
+            cue_sfx: snapshot.cue_sfx.clone(),
+            layers: layers.into(),
+        })
     }
     /// Variant-aware snapshot: selects only MG bindings scoped to the resolved
     /// canvas and the normalized variant, from a single consistent table view.
@@ -375,7 +454,7 @@ impl RenderEngine {
             .clone()
             .into();
         let cue_sfx = project["cueToSfx"].as_array().unwrap().clone().into();
-        Ok(RenderSnapshot {
+        let snapshot = RenderSnapshot {
             project,
             canvas,
             mg: selected_mg,
@@ -385,7 +464,44 @@ impl RenderEngine {
             semantic_anchors,
             cue_sfx,
             layers: layers.into(),
-        })
+        };
+        for (clip_id, cache) in &snapshot.mg {
+            let clip = snapshot.project["tracks"].as_array().and_then(|tracks| {
+                tracks.iter().find_map(|track| {
+                    track["clips"].as_array().and_then(|clips| {
+                        clips
+                            .iter()
+                            .find(|clip| clip["id"] == clip_id.as_str() && clip["type"] == "mg")
+                    })
+                })
+            });
+            let Some(clip) = clip else { continue };
+            if clip.get("webScene").is_none() {
+                continue;
+            }
+            let (scene_sha, context_hash, overrides_hash) =
+                crate::web_scene::expected_web_scene_identity(
+                    self,
+                    &self.root,
+                    &snapshot,
+                    clip,
+                    &snapshot.canvas,
+                )?;
+            let web = cache.determinants.web_scene.as_ref().ok_or_else(|| {
+                MediaError::new("MG_CACHE_STALE", "Web Scene cache has no scene identity")
+            })?;
+            if web["path"] != clip["webScene"]["path"]
+                || web["sha256"] != json!(scene_sha)
+                || web["contextHash"] != json!(context_hash)
+                || web["overridesHash"] != json!(overrides_hash)
+            {
+                return Err(MediaError::new(
+                    "MG_CACHE_STALE",
+                    "Web Scene identity changed; re-render and re-ingest the scene",
+                ));
+            }
+        }
+        Ok(snapshot)
     }
     pub fn decode_frame(
         &self,
@@ -468,6 +584,30 @@ impl RenderEngine {
     /// One compiled immutable plan for playback, inspection, capture and export.
     pub fn render_frame(&self, snapshot: &RenderSnapshot, time_us: i64) -> Result<Frame> {
         self.render_layers(snapshot, time_us, false)
+    }
+    /// Live-action plate frame: the same base composite used by `render_depth_layers`, with
+    /// every MG layer omitted. Footage/overlay layers are composited in order; subtitles and
+    /// enabled overlays keep their existing explicit-renderer errors.
+    pub fn plate_frame(&self, snapshot: &RenderSnapshot, time_us: i64) -> Result<Frame> {
+        if time_us < 0 {
+            return Err(MediaError::new(
+                "INVALID_TIME",
+                "negative timeline render time",
+            ));
+        }
+        let (width, height) = dimensions(&snapshot.canvas)?;
+        let active: Vec<_> = snapshot
+            .layers
+            .iter()
+            .filter(|layer| time_us >= layer.start && time_us < layer.start + layer.duration)
+            .filter(|layer| layer.clip["type"] != "mg")
+            .collect();
+        let mut base = vec![0u8; frame_bytes(width, height)?];
+        for layer in active {
+            let (frame, x, y) = self.depth_layer_frame(snapshot, layer, time_us, width, height)?;
+            composite(&mut base, width, height, &frame, x, y);
+        }
+        Frame::new(width, height, base)
     }
     /// Actual active MG/subtitle foreground alpha, without footage backgrounds.
     pub(crate) fn render_foreground_frame(

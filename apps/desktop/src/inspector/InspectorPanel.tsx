@@ -27,6 +27,8 @@ import { ControlField } from './ControlField';
 import { HandoffDebugger } from './HandoffDebugger';
 import { NativeMgIngest } from './NativeMgIngest';
 import { DirectorQcPanel } from '../qc/DirectorQcPanel';
+import { HybridDirectorPanel } from '../director/HybridDirectorPanel';
+import { OverridesPanel } from '../webscene/OverridesPanel';
 import { AdaptiveMotionPanel } from '../perception/AdaptiveMotionPanel';
 import { PerceptionWorkspace } from '../perception/PerceptionWorkspace';
 import { fieldsFor } from './schema-controls';
@@ -82,6 +84,7 @@ export function InspectorPanel() {
       <div className="insp-body">
         {project && loc ? <ClipInspector project={project} loc={loc} /> : project ? <ProjectOverview project={project} /> : null}
         {project && <PerceptionWorkspace project={project} clip={loc?.clip ?? null} />}
+        {project && <HybridDirectorPanel project={project} />}
       </div>
     </aside>
   );
@@ -316,6 +319,7 @@ function MgSections({ project, clip }: { project: Project; clip: MgClip }) {
 
       <DirectorQcPanel project={project} clip={clip} />
       <NativeMgIngest project={project} clip={clip} />
+      <OverridesPanel project={project} clip={clip} />
     </>
   );
 }

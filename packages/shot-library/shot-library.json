@@ -86,6 +86,98 @@
             "type": "string",
             "pattern": "^#[a-fA-F0-9]{6}$",
             "title": "Accent override"
+          },
+          "depthLayer": {
+            "type": "string",
+            "enum": [
+              "above_subject",
+              "behind_subject"
+            ],
+            "title": "Depth layer",
+            "description": "Optional template composition variant; clip.depthLayer remains the compositing authority."
+          },
+          "tracking": {
+            "type": "object",
+            "title": "Subject tracking (derived, read-only)",
+            "additionalProperties": false,
+            "required": [
+              "clipStartMicros",
+              "samples"
+            ],
+            "properties": {
+              "clipStartMicros": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)$",
+                "maxLength": 20
+              },
+              "samples": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 256,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "micros",
+                    "bbox",
+                    "confidence"
+                  ],
+                  "properties": {
+                    "micros": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$",
+                      "maxLength": 20
+                    },
+                    "bbox": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "x",
+                        "y",
+                        "width",
+                        "height"
+                      ],
+                      "properties": {
+                        "x": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "width": {
+                          "type": "number",
+                          "minimum": 0.01,
+                          "maximum": 1
+                        },
+                        "height": {
+                          "type": "number",
+                          "minimum": 0.01,
+                          "maximum": 1
+                        }
+                      }
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "breakBefore": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "fallback": {
+                "enum": [
+                  "static",
+                  "hold"
+                ]
+              }
+            }
           }
         }
       },
@@ -2717,6 +2809,98 @@
               }
             }
           },
+          "depthLayer": {
+            "type": "string",
+            "enum": [
+              "above_subject",
+              "behind_subject"
+            ],
+            "title": "Depth layer",
+            "description": "Optional template composition variant; clip.depthLayer remains the compositing authority."
+          },
+          "tracking": {
+            "type": "object",
+            "title": "Subject tracking (derived, read-only)",
+            "additionalProperties": false,
+            "required": [
+              "clipStartMicros",
+              "samples"
+            ],
+            "properties": {
+              "clipStartMicros": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)$",
+                "maxLength": 20
+              },
+              "samples": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 256,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "micros",
+                    "bbox",
+                    "confidence"
+                  ],
+                  "properties": {
+                    "micros": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$",
+                      "maxLength": 20
+                    },
+                    "bbox": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "x",
+                        "y",
+                        "width",
+                        "height"
+                      ],
+                      "properties": {
+                        "x": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "width": {
+                          "type": "number",
+                          "minimum": 0.01,
+                          "maximum": 1
+                        },
+                        "height": {
+                          "type": "number",
+                          "minimum": 0.01,
+                          "maximum": 1
+                        }
+                      }
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "breakBefore": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "fallback": {
+                "enum": [
+                  "static",
+                  "hold"
+                ]
+              }
+            }
+          },
           "shape": {
             "type": "string",
             "enum": [
@@ -3085,6 +3269,98 @@
               "y": 0.1,
               "width": 0.3,
               "height": 0.62
+            }
+          },
+          "depthLayer": {
+            "type": "string",
+            "enum": [
+              "above_subject",
+              "behind_subject"
+            ],
+            "title": "Depth layer",
+            "description": "Optional template composition variant; clip.depthLayer remains the compositing authority."
+          },
+          "tracking": {
+            "type": "object",
+            "title": "Subject tracking (derived, read-only)",
+            "additionalProperties": false,
+            "required": [
+              "clipStartMicros",
+              "samples"
+            ],
+            "properties": {
+              "clipStartMicros": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)$",
+                "maxLength": 20
+              },
+              "samples": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 256,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "micros",
+                    "bbox",
+                    "confidence"
+                  ],
+                  "properties": {
+                    "micros": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$",
+                      "maxLength": 20
+                    },
+                    "bbox": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "x",
+                        "y",
+                        "width",
+                        "height"
+                      ],
+                      "properties": {
+                        "x": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "width": {
+                          "type": "number",
+                          "minimum": 0.01,
+                          "maximum": 1
+                        },
+                        "height": {
+                          "type": "number",
+                          "minimum": 0.01,
+                          "maximum": 1
+                        }
+                      }
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "breakBefore": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "fallback": {
+                "enum": [
+                  "static",
+                  "hold"
+                ]
+              }
             }
           },
           "plateColors": {

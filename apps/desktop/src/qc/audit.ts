@@ -32,6 +32,7 @@ import { handoffCarriesOutgoing, mgIncoming, outgoingHandoff } from '../inspecto
 import { mgRequest } from '../preview/composition';
 import { boundaryVerdict } from '../preview/transition';
 import { isoNow } from '../state/wall-clock';
+import { isWebSceneClip, WEB_SCENE_QC_BLOCKED_TEXT } from '../webscene/model';
 
 export type Orientation = '16:9' | '9:16' | '1:1';
 export type AuditCategory = 'safe_area' | 'subject_occlusion' | 'layout_jump' | 'continuity' | 'determinism' | 'export_parity';
@@ -167,8 +168,24 @@ function sceneAt(project: Project, clip: MgClip, micros: number, orientation: Or
   return renderFrame(shotRegistry, mgRequest(project, clip, micros, orientation)).scene;
 }
 
+/**
+ * Raised when a Web Scene clip is sent to the template audit path. A Web Scene
+ * is never rendered through the shot registry: it needs native admission and
+ * render evidence, so template QC cannot produce a verdict for it (blocked,
+ * never a fabricated pass).
+ */
+export class WebSceneAuditBlocked extends Error {
+  readonly code = 'WEB_SCENE_QC_BLOCKED';
+
+  constructor() {
+    super(WEB_SCENE_QC_BLOCKED_TEXT);
+    this.name = 'WebSceneAuditBlocked';
+  }
+}
+
 /** Audits one MG clip at the given canvas. Pure: same project + clip + canvas → same audit. */
 export function runDirectorAudit(project: Project, clip: MgClip, orientation: Orientation): DirectorAudit {
+  if (isWebSceneClip(clip)) throw new WebSceneAuditBlocked();
   const fps = project.timebase.fps;
   const start = Number(clip.startMicros);
   const request = mgRequest(project, clip, start, orientation);

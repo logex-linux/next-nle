@@ -768,6 +768,30 @@ export class MockBridge implements EditorBridge {
     return this.applySync(structuredClone(command));
   }
 
+  /**
+   * The v1.3 mutation lane in mock mode: the in-process kernel owns no native
+   * surface, so it delegates to the same local commit (revision + project event)
+   * instead of pretending to be a versioned native apply.
+   */
+  async dispatchV13(command: EditorCommand): Promise<ApplyResult> {
+    return this.apply(command);
+  }
+
+  /** No native Web Scene renderer exists in mock mode: fail explicitly, never fake admission. */
+  async motionWebsceneRender(): Promise<never> {
+    throw { code: 'UNSUPPORTED', message: 'mock 模式不渲染 Web Scene（需原生准入 motion.webscene.render）', data: {} };
+  }
+
+  /** No native admission receipt exists in mock mode. */
+  async mediaCacheIngestV13(): Promise<never> {
+    throw { code: 'UNSUPPORTED', message: 'mock 模式不绑定 Web Scene 准入回执（需原生 media_cache_ingest_v13）', data: {} };
+  }
+
+  /** No native composite compiler exists in mock mode. */
+  async motionCompositeCompile(): Promise<never> {
+    throw { code: 'UNSUPPORTED', message: 'mock 模式不编译原生编排', data: {} };
+  }
+
   canUndo(): boolean {
     return this.undoStack.length > 0;
   }

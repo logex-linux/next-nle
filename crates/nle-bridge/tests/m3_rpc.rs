@@ -203,7 +203,7 @@ fn an_explicit_1_0_selection_hides_1_1_methods_and_an_unknown_version_never_nego
         .get("result")
         .is_some());
 
-    let unknown = call(&service, Some("1.3.0"), "core.health", json!({}));
+    let unknown = call(&service, Some("9.9.9"), "core.health", json!({}));
     assert!(unknown.get("error").is_some(), "{unknown}");
     assert!(unknown.get("result").is_none(), "{unknown}");
     // The rejection is not a fallback: the negotiated surface stays untouched afterwards.
@@ -743,7 +743,7 @@ fn mcp_initialize_negotiates_the_tool_catalog_and_rejects_an_unknown_version() {
 
     // An unsupported version fails instead of negotiating to the newest catalog.
     let responses = mcp(&[
-        initialize(Some("1.3.0")),
+        initialize(Some("9.9.9")),
         json!({"jsonrpc":"2.0","id":"list","method":"tools/list","params":{}}),
     ]);
     assert!(

@@ -29,6 +29,7 @@ const DTO: Record<string, { required: string[]; optional?: string[]; envelope?: 
   get_snapshot: { required: [], optional: ['variantId', 'includeSessionId', 'pinRender'] },
   dispatch: { required: ['command'] },
   dispatch_v12: { required: ['command'], envelope: ['expectedSessionId', 'contractVersion'] },
+  dispatch_v13: { required: ['command'], envelope: ['expectedSessionId', 'contractVersion'] },
   dispatch_batch: { required: ['commandId', 'expectedRevision', 'commands'] },
   undo: { required: ['commandId', 'expectedRevision'] },
   redo: { required: ['commandId', 'expectedRevision'] },
@@ -40,6 +41,9 @@ const DTO: Record<string, { required: string[]; optional?: string[]; envelope?: 
   job_status: { required: ['jobId'] },
   capture_motion_window: { required: [], optional: ['clipId', 'startMicros', 'endMicros', 'timesMicros', 'autoMg', 'sampleCount', 'columns', 'thumbnailWidth', 'variantId', 'canvasId', 'expectedRevision'] },
   quality_audit: { required: [], optional: ['capture', 'exportLocator', 'exportProfile', 'exportStartMicros', 'exportAudioEndMicros', 'exportTimesMicros', 'subjectBox', 'maxLayoutJump', 'maxSubjectOverlap'] },
+  motion_webscene_render: { required: ['clipId', 'canvasId', 'expectedRevision'], optional: ['variantId'], envelope: ['expectedSessionId'] },
+  media_cache_ingest_v13: { required: ['clipId', 'key', 'locator', 'expectedRevision'], optional: ['variantId', 'video', 'admissionId'], envelope: ['expectedSessionId'] },
+  motion_composite_compile: { required: ['commandId', 'expectedRevision', 'recipe'], envelope: ['expectedSessionId'] },
 };
 const EXPORT_KEYS = new Set(['locator', 'startMicros', 'endMicros', 'variantId', 'canvasId', 'voiceIntervals', 'profile']);
 const DECIMAL = /^-?(0|[1-9][0-9]*)$/;
@@ -85,6 +89,9 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
   const handlers = new Map<string, Set<(e: { payload: unknown }) => void>>();
   const jobs = new Map<string, Record<string, unknown>>();
   const pins = new Map<string, { pin: RenderPin; sessionId: string }>();
+  const admissions = new Map<string, { clipId: string; canvasId: string; revision: number; consumed: boolean }>();
+  let admissionSeq = 0;
+  const sha = (seed: string) => `sha256:${createHash('sha256').update(seed).digest('hex')}`;
   const proxies: Array<{ locator: string; relativePath: string; maxWidth: number | null; sessionId: string; revision: number }> = [];
   let jobSeq = 0;
 
@@ -194,6 +201,94 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
         const error = fromKernel(result);
         if (error) return Promise.reject(error);
         return { commandResult: commandResult(project().revision, cmd.commandId, cmd.body.type), revisionEventEmitted: true };
+      }
+      case 'dispatch_v13': {
+        const expected = envelope.expectedSessionId;
+        if (typeof expected !== 'string' || !expected) return reject('VALIDATION_FAILED', 'expectedSessionId is required', { path: '/expectedSessionId' });
+        if (expected !== sessionId) return reject('SESSION_CONFLICT', 'expected session id is not the active session', { expectedSessionId: expected });
+        if (envelope.contractVersion !== '1.3.0') return reject('VALIDATION_FAILED', 'contractVersion must be 1.3.0', { path: '/contractVersion' });
+        const cmd = input.command as EditorCommand;
+        const result = kernel!.applySync(cmd);
+        const error = fromKernel(result);
+        if (error) return Promise.reject(error);
+        return { commandResult: commandResult(project().revision, cmd.commandId, cmd.body.type), revisionEventEmitted: true };
+      }
+      case 'motion_webscene_render': {
+        const expected = envelope.expectedSessionId;
+        if (typeof expected !== 'string' || !expected) return reject('VALIDATION_FAILED', 'expectedSessionId is required', { path: '/expectedSessionId' });
+        if (expected !== sessionId) return reject('SESSION_CONFLICT', 'expected session id is not the active session', { expectedSessionId: expected });
+        const view = project();
+        if (input.expectedRevision !== view.revision) return reject('REVISION_CONFLICT', 'stale webscene render', { expectedRevision: input.expectedRevision, actualRevision: view.revision });
+        const clip = view.tracks.flatMap((t) => t.clips).find((c) => c.id === input.clipId && c.type === 'mg');
+        if (!clip || clip.type !== 'mg' || !clip.webScene) return reject('NOT_FOUND', 'web scene clip missing', { clipId: input.clipId });
+        const canvas = view.canvases.find((c) => c.id === input.canvasId);
+        if (!canvas) return reject('NOT_FOUND', 'canvas missing', { canvasId: input.canvasId });
+        const admissionId = `admission-${++admissionSeq}`;
+        const scene = { path: clip.webScene.path, sha256: sha(clip.webScene.path) };
+        const contextHash = sha(`${clip.id}:${canvas.id}:${view.revision}`);
+        const overridesHash = sha(JSON.stringify(clip.overrides ?? []));
+        const sourceHash = sha(`${clip.id}:${clip.webScene.path}`);
+        admissions.set(admissionId, { clipId: clip.id, canvasId: canvas.id, revision: view.revision, consumed: false });
+        const locator = `.motion/webscene/${clip.id}-${canvas.id}.rgba`;
+        return {
+          clipId: clip.id,
+          canvasId: canvas.id,
+          revision: view.revision,
+          scene,
+          contextHash,
+          overridesHash,
+          admissionId,
+          locator,
+          sourceHash,
+          frameCount: 1,
+          frameHashes: [sha(`${admissionId}:0`)],
+          key: {
+            shotId: 'web-scene',
+            sourceHash,
+            props: clip.props,
+            viewport: canvas,
+            seed: clip.seed,
+            handoffIn: {},
+            handoffOut: {},
+            codec: 'preferred',
+            fps: view.timebase.fps,
+            durationMicros: clip.durationMicros,
+            ...(clip.overrides ? { overrides: clip.overrides } : {}),
+            webScene: { path: scene.path, sha256: scene.sha256, contextHash, overridesHash },
+          },
+          admission: { status: 'pass', algorithm: 'web-scene-admission-v1', sampledTimesMicros: ['0'], orderA: [0], orderB: [0] },
+        };
+      }
+      case 'media_cache_ingest_v13': {
+        const expected = envelope.expectedSessionId;
+        if (typeof expected !== 'string' || !expected) return reject('VALIDATION_FAILED', 'expectedSessionId is required', { path: '/expectedSessionId' });
+        if (expected !== sessionId) return reject('SESSION_CONFLICT', 'expected session id is not the active session', { expectedSessionId: expected });
+        const view = project();
+        if (input.expectedRevision !== view.revision) return reject('REVISION_CONFLICT', 'stale ingest', { expectedRevision: input.expectedRevision, actualRevision: view.revision });
+        const admissionId = input.admissionId;
+        if (typeof admissionId !== 'string' || !admissionId) return reject('WEB_SCENE_ADMISSION_REQUIRED', 'Web Scene ingest requires an admissionId', { path: '/admissionId' });
+        const admission = admissions.get(admissionId);
+        if (!admission || admission.consumed || admission.clipId !== input.clipId || admission.revision !== view.revision) {
+          return reject('WEB_SCENE_ADMISSION_STALE', 'admission receipt does not match this clip/canvas/revision');
+        }
+        admission.consumed = true;
+        return { clipId: input.clipId, locator: input.locator, contentHash: sha(`${String(input.locator)}:${admissionId}`), cached: true, admissionId };
+      }
+      case 'motion_composite_compile': {
+        const expected = envelope.expectedSessionId;
+        if (typeof expected !== 'string' || !expected) return reject('VALIDATION_FAILED', 'expectedSessionId is required', { path: '/expectedSessionId' });
+        if (expected !== sessionId) return reject('SESSION_CONFLICT', 'expected session id is not the active session', { expectedSessionId: expected });
+        const view = project();
+        if (input.expectedRevision !== view.revision) return reject('REVISION_CONFLICT', 'stale composite compile', { expectedRevision: input.expectedRevision, actualRevision: view.revision });
+        const firstClip = view.tracks.flatMap((t) => t.clips)[0];
+        const commands = firstClip
+          ? [{ type: 'timeline.update_clip', clipId: firstClip.id, patch: { op: 'replace', path: '/name', value: firstClip.name } }]
+          : [{ type: 'project.patch', patch: { operations: [{ op: 'replace', path: '/name', value: view.name }] } }];
+        return {
+          command: { commandId: input.commandId, expectedRevision: input.expectedRevision, body: { type: 'transaction.apply', mode: 'all_or_nothing', commands } },
+          revision: view.revision,
+          executed: false,
+        };
       }
       case 'undo':
       case 'redo': {

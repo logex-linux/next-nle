@@ -132,6 +132,8 @@ mod helpers {
             codec: "ffv1".into(),
             fps: p["timebase"]["fps"].clone(),
             duration_micros: Some(next_nle_contracts::I64Micros::from_i64(1_000_000)),
+            overrides: None,
+            web_scene: None,
         }
     }
 

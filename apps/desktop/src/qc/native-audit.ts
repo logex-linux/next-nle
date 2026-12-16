@@ -104,6 +104,12 @@ export interface NativeQcArgs {
    * `nle://job-progress` at all and never falls back to an event.
    */
   pollOnly?: boolean;
+  /**
+   * v1.3 waveform opt-in for the capture window (`CaptureOptions.waveform`).
+   * Omitted or `false` keeps the legacy wire shape byte-identical; `true` adds
+   * the bottom waveform strip and its `motionWindows[].waveform` metadata.
+   */
+  waveform?: boolean;
 }
 
 // ── shapes of the native receipts this file reads ───────────────────────────
@@ -248,7 +254,7 @@ export function captureTimesForClip(clip: Pick<MgClip, 'id' | 'startMicros' | 'd
 }
 
 /** Audits up to three consecutive global frame starts inside the clip. */
-function captureOptions(clip: MgClip, fps: Project['timebase']['fps'], renderedAt: string, pin: RenderPin) {
+function captureOptions(clip: MgClip, fps: Project['timebase']['fps'], renderedAt: string, pin: RenderPin, waveform = false) {
   const start = big(clip.startMicros);
   const duration = big(clip.durationMicros);
   const end = start === null || duration === null ? null : big((start + duration).toString());
@@ -288,6 +294,7 @@ function captureOptions(clip: MgClip, fps: Project['timebase']['fps'], renderedA
     canvasId: pin.canvasId,
     expectedRevision: pin.revision,
     ...(pin.variantId === null ? {} : { variantId: pin.variantId }),
+    ...(waveform ? { waveform: true } : {}),
   };
 }
 
@@ -566,7 +573,7 @@ export async function runNativeQc(args: NativeQcArgs): Promise<NativeQcResult> {
       throw new NativeQcError('blocked', 'CLIP_UNAVAILABLE', '所选片段已变化，或未出现在当前节目画面中');
     }
     const renderedAt = record.timeMicros;
-    const capture = captureOptions(currentClip, project.timebase?.fps, renderedAt, pin);
+    const capture = captureOptions(currentClip, project.timebase?.fps, renderedAt, pin, args.waveform === true);
     report('渲染原生帧…');
     assertCurrent();
     frame = await renderPinnedFrame(pin, renderedAt);

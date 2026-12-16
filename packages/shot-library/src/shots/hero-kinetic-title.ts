@@ -5,11 +5,14 @@
  * push-in settles before the hold so the freeze frame is crisp.
  */
 import {
+  clamp,
   Easing,
   fitText,
   getPalette,
   HANDOFF_SCHEMA,
   insetRect,
+  interpolateTracking,
+  rectNode,
   continuousStage,
   stageBackdrop,
   stageHandoffOut,
@@ -17,9 +20,16 @@ import {
   type Rect,
   type ShotContext,
   type ShotModule,
+  type TrackingSample,
 } from '@next-nle/motion-engine';
 import { cameraRect, charPositions, eyebrow, kineticText, revealLines, shadowDef, typeRamp } from '../design/kit';
-import { ALL_ORIENTATIONS, DEFAULT_HANDOFF, STANDARD_QUALITY, type LibraryShot } from '../types';
+import { ALL_ORIENTATIONS, DEFAULT_HANDOFF, DEPTH_LAYER_SCHEMA, STANDARD_QUALITY, TRACKING_SCHEMA, type LibraryShot } from '../types';
+
+export interface HeroTracking {
+  clipStartMicros: string;
+  samples: TrackingSample[];
+  fallback?: 'static' | 'hold';
+}
 
 export interface HeroKineticTitleProps {
   eyebrow: string;
@@ -30,6 +40,44 @@ export interface HeroKineticTitleProps {
   palette: string;
   intensity: number;
   accentColor?: string;
+  depthLayer?: 'above_subject' | 'behind_subject';
+  tracking?: HeroTracking;
+}
+
+function resolveTracking(
+  tracking: HeroTracking | undefined,
+  micros: string,
+  fallbackRect: Rect,
+): { bbox: Rect; source: 'tracking' | 'static' } {
+  if (!tracking) return { bbox: fallbackRect, source: 'static' };
+  try {
+    const result = interpolateTracking(tracking.samples, micros);
+    const fallback = tracking.fallback ?? 'static';
+    if (result) {
+      if (!result.lowConfidence || fallback === 'hold') return { bbox: result.bbox, source: 'tracking' };
+      return { bbox: fallbackRect, source: 'static' };
+    }
+    if (fallback === 'hold') {
+      const local = BigInt(micros);
+      let nearest: TrackingSample | null = null;
+      let nearestTime: bigint | null = null;
+      for (const sample of tracking.samples) {
+        const time = BigInt(sample.micros);
+        if (time <= local && (nearestTime === null || time > nearestTime)) {
+          nearest = sample;
+          nearestTime = time;
+        }
+      }
+      if (nearest) return { bbox: nearest.bbox, source: 'tracking' };
+    }
+    return { bbox: fallbackRect, source: 'static' };
+  } catch {
+    return { bbox: fallbackRect, source: 'static' };
+  }
+}
+
+function localMicros(ctx: ShotContext<unknown>): string {
+  return ((BigInt(ctx.frame) * 1_000_000n * BigInt(ctx.fpsRational.denominator)) / BigInt(ctx.fpsRational.numerator)).toString();
 }
 
 interface Layout {
@@ -81,18 +129,32 @@ function render(ctx: ShotContext<HeroKineticTitleProps>) {
   const totalH = eyebrowH + title.height + (subtitle ? subGap + subtitle.height : 0);
   const anchor = ctx.isPortrait ? 0.4 : 0.5;
   const top = Math.max(content.y, content.y + (content.height - totalH) * anchor);
-  const center = p.align === 'center';
+  const behind = p.depthLayer === 'behind_subject';
+  const center = p.align === 'center' || behind;
   const boxX = center ? content.x + (content.width - titleMaxW) / 2 : content.x;
   const titleY = top + eyebrowH;
 
   const range = findAccentRange(title, p.accentText);
+  let trackingDx = 0;
+  let hasTracking = false;
+  if (p.tracking) {
+    const resolved = resolveTracking(p.tracking, localMicros(ctx), { x: 0.5, y: 0.5, width: 0.01, height: 0.01 });
+    if (resolved.source !== 'static') {
+      const centerX = resolved.bbox.x + resolved.bbox.width / 2;
+      trackingDx = clamp((centerX - 0.5) * ctx.width, -ctx.width * 0.04, ctx.width * 0.04);
+      hasTracking = true;
+    }
+  }
   const titleLineX = (line: number) => {
     const w = title.lines[line]!.width;
     return center ? boxX + (titleMaxW - w) / 2 : boxX;
   };
   const baseline = titleY + range.line * title.lineHeightPx + title.lineHeightPx / 2 + 0.37 * title.style.size;
   const barH = Math.max(6 * u, title.style.size * 0.075);
-  const bar = { x: titleLineX(range.line) + range.start, y: baseline + title.style.size * 0.17, width: range.end - range.start, height: barH };
+  const barBaseX = titleLineX(range.line) + range.start;
+  const barWidth = range.end - range.start;
+  const barX = hasTracking ? clamp(barBaseX + trackingDx, ctx.safe.x, Math.max(ctx.safe.x, ctx.safe.x + ctx.safe.width - barWidth)) : barBaseX;
+  const bar = { x: barX, y: baseline + title.style.size * 0.17, width: barWidth, height: barH };
   const layout: Layout = { zoomEnd, originX: boxX + titleMaxW / 2, originY: titleY + title.height / 2, bar, barRadius: barH / 2 };
 
   const zoom = 1 + (zoomEnd - 1) * Easing.camera(ctx.beat(0, 1));
@@ -121,10 +183,25 @@ function render(ctx: ShotContext<HeroKineticTitleProps>) {
     },
   });
 
-  const content_nodes = [...kinetic.nodes];
+  const platePad = 18 * u;
+  const plate = behind
+    ? {
+        x: Math.max(ctx.safe.x, boxX - platePad),
+        y: Math.max(ctx.safe.y, top - platePad),
+        width: Math.max(0, Math.min(ctx.safe.x + ctx.safe.width, boxX + titleMaxW + platePad) - Math.max(ctx.safe.x, boxX - platePad)),
+        height: Math.max(0, Math.min(ctx.safe.y + ctx.safe.height, top + totalH + platePad) - Math.max(ctx.safe.y, top - platePad)),
+      }
+    : null;
+  const content_nodes = [
+    ...(plate
+      ? [rectNode(plate, { rx: 24 * u, fill: palette.surface, stroke: palette.accent, strokeWidth: 2 * u, opacity: 0.92, filter: 'kit-shadow' })]
+      : []),
+    ...kinetic.nodes,
+  ];
   if (p.eyebrow) {
     const probe = eyebrow(ctx, { text: p.eyebrow, x: 0, y: 0, maxWidth: titleMaxW, size: R.label, color: palette.inkMuted, tick: accent, backdrop, id: 'eyebrow' });
-    const ex = center ? boxX + (titleMaxW - probe.box.width) / 2 : boxX;
+    const exBase = center ? boxX + (titleMaxW - probe.box.width) / 2 : boxX;
+    const ex = hasTracking ? clamp(exBase + trackingDx, ctx.safe.x, Math.max(ctx.safe.x, ctx.safe.x + ctx.safe.width - probe.box.width)) : exBase;
     content_nodes.push(
       ...eyebrow(ctx, { text: p.eyebrow, x: ex, y: top, maxWidth: titleMaxW, size: R.label, color: palette.inkMuted, tick: accent, backdrop, id: 'eyebrow', progress: ctx.beat(0, 0.3) }).nodes,
     );
@@ -203,6 +280,8 @@ export const heroKineticTitle: LibraryShot<HeroKineticTitleProps> = {
         palette: { ...PALETTE_SCHEMA, default: 'ink' },
         intensity: { type: 'number', minimum: 0, maximum: 1, default: 0.7, title: 'Kinetic intensity' },
         accentColor: { type: 'string', pattern: '^#[a-fA-F0-9]{6}$', title: 'Accent override' },
+        depthLayer: DEPTH_LAYER_SCHEMA,
+        tracking: TRACKING_SCHEMA,
       },
     },
     handoffSchema: HANDOFF_SCHEMA as LibraryShot['definition']['handoffSchema'],

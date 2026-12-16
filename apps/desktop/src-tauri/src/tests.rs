@@ -1888,6 +1888,18 @@ fn perception_envelope_requires_an_explicit_v12_surface_and_no_extra_keys() {
     .unwrap();
     assert_eq!(ok.session_id, "session-1");
     assert_eq!(ok.input, json!({}));
+    assert_eq!(ok.contract_version, "1.2.0");
+
+    // The additive v1.3 surface is explicit and carries its own version forward;
+    // the legacy v1.2 envelope keeps the exact frozen behavior above.
+    let v13 = perception_envelope(&json!({
+        "input": {},
+        "expectedSessionId": "session-1",
+        "contractVersion": "1.3.0"
+    }))
+    .unwrap();
+    assert_eq!(v13.session_id, "session-1");
+    assert_eq!(v13.contract_version, "1.3.0");
 
     for (label, body) in [
         (
@@ -1912,7 +1924,7 @@ fn perception_envelope_requires_an_explicit_v12_surface_and_no_extra_keys() {
         ),
         (
             "unknown version",
-            json!({"input":{},"expectedSessionId":"s","contractVersion":"1.3.0"}),
+            json!({"input":{},"expectedSessionId":"s","contractVersion":"1.4.0"}),
         ),
         (
             "extra key",

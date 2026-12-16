@@ -13,6 +13,8 @@ import { runNativeQc, type NativeQcResult } from './native-audit';
 import { buildReceipt, RECEIPT_LABEL } from './receipt';
 import { freezeRevisionLog, type RevisionEntry } from './revision-log';
 import { SubjectEvidenceFields, type SubjectEvidenceSelection } from './SubjectEvidenceFields';
+import { WebSceneQcBlocked } from './WebSceneQcBlocked';
+import { isWebSceneClip } from '../webscene/model';
 
 type Phase = 'idle' | 'running' | 'done' | 'error';
 
@@ -23,7 +25,13 @@ interface VariantSource {
   error: string | null;
 }
 
+/** Native QC entry point: a Web Scene clip is blocked here too (never template-audited). */
 export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) {
+  if (isWebSceneClip(clip)) return <WebSceneQcBlocked mode="native" />;
+  return <NativeQcInner project={project} clip={clip} />;
+}
+
+function NativeQcInner({ project, clip }: { project: Project; clip: MgClip }) {
   const aspect = useStore(app, (s) => s.aspect);
   const variantId = useStore(app, (s) => s.variantId);
   const micros = useStore(playhead, (p) => p.micros);

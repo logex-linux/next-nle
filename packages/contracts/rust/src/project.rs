@@ -239,6 +239,58 @@ pub struct MgClip {
     pub handoff_in: Option<JsonObject>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff_out: Option<JsonObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_layer: Option<MgDepthLayer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_scene: Option<WebSceneRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overrides: Option<Vec<MgOverride>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MgDepthLayer {
+    AboveSubject,
+    BehindSubject,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WebSceneRef {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MgOverride {
+    pub target: MgOverrideTarget,
+    pub key: String,
+    pub property: MgOverrideProperty,
+    pub value: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MgOverrideTarget {
+    Template,
+    Scene,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MgOverrideProperty {
+    Value,
+    Text,
+    X,
+    Y,
+    Width,
+    Height,
+    FontSize,
+    Color,
+    Opacity,
+    Rotation,
+    Scale,
+    Visible,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

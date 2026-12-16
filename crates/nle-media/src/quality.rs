@@ -222,11 +222,25 @@ fn resolve_approved_subject(
     if selection.is_none() || selection != snapshot_selection(snapshot) {
         return Ok(None);
     }
-    // Bind the run to the picture it claims to have measured. A different MG source changes
-    // the picture determinant even when project/canvas/selection/time are unchanged.
-    let Ok(expected) =
-        crate::perception::recorded_run_input_fingerprint_with_engine(engine, snapshot, run)
-    else {
+    // Bind the run to the picture (or live-action plate) it claims to have measured. A
+    // different MG source changes the picture determinant even when project/canvas/selection/
+    // time are unchanged; a plate-domain run stays valid across MG insertion because its
+    // fingerprint covers only the non-MG plate identity and plate frames.
+    let fingerprint = match run.get("evidenceDomain") {
+        None => {
+            crate::perception::recorded_run_input_fingerprint_with_engine(engine, snapshot, run)
+        }
+        Some(Value::String(domain)) if domain == "picture" => {
+            crate::perception::recorded_run_input_fingerprint_with_engine(engine, snapshot, run)
+        }
+        Some(Value::String(domain)) if domain == "plate" => {
+            crate::perception::recorded_run_plate_input_fingerprint_with_engine(
+                engine, snapshot, run,
+            )
+        }
+        _ => return Ok(None),
+    };
+    let Ok(expected) = fingerprint else {
         return Ok(None);
     };
     if run["inputFingerprint"].as_str() != Some(expected.as_str()) {

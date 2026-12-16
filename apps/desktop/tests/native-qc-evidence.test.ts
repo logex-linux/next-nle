@@ -58,6 +58,7 @@ function makeNative() {
   let callbackId = 0;
   let listenerId = 0;
   const calls: string[] = [];
+  const callInputs: Array<{ command: string; args: Record<string, unknown> }> = [];
   let jobStatusPolls = 0;
   let exportLocator = '';
   let jobState: 'SUCCEEDED' | 'QUEUED' = 'SUCCEEDED';
@@ -72,6 +73,7 @@ function makeNative() {
 
   const invoke = async (command: string, args: Record<string, unknown>): Promise<unknown> => {
     calls.push(command);
+    callInputs.push({ command, args: structuredClone(args) });
     if (command === 'plugin:event|listen') {
       const id = (listenerId += 1);
       const handler = callbacks.get(Number(args.handler));
@@ -154,6 +156,7 @@ function makeNative() {
     transformCallback,
     emit,
     calls,
+    callInputs,
     listeners,
     get jobStatusPolls() {
       return jobStatusPolls;
@@ -300,6 +303,26 @@ describe('runNativeQc · same registry record, identities and token digests', ()
     recordProgramFrame({ ...PIN, snapshotHash: `sha256:${'d'.repeat(64)}` }, QUERY.timeMicros, `sha256:${RGBA_HASH}`, { canvasDigest: RGBA_HASH, canvasMatchesNative: true, width: WIDTH, height: HEIGHT });
     const result = await runNativeQc(args());
     assert.notEqual(result.status, 'pass');
+  });
+});
+
+describe('runNativeQc · waveform opt-in (v1.3)', () => {
+  const paint = () => recordProgramFrame(PIN, QUERY.timeMicros, `sha256:${RGBA_HASH}`, { canvasDigest: RGBA_HASH, canvasMatchesNative: true, width: WIDTH, height: HEIGHT });
+
+  it('omits the waveform field by default and forwards waveform:true only when requested', async () => {
+    paint();
+    const legacy = await runNativeQc(args());
+    assert.equal(legacy.status, 'pass');
+    const legacyAudit = native.callInputs.filter((c) => c.command === 'quality_audit').at(-1)!;
+    const legacyCapture = (legacyAudit.args.input as { capture: Record<string, unknown> }).capture;
+    assert.ok(!('waveform' in legacyCapture), 'the default wire shape stays legacy');
+
+    paint();
+    const withWave = await runNativeQc(args({ waveform: true }));
+    assert.equal(withWave.status, 'pass');
+    const waveAudit = native.callInputs.filter((c) => c.command === 'quality_audit').at(-1)!;
+    const waveCapture = (waveAudit.args.input as { capture: Record<string, unknown> }).capture;
+    assert.equal(waveCapture.waveform, true);
   });
 });
 

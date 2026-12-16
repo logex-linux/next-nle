@@ -21,8 +21,10 @@ pub mod perception;
 pub mod quality;
 pub mod render;
 pub mod stream;
+pub mod web_scene;
 pub use ffmpeg::{proxy_cache_key, Ffmpeg, MediaConfig};
 pub use render::{Frame, RenderEngine, RenderSnapshot};
+pub use web_scene::{render_web_scene, WebSceneRenderOutcome};
 pub const MEDIA_CONTRACT_VERSION: &str = "1.0.0";
 /// Existing provider-ingest budget for one `media.cache.ingest` copy. This is
 /// not a proxy budget: the native proxy path bounds its immutable staging copy

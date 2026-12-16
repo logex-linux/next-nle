@@ -23,16 +23,19 @@ pub enum ContractVersion {
     V1_1_0,
     #[serde(rename = "1.2.0")]
     V1_2_0,
+    #[serde(rename = "1.3.0")]
+    V1_3_0,
 }
 
 impl ContractVersion {
-    pub const ALL: [ContractVersion; 3] = [Self::V1_0_0, Self::V1_1_0, Self::V1_2_0];
+    pub const ALL: [ContractVersion; 4] = [Self::V1_0_0, Self::V1_1_0, Self::V1_2_0, Self::V1_3_0];
 
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::V1_0_0 => "1.0.0",
             Self::V1_1_0 => "1.1.0",
             Self::V1_2_0 => "1.2.0",
+            Self::V1_3_0 => "1.3.0",
         }
     }
 }
@@ -51,6 +54,7 @@ impl FromStr for ContractVersion {
             "1.0.0" => Ok(Self::V1_0_0),
             "1.1.0" => Ok(Self::V1_1_0),
             "1.2.0" => Ok(Self::V1_2_0),
+            "1.3.0" => Ok(Self::V1_3_0),
             _ => Err(ContractValueError::new("unsupported contract version")),
         }
     }
@@ -91,6 +95,8 @@ pub enum RpcMethod {
     MotionAuditRun,
     #[serde(rename = "motion.composite.compile")]
     MotionCompositeCompile,
+    #[serde(rename = "motion.webscene.render")]
+    MotionWebsceneRender,
     #[serde(rename = "media.probe")]
     MediaProbe,
     #[serde(rename = "media.proxy.prepare")]
@@ -328,6 +334,8 @@ pub struct PerceptionRunsAnalyzeParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<PerceptionBackend>,
     pub selection: VariantSelection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_domain: Option<crate::perception::PerceptionEvidenceDomain>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

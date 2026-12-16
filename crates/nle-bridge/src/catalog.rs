@@ -20,6 +20,14 @@ pub const V12_METHODS: [&str; 4] = [
     "perception.variants.evaluate_matrix",
 ];
 
+/// The v1.3 methods. They only exist on the `1.3.0` surface.
+pub const V13_METHODS: [&str; 1] = ["motion.webscene.render"];
+
+/// Whether `method` only exists on the v1.3 surface.
+pub fn requires_v13(method: &str) -> bool {
+    V13_METHODS.contains(&method)
+}
+
 /// The six v1.2 `EditorCommand` bodies. They require an explicit `1.2.0` selection.
 pub const V12_BODIES: [&str; 6] = [
     "perception.runs.record",
@@ -47,6 +55,7 @@ pub fn params_definition(method: &str) -> Option<&'static str> {
         "perception.runs.analyze" => Some("PerceptionRunsAnalyzeParams"),
         "perception.cues.suggest" => Some("PerceptionCuesSuggestParams"),
         "perception.variants.evaluate_matrix" => Some("PerceptionVariantsEvaluateMatrixParams"),
+        "motion.webscene.render" => Some("WebSceneRenderParams"),
         _ => None,
     }
 }
@@ -58,6 +67,7 @@ pub fn result_definition(method: &str) -> Option<&'static str> {
         "perception.runs.analyze" => Some("PerceptionRunResult"),
         "perception.cues.suggest" => Some("CueSfxSuggestion"),
         "perception.variants.evaluate_matrix" => Some("VariantMatrixResult"),
+        "motion.webscene.render" => Some("WebSceneRenderResult"),
         "full.session.capabilities" => Some("SessionCapabilitiesResult"),
         _ => None,
     }
@@ -67,6 +77,7 @@ fn catalog_fixture(version: ContractVersion) -> &'static Value {
     static V10: OnceLock<Value> = OnceLock::new();
     static V11: OnceLock<Value> = OnceLock::new();
     static V12: OnceLock<Value> = OnceLock::new();
+    static V13: OnceLock<Value> = OnceLock::new();
     let (slot, text) = match version {
         ContractVersion::V1_0_0 => (
             &V10,
@@ -79,6 +90,10 @@ fn catalog_fixture(version: ContractVersion) -> &'static Value {
         ContractVersion::V1_2_0 => (
             &V12,
             include_str!("../../../packages/contracts/fixtures/rpc-catalog-v12.valid.json"),
+        ),
+        ContractVersion::V1_3_0 => (
+            &V13,
+            include_str!("../../../packages/contracts/fixtures/rpc-catalog-v13.valid.json"),
         ),
     };
     slot.get_or_init(|| serde_json::from_str(text).expect("approved catalog fixture"))
@@ -229,7 +244,7 @@ pub fn input_schema_for(method: &str, version: ContractVersion) -> Value {
         "motion.preview.window" => json!({
             "type":"object",
             "anyOf":[
-                capture_schema(),
+                capture_schema(version),
                 object(&["timesMicros"], json!({
                     "timesMicros":{"type":"array","minItems":1,"maxItems":64,"items":time()},
                     "variantId":uuid(), "canvasId":uuid()
@@ -243,13 +258,13 @@ pub fn input_schema_for(method: &str, version: ContractVersion) -> Value {
         "perception.variants.evaluate" => {
             json!({"type":"object","required":["variantId"],"properties":{"variantId":{"type":"string","format":"uuid"}},"additionalProperties":false})
         }
-        "motion.composite.compile" => composite_schema(),
+        "motion.composite.compile" => composite_schema_for(version),
         "media.probe" => object(&["locator"], json!({"locator":locator()})),
         "media.proxy.prepare" => object(
             &["locator"],
             json!({"locator":locator(),"maxWidth":{"type":"integer","minimum":2,"maximum":8192}}),
         ),
-        "media.cache.ingest" => ingest_schema(),
+        "media.cache.ingest" => ingest_schema(version),
         "media.export.start" => object(
             &["expectedRevision", "exports"],
             json!({"expectedRevision":{"type":"integer","minimum":0},"exports":{"type":"array","minItems":1,"maxItems":16,"items":export_schema()}}),
@@ -293,11 +308,12 @@ fn locator() -> Value {
     project_schema()["definitions"]["Asset"]["properties"]["relativePath"].clone()
 }
 
-fn capture_schema() -> Value {
-    object(
-        &[],
-        json!({"clipId":uuid(),"startMicros":time(),"endMicros":time(),"timesMicros":{"type":"array","minItems":1,"maxItems":24,"items":time()},"autoMg":{"type":"boolean"},"sampleCount":{"type":"integer","minimum":1,"maximum":24},"columns":{"type":"integer","minimum":1,"maximum":8},"thumbnailWidth":{"type":"integer","minimum":96,"maximum":640},"variantId":uuid(),"canvasId":uuid(),"expectedRevision":{"type":"integer","minimum":0}}),
-    )
+fn capture_schema(version: ContractVersion) -> Value {
+    let mut properties = json!({"clipId":uuid(),"startMicros":time(),"endMicros":time(),"timesMicros":{"type":"array","minItems":1,"maxItems":24,"items":time()},"autoMg":{"type":"boolean"},"sampleCount":{"type":"integer","minimum":1,"maximum":24},"columns":{"type":"integer","minimum":1,"maximum":8},"thumbnailWidth":{"type":"integer","minimum":96,"maximum":640},"variantId":uuid(),"canvasId":uuid(),"expectedRevision":{"type":"integer","minimum":0}});
+    if version >= ContractVersion::V1_3_0 {
+        properties["waveform"] = json!({"type":"boolean"});
+    }
+    object(&[], properties)
 }
 
 /// A normalized measurement rectangle: positive size, every field inside `[0, 1]`.
@@ -332,7 +348,7 @@ fn subject_evidence_schema() -> Value {
 /// here; their mutual exclusion is enforced by the strict option parse and by `nle-media`,
 /// because the frozen `JsonSchema` tool vocabulary has no `not`/`allOf` applicator.
 fn quality_schema(version: ContractVersion) -> Value {
-    let mut properties = json!({"capture":capture_schema(),"exportLocator":locator(),"exportProfile":{"enum":["ffv1","h264","hevc"]},"exportStartMicros":time(),"exportAudioEndMicros":time(),"exportTimesMicros":{"type":"array","minItems":1,"maxItems":32,"items":time()},"subjectBox":measurement_rect(),"maxLayoutJump":{"type":"number","minimum":0,"maximum":1},"maxSubjectOverlap":{"type":"number","minimum":0,"maximum":1}});
+    let mut properties = json!({"capture":capture_schema(version),"exportLocator":locator(),"exportProfile":{"enum":["ffv1","h264","hevc"]},"exportStartMicros":time(),"exportAudioEndMicros":time(),"exportTimesMicros":{"type":"array","minItems":1,"maxItems":32,"items":time()},"subjectBox":measurement_rect(),"maxLayoutJump":{"type":"number","minimum":0,"maximum":1},"maxSubjectOverlap":{"type":"number","minimum":0,"maximum":1}});
     if version >= ContractVersion::V1_2_0 {
         properties["subjectEvidence"] = subject_evidence_schema();
     }
@@ -346,7 +362,19 @@ fn export_schema() -> Value {
     )
 }
 
-fn ingest_schema() -> Value {
+fn ingest_schema(version: ContractVersion) -> Value {
+    let mut key_properties = json!({
+        "shotId":{"type":"string","minLength":1},"sourceHash":{"type":"string","pattern":"^sha256:[a-f0-9]{64}$"},"props":{"type":"object"},
+        "viewport":{"$ref":"#/definitions/CanvasSpec"},"seed":{"type":"integer","minimum":0,"maximum":u32::MAX},
+        "handoffIn":{"type":"object"},"handoffOut":{"type":"object"},"codec":{"enum":["preferred","ffv1","lossless","hevc-alpha","prores4444"]},"fps":{"$ref":"#/definitions/Rational"},"durationMicros":time()
+    });
+    let mut params = json!({"clipId":uuid(),"locator":locator(),"expectedRevision":{"type":"integer","minimum":0},"variantId":uuid(),"video":{"type":"boolean"}});
+    if version >= ContractVersion::V1_3_0 {
+        params["admissionId"] = uuid();
+        key_properties["overrides"] =
+            json!({"type":"array","maxItems":64,"items":{"$ref":"#/definitions/MgOverride"}});
+        key_properties["webScene"] = json!({"type":"object"});
+    }
     let key = object(
         &[
             "shotId",
@@ -359,21 +387,20 @@ fn ingest_schema() -> Value {
             "codec",
             "fps",
         ],
-        json!({
-            "shotId":{"type":"string","minLength":1},"sourceHash":{"type":"string","pattern":"^sha256:[a-f0-9]{64}$"},"props":{"type":"object"},
-            "viewport":{"$ref":"#/definitions/CanvasSpec"},"seed":{"type":"integer","minimum":0,"maximum":u32::MAX},
-            "handoffIn":{"type":"object"},"handoffOut":{"type":"object"},"codec":{"enum":["preferred","ffv1","lossless","hevc-alpha","prores4444"]},"fps":{"$ref":"#/definitions/Rational"},"durationMicros":time()
-        }),
+        key_properties,
     );
-    let mut schema = object(
-        &["clipId", "key", "locator", "expectedRevision"],
-        json!({"clipId":uuid(),"key":key,"locator":locator(),"expectedRevision":{"type":"integer","minimum":0},"variantId":uuid(),"video":{"type":"boolean"}}),
-    );
+    params["key"] = key;
+    let mut schema = object(&["clipId", "key", "locator", "expectedRevision"], params);
     schema["definitions"] = project_schema()["definitions"].clone();
     schema
 }
 
 pub fn composite_schema() -> Value {
+    composite_schema_for(ContractVersion::V1_2_0)
+}
+
+/// The versioned composite recipe schema. `hybrid_aroll_package` is v1.3-only.
+pub fn composite_schema_for(version: ContractVersion) -> Value {
     let text = json!({"type":"string","minLength":1});
     let captions = object(
         &["type", "trackId", "language", "words"],
@@ -403,12 +430,72 @@ pub fn composite_schema() -> Value {
         &["type", "trackId", "shots"],
         json!({"type":{"const":"instantiate_mg"},"trackId":uuid(),"trackName":text,"shots":{"type":"array","minItems":1,"maxItems":1000,"items":shot}}),
     );
+    let mut arms = vec![captions, beats, cuts, shots];
+    if version >= ContractVersion::V1_3_0 {
+        arms.push(hybrid_aroll_arm());
+    }
     let mut schema = object(
         &["commandId", "expectedRevision", "recipe"],
-        json!({"commandId":uuid(),"expectedRevision":{"type":"integer","minimum":0},"recipe":{"type":"object","oneOf":[captions,beats,cuts,shots]}}),
+        json!({"commandId":uuid(),"expectedRevision":{"type":"integer","minimum":0},"recipe":{"type":"object","oneOf":arms}}),
     );
-    schema["definitions"] = json!({"AnchorRef":project_schema()["definitions"]["AnchorRef"],"Uuid":project_schema()["definitions"]["Uuid"],"I64Micros":project_schema()["definitions"]["I64Micros"]});
+    let mut definitions = json!({"AnchorRef":project_schema()["definitions"]["AnchorRef"],"Uuid":project_schema()["definitions"]["Uuid"],"I64Micros":project_schema()["definitions"]["I64Micros"]});
+    if version >= ContractVersion::V1_3_0 {
+        definitions["WebSceneRef"] = project_schema()["definitions"]["WebSceneRef"].clone();
+        definitions["MgOverride"] = project_schema()["definitions"]["MgOverride"].clone();
+    }
+    schema["definitions"] = definitions;
     schema
+}
+
+/// The v1.3 `hybrid_aroll_package` recipe arm.
+fn hybrid_aroll_arm() -> Value {
+    let anchor = object(
+        &["canvasId", "anchorId"],
+        json!({"canvasId":uuid(),"anchorId":uuid()}),
+    );
+    let callout = object(
+        &["label"],
+        json!({"label":{"type":"string","minLength":1,"maxLength":60},"detail":{"type":"string","maxLength":120}}),
+    );
+    let speaker = object(
+        &["name"],
+        json!({"name":{"type":"string","minLength":1,"maxLength":40},"role":{"type":"string","maxLength":60},"chapterIndex":{"type":"integer","minimum":0,"maximum":99},"chapterTotal":{"type":"integer","minimum":1,"maximum":99},"chapterLabel":{"type":"string","maxLength":40}}),
+    );
+    let pause = object(
+        &["startMicros", "endMicros"],
+        json!({"startMicros":time(),"endMicros":time()}),
+    );
+    let scene_path = project_schema()["definitions"]["WebSceneRef"]["properties"]["path"].clone();
+    object(
+        &[
+            "type",
+            "packageId",
+            "footageClipId",
+            "startMicros",
+            "durationMicros",
+            "title",
+            "callout",
+            "approvedAnchors",
+        ],
+        json!({
+            "type":{"const":"hybrid_aroll_package"},
+            "packageId":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+            "footageClipId":uuid(),
+            "startMicros":{"$ref":"#/definitions/I64Micros"},
+            "durationMicros":{"$ref":"#/definitions/I64Micros"},
+            "title":{"type":"string","minLength":1,"maxLength":80},
+            "subtitle":{"type":"string","maxLength":90},
+            "callout":callout,
+            "approvedAnchors":{"type":"array","minItems":1,"maxItems":8,"items":anchor},
+            "webScenePath":scene_path,
+            "webSceneDepthLayer":{"enum":["above_subject","behind_subject"]},
+            "speaker":speaker,
+            "palette":{"enum":["ink","paper","aurora","ember"]},
+            "seed":{"type":"integer","minimum":0,"maximum":u32::MAX},
+            "pauseIntervals":{"type":"array","minItems":1,"maxItems":32,"items":pause},
+            "autoPauseAnalysis":{"type":"boolean"}
+        }),
+    )
 }
 
 /// The versioned MCP tool catalog: the selected surface's tier policy and its exact schemas.

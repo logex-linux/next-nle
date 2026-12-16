@@ -8,6 +8,8 @@ use tauri::Manager;
 #[cfg(test)]
 mod m3_native_tests;
 #[cfg(test)]
+mod m4_native_tests;
+#[cfg(test)]
 mod startup_tests;
 #[cfg(test)]
 mod tests;
@@ -22,6 +24,7 @@ fn main() {
             commands::get_snapshot,
             commands::dispatch,
             commands::dispatch_v12,
+            commands::dispatch_v13,
             commands::dispatch_batch,
             commands::undo,
             commands::redo,
@@ -34,6 +37,9 @@ fn main() {
             commands::capture_motion_window,
             commands::quality_audit,
             commands::media_cache_ingest,
+            commands::media_cache_ingest_v13,
+            commands::motion_webscene_render,
+            commands::motion_composite_compile,
             commands::perception_capabilities_get,
             commands::perception_runs_analyze,
             commands::perception_cues_suggest,

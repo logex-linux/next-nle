@@ -442,7 +442,7 @@ fn invalid(message: &str, path: &str) -> EditError {
 /// v1.2 commands cannot inject their fields into a pre-1.2 document, and core never bumps
 /// the declared version on their behalf.
 pub fn require_v12(project: &Value) -> Result<()> {
-    if project["schemaVersion"].as_str() == Some(V12) {
+    if matches!(project["schemaVersion"].as_str(), Some("1.2.0" | "1.3.0")) {
         return Ok(());
     }
     Err(EditError::new(
@@ -1226,9 +1226,9 @@ pub fn validate(project: &Value) -> Result<()> {
     if !carries_perception_truth(project) {
         return Ok(());
     }
-    if project["schemaVersion"].as_str() != Some(V12) {
+    if !matches!(project["schemaVersion"].as_str(), Some("1.2.0" | "1.3.0")) {
         return Err(invalid(
-            "v1.2 perception data requires schemaVersion 1.2.0",
+            "v1.2 perception data requires schemaVersion 1.2.0 or 1.3.0",
             "/schemaVersion",
         ));
     }

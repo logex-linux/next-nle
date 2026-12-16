@@ -262,6 +262,12 @@ export interface Clip {
   };
   variantId?: Uuid;
   enabled?: boolean;
+  webScene?: WebSceneRef;
+  /**
+   * @maxItems 64
+   */
+  overrides?: MgOverride[];
+  depthLayer?: "above_subject" | "behind_subject";
   [k: string]: unknown;
 }
 export interface Rational {
@@ -278,6 +284,33 @@ export interface AnchorRef {
   anchorId: Uuid;
   offsetMicros?: I64Micros;
   mode?: "follow" | "attach" | "avoid";
+}
+export interface WebSceneRef {
+  /**
+   * Project-relative POSIX path to a self-contained Web Scene HTML file. Absolute paths, parent traversal, backslashes, control characters and non-HTML files are rejected by schema and by nle-core.
+   */
+  path: string;
+}
+/**
+ * Structured human override (M4 Sprint 2A v1.3). target=template requires property=value and a declared top-level shot prop key other than depthLayer/tracking/adaptive; target=scene addresses one [data-nle-id] element of the Web Scene. Uniqueness of (target,key,property) and effective prop validation are enforced by nle-core/bridge.
+ */
+export interface MgOverride {
+  target: "template" | "scene";
+  key: string;
+  property:
+    | "value"
+    | "text"
+    | "x"
+    | "y"
+    | "width"
+    | "height"
+    | "fontSize"
+    | "color"
+    | "opacity"
+    | "rotation"
+    | "scale"
+    | "visible";
+  value: string | number | boolean;
 }
 /**
  * A sourced anchor carries both source and review, uses perception rectangle rules for its bbox, and a sourced subject requires a bbox. Legacy unsourced anchors keep their original bbox semantics.
@@ -369,6 +402,10 @@ export interface PerceptionRun {
   provenance: PerceptionProvenance;
   determinism: PerceptionDeterminism;
   observations: PerceptionObservation[];
+  /**
+   * Additive v1.3 evidence domain. Absent means picture (legacy: inputFingerprint is bound to the full composited picture determinant). plate binds the fingerprint to the live-action base plate (non-MG layers) so an approved anchor stays verifiable after behind/above MG clips are composed, as long as the plate bytes, canvas and variant are unchanged.
+   */
+  evidenceDomain?: "picture" | "plate";
 }
 export interface PerceptionProvenance {
   platform: PerceptionPlatform;

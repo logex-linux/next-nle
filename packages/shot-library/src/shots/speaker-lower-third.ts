@@ -13,6 +13,7 @@ import {
   getPalette,
   group,
   HANDOFF_SCHEMA,
+  interpolateTracking,
   layoutText,
   lerp,
   PALETTE_SCHEMA,
@@ -27,9 +28,16 @@ import {
   type SceneNode,
   type ShotContext,
   type ShotModule,
+  type TrackingSample,
 } from '@next-nle/motion-engine';
 import { caps, kineticText, revealLines, shadowDef, typeRamp } from '../design/kit';
-import { ALL_ORIENTATIONS, DEFAULT_HANDOFF, PLATE_COLORS_SCHEMA, RECT_SCHEMA, STANDARD_QUALITY, type LibraryShot } from '../types';
+import { ALL_ORIENTATIONS, DEFAULT_HANDOFF, DEPTH_LAYER_SCHEMA, PLATE_COLORS_SCHEMA, RECT_SCHEMA, STANDARD_QUALITY, TRACKING_SCHEMA, type LibraryShot } from '../types';
+
+export interface SpeakerTracking {
+  clipStartMicros: string;
+  samples: TrackingSample[];
+  fallback?: 'static' | 'hold';
+}
 
 export interface SpeakerLowerThirdProps {
   name: string;
@@ -41,11 +49,49 @@ export interface SpeakerLowerThirdProps {
   subject: { x: number; y: number; width: number; height: number };
   plateColors: string[];
   palette: string;
+  depthLayer?: 'above_subject' | 'behind_subject';
+  tracking?: SpeakerTracking;
 }
 
 const STRAP_BG = '#0D1016';
 const INK = '#F6F7F9';
 const MUTED = '#BAC1CC';
+
+function resolveTracking(
+  tracking: SpeakerTracking | undefined,
+  micros: string,
+  fallbackRect: Rect,
+): { bbox: Rect; source: 'tracking' | 'static' } {
+  if (!tracking) return { bbox: fallbackRect, source: 'static' };
+  try {
+    const result = interpolateTracking(tracking.samples, micros);
+    const fallback = tracking.fallback ?? 'static';
+    if (result) {
+      if (!result.lowConfidence || fallback === 'hold') return { bbox: result.bbox, source: 'tracking' };
+      return { bbox: fallbackRect, source: 'static' };
+    }
+    if (fallback === 'hold') {
+      const local = BigInt(micros);
+      let nearest: TrackingSample | null = null;
+      let nearestTime: bigint | null = null;
+      for (const sample of tracking.samples) {
+        const time = BigInt(sample.micros);
+        if (time <= local && (nearestTime === null || time > nearestTime)) {
+          nearest = sample;
+          nearestTime = time;
+        }
+      }
+      if (nearest) return { bbox: nearest.bbox, source: 'tracking' };
+    }
+    return { bbox: fallbackRect, source: 'static' };
+  } catch {
+    return { bbox: fallbackRect, source: 'static' };
+  }
+}
+
+function localMicros(ctx: ShotContext<unknown>): string {
+  return ((BigInt(ctx.frame) * 1_000_000n * BigInt(ctx.fpsRational.denominator)) / BigInt(ctx.fpsRational.numerator)).toString();
+}
 
 function render(ctx: ShotContext<SpeakerLowerThirdProps>) {
   const p = ctx.props;
@@ -56,12 +102,14 @@ function render(ctx: ShotContext<SpeakerLowerThirdProps>) {
   const lightest = p.plateColors.reduce((best, c) => (plateLuminance([c]) > plateLuminance([best]) ? c : best), p.plateColors[0] ?? '#808080');
   const accent = ensureContrast(pickPlateAccent(p.plateColors, palette.accent), STRAP_BG, 3);
   const backdrop = compositeHex(STRAP_BG, lightest, 0.86);
+  const behind = p.depthLayer === 'behind_subject';
 
-  const maxW = ctx.isLandscape ? s.width * 0.42 : s.width;
+  const maxW = ctx.isLandscape ? s.width * (behind ? 0.7 : 0.42) : s.width;
   const padX = 30 * u;
   const barW = 6 * u;
   const textX0 = barW + 22 * u;
-  const nameBlock = fitText(p.name, { face: 'display', weight: 700, size: R.heading * 1.22 }, { maxWidth: maxW - textX0 - padX, maxLines: 1, minSize: R.heading * 0.7 });
+  const nameSize = R.heading * (behind ? 1.3664 : 1.22);
+  const nameBlock = fitText(p.name, { face: 'display', weight: behind ? 800 : 700, size: nameSize }, { maxWidth: maxW - textX0 - padX, maxLines: 1, minSize: R.heading * 0.7 });
   const roleBlock = p.role ? fitText(p.role, { face: 'text', weight: 500, size: R.caption * 1.05 }, { maxWidth: maxW - textX0 - padX, maxLines: 1, minSize: R.caption * 0.78 }) : null;
   const padY = 22 * u;
   const strapW = Math.min(maxW, textX0 + Math.max(nameBlock.width, roleBlock?.width ?? 0) + padX);
@@ -69,8 +117,15 @@ function render(ctx: ShotContext<SpeakerLowerThirdProps>) {
   const capsuleH = R.label * 2.1;
   const gap = 14 * u;
   const total = capsuleH + gap + strapH;
-  const right = p.side === 'right';
-  const x0 = right ? s.x + s.width - strapW : s.x;
+  let right = p.side === 'right';
+  if (p.tracking) {
+    const resolved = resolveTracking(p.tracking, localMicros(ctx), p.subject);
+    if (resolved.source !== 'static') {
+      const centerX = resolved.bbox.x + resolved.bbox.width / 2;
+      right = centerX < 0.5;
+    }
+  }
+  const x0 = behind ? clamp(right ? s.x + s.width - strapW : s.x, s.x, s.x + s.width - strapW) : right ? s.x + s.width - strapW : s.x;
   const top = s.y + s.height - total;
   const strap: Rect = { x: x0, y: top + capsuleH + gap, width: strapW, height: strapH };
 
@@ -84,9 +139,10 @@ function render(ctx: ShotContext<SpeakerLowerThirdProps>) {
   const segsW = p.chapterTotal * segW + (p.chapterTotal - 1) * segGap;
   const chLabel = p.chapterLabel ? fitText(caps(p.chapterLabel), { face: 'mono', weight: 500, size: R.label, tracking: 0.1 }, { maxWidth: Math.max(60 * u, maxW - idxBlock.width - segsW - 90 * u), maxLines: 1, minSize: R.label * 0.75 }) : null;
   const capW = 18 * u + idxBlock.width + 16 * u + segsW + (chLabel ? 16 * u + chLabel.width : 0) + 18 * u;
-  const capX = right ? x0 + strapW - capW : x0;
+  const rawCapX = right ? x0 + strapW - capW : x0;
+  const capX = behind ? clamp(rawCapX, s.x, Math.max(s.x, s.x + s.width - capW)) : rawCapX;
   const capRect = { x: capX, y: top, width: capW, height: capsuleH };
-  const capNodes: SceneNode[] = [rectNode(capRect, { rx: capsuleH / 2, fill: STRAP_BG, opacity: 0.86 }), rectNode(capRect, { rx: capsuleH / 2, fill: 'none', stroke: '#FFFFFF', strokeWidth: 1.25 * u, opacity: 0.14 })];
+  const capNodes: SceneNode[] = [rectNode(capRect, { rx: capsuleH / 2, fill: STRAP_BG, opacity: 0.86 }), rectNode(capRect, { rx: capsuleH / 2, fill: 'none', stroke: '#FFFFFF', strokeWidth: behind ? 1.25 * u * 1.5 : 1.25 * u, opacity: 0.14 })];
   const textTop = top + (capsuleH - idxBlock.lineHeightPx) / 2;
   capNodes.push(...textNodes(idxBlock, { x: capX + 18 * u, y: textTop, fill: INK, backdrop, id: 'chapter-index', container: capRect }));
   const segX = capX + 18 * u + idxBlock.width + 16 * u;
@@ -104,7 +160,7 @@ function render(ctx: ShotContext<SpeakerLowerThirdProps>) {
   const strapNodes: SceneNode[] = [
     rectNode({ x: strap.x, y: strap.y + 10 * u, width: strap.width, height: strap.height }, { rx: 14 * u, fill: '#000000', opacity: 0.3, filter: 'kit-shadow' }),
     rectNode(strap, { rx: 14 * u, fill: STRAP_BG, opacity: 0.86 }),
-    rectNode(strap, { rx: 14 * u, fill: 'none', stroke: '#FFFFFF', strokeWidth: 1.25 * u, opacity: 0.12 }),
+    rectNode(strap, { rx: 14 * u, fill: 'none', stroke: '#FFFFFF', strokeWidth: behind ? 1.25 * u * 1.5 : 1.25 * u, opacity: behind ? 0.24 : 0.12 }),
   ];
   const clipW = strap.width * wipe;
   nodes.push(group(strapNodes, { clip: right ? { x: strap.x + strap.width - clipW, y: strap.y - 20 * u, width: clipW, height: strap.height + 40 * u } : { x: strap.x, y: strap.y - 20 * u, width: clipW, height: strap.height + 40 * u } }));
@@ -164,6 +220,8 @@ export const speakerLowerThird: LibraryShot<SpeakerLowerThirdProps> = {
         chapterLabel: { type: 'string', maxLength: 20, default: '', title: 'Chapter label' },
         side: { type: 'string', enum: ['left', 'right'], default: 'left', title: 'Side' },
         subject: { ...RECT_SCHEMA, title: 'Subject box (normalized)', default: { x: 0.42, y: 0.1, width: 0.3, height: 0.62 } },
+        depthLayer: DEPTH_LAYER_SCHEMA,
+        tracking: TRACKING_SCHEMA,
         plateColors: { ...PLATE_COLORS_SCHEMA, default: [] },
         palette: { ...PALETTE_SCHEMA, default: 'ink' },
       },

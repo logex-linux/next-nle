@@ -248,9 +248,18 @@ pub struct PerceptionRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_times_micros: Option<Vec<I64Micros>>,
     pub selection: VariantSelection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_domain: Option<PerceptionEvidenceDomain>,
     pub provenance: PerceptionProvenance,
     pub determinism: PerceptionDeterminism,
     pub observations: Vec<PerceptionObservation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PerceptionEvidenceDomain {
+    Picture,
+    Plate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

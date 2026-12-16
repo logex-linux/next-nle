@@ -16,6 +16,8 @@ import { mgRequest } from '../preview/composition';
 import { MotionFrame } from '../preview/MotionFrame';
 import { runDirectorAudit, type DirectorAudit, type DirectorFinding, type Orientation } from './audit';
 import { NativeQc } from './NativeQc';
+import { WebSceneQcBlocked } from './WebSceneQcBlocked';
+import { isWebSceneClip } from '../webscene/model';
 
 const CATEGORY_LABEL: Record<string, string> = {
   safe_area: '安全区',
@@ -166,5 +168,7 @@ function DirectorQcPanelInner({ project, clip }: { project: Project; clip: MgCli
  */
 export function DirectorQcPanel({ project, clip }: { project: Project; clip: MgClip }) {
   const native = useStore(app, (s) => s.native);
+  // A Web Scene clip is never template-audited: blocked in both modes, never a pass.
+  if (isWebSceneClip(clip)) return <WebSceneQcBlocked mode={native ? 'native' : 'director'} />;
   return native ? <NativeQc project={project} clip={clip} /> : <DirectorQcPanelInner project={project} clip={clip} />;
 }

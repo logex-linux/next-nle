@@ -1,10 +1,12 @@
 //! Pure high-level compilers. Every result is one approved EditorCommand transaction.
+use next_nle_contracts::ContractVersion;
 use nle_core::{schema::Validator, timeline::micros, EditError, Result};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 fn bad(message: &str, path: &str) -> EditError {
     EditError::new("VALIDATION_FAILED", message, path)
 }
-fn uuid(seed: &str) -> String {
+pub(crate) fn uuid(seed: &str) -> String {
     let h = nle_media::digest(seed.as_bytes());
     format!(
         "{}-{}-4{}-8{}-{}",
@@ -49,8 +51,8 @@ fn track(project: &Value, recipe: &Value, kind: &str, commands: &mut Vec<Value>)
     }
     Ok(id.into())
 }
-pub fn compile(project: &Value, params: &Value) -> Result<Value> {
-    Validator::new(crate::catalog::composite_schema())?.validate(params)?;
+pub fn compile(project: &Value, params: &Value, version: ContractVersion) -> Result<Value> {
+    Validator::new(crate::catalog::composite_schema_for(version))?.validate(params)?;
     nle_core::timeline::validate_project(project)?;
     if params["expectedRevision"] != project["revision"] {
         return Err(EditError {
@@ -150,6 +152,7 @@ pub fn compile(project: &Value, params: &Value) -> Result<Value> {
             }
         }
         "cut_pauses" => commands.push(cut_pauses(project, recipe, command_id)?),
+        "hybrid_aroll_package" => hybrid_aroll(project, recipe, command_id, &mut commands)?,
         _ => {
             return Err(EditError::new(
                 "UNSUPPORTED",
@@ -165,6 +168,791 @@ pub fn compile(project: &Value, params: &Value) -> Result<Value> {
     check.apply(command.clone())?;
     Ok(command)
 }
+fn truncate(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
+fn positive_rect(value: &Value) -> bool {
+    let (x, y, width, height) = (
+        value["x"].as_f64(),
+        value["y"].as_f64(),
+        value["width"].as_f64(),
+        value["height"].as_f64(),
+    );
+    match (x, y, width, height) {
+        (Some(x), Some(y), Some(width), Some(height)) => {
+            x >= 0.0
+                && y >= 0.0
+                && width > 0.0
+                && height > 0.0
+                && x + width <= 1.0 + 1e-9
+                && y + height <= 1.0 + 1e-9
+        }
+        _ => false,
+    }
+}
+
+fn set_prop(props: &mut Value, schema: &Value, key: &str, value: Value) {
+    if schema["properties"].get(key).is_some() {
+        props[key] = value;
+    }
+}
+
+fn library_shot(shot_id: &str) -> Result<&'static Value> {
+    crate::service::library()["shots"]
+        .as_array()
+        .and_then(|shots| shots.iter().find(|shot| shot["shotId"] == shot_id))
+        .ok_or_else(|| bad("shot must exist in approved library", "/recipe/type"))
+}
+
+fn tracked_props(
+    project: &Value,
+    selected_run: &str,
+    selected_canvas: &str,
+    aroll_start: i64,
+    clip_duration: i64,
+) -> Result<Vec<Value>> {
+    let mut samples = Vec::new();
+    let mut previous_end: Option<i64> = None;
+    let mut previous_micros: Option<i64> = None;
+    let anchors = project["semanticAnchors"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let runs = project["perceptionRuns"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut ordered = anchors.to_vec();
+    ordered.sort_by_key(|anchor| {
+        (
+            micros(&anchor["startMicros"]).unwrap_or(i64::MAX),
+            micros(&anchor["endMicros"]).unwrap_or(i64::MAX),
+        )
+    });
+    for anchor in ordered {
+        if anchor["kind"] != "subject"
+            || anchor["review"]["status"] != "approved"
+            || !anchor["review"]["actor"]
+                .as_str()
+                .is_some_and(|actor| !actor.trim().is_empty())
+        {
+            continue;
+        }
+        let run_id = anchor["source"]["runId"].as_str().unwrap_or_default();
+        if run_id != selected_run {
+            continue;
+        }
+        let Some(run) = runs.iter().find(|run| run["id"] == run_id) else {
+            continue;
+        };
+        if run["canvasId"].as_str() != Some(selected_canvas) {
+            continue;
+        }
+        let (Ok(start), Ok(end)) = (micros(&anchor["startMicros"]), micros(&anchor["endMicros"]))
+        else {
+            continue;
+        };
+        let clip_end = aroll_start + clip_duration;
+        if end <= start
+            || start >= clip_end
+            || end <= aroll_start
+            || !positive_rect(&anchor["bbox"])
+        {
+            continue;
+        }
+        let Some(confidence) = anchor["confidence"]
+            .as_f64()
+            .filter(|value| (0.0..=1.0).contains(value))
+        else {
+            continue;
+        };
+        let local = start.max(aroll_start) - aroll_start;
+        if local > clip_duration || previous_micros.is_some_and(|previous| previous >= local) {
+            continue;
+        }
+        let mut sample = json!({
+            "micros": local.to_string(),
+            "bbox": anchor["bbox"],
+            "confidence": confidence,
+        });
+        if previous_end.is_some_and(|previous| start > previous) {
+            sample["breakBefore"] = json!(true);
+        }
+        previous_micros = Some(local);
+        previous_end = Some(end);
+        samples.push(sample);
+    }
+    Ok(samples)
+}
+
+fn approved_evidence(
+    project: &Value,
+    anchor_id: &str,
+    canvas_id: &str,
+    window_start: i64,
+    window_end: i64,
+) -> Result<Value> {
+    let not_approved = || {
+        EditError::new(
+            "ANCHOR_NOT_APPROVED",
+            "approvedAnchors must name approved, sourced, plate-domain semantic subject anchors",
+            "/recipe/approvedAnchors",
+        )
+    };
+    let anchor = project["semanticAnchors"]
+        .as_array()
+        .and_then(|anchors| anchors.iter().find(|anchor| anchor["id"] == anchor_id))
+        .cloned()
+        .ok_or_else(not_approved)?;
+    if anchor["kind"] != "subject"
+        || anchor["review"]["status"] != "approved"
+        || !anchor["review"]["actor"]
+            .as_str()
+            .is_some_and(|actor| !actor.trim().is_empty())
+    {
+        return Err(not_approved());
+    }
+    let (Some(run_id), Some(observation_id)) = (
+        anchor["source"]["runId"].as_str(),
+        anchor["source"]["observationId"].as_str(),
+    ) else {
+        return Err(not_approved());
+    };
+    let run = project["perceptionRuns"]
+        .as_array()
+        .and_then(|runs| runs.iter().find(|run| run["id"] == run_id))
+        .cloned()
+        .ok_or_else(not_approved)?;
+    if run["projectId"] != project["id"]
+        || run["canvasId"].as_str() != Some(canvas_id)
+        || run["selection"]["kind"] != "base"
+    {
+        return Err(not_approved());
+    }
+    if run["evidenceDomain"].as_str() != Some("plate") {
+        return Err(EditError::new(
+            "ANCHOR_EVIDENCE_NOT_PLATE",
+            "approved anchors must come from a plate-domain run",
+            "/recipe/approvedAnchors",
+        ));
+    }
+    let observation = run["observations"]
+        .as_array()
+        .and_then(|observations| {
+            observations
+                .iter()
+                .find(|observation| observation["observationId"] == observation_id)
+        })
+        .cloned()
+        .ok_or_else(not_approved)?;
+    if observation["classification"] != "semantic" || !positive_rect(&observation["bbox"]) {
+        return Err(not_approved());
+    }
+    if !positive_rect(&anchor["bbox"]) {
+        return Err(not_approved());
+    }
+    let (Ok(anchor_start), Ok(anchor_end)) =
+        (micros(&anchor["startMicros"]), micros(&anchor["endMicros"]))
+    else {
+        return Err(not_approved());
+    };
+    let (Ok(observation_start), Ok(observation_end)) = (
+        micros(&observation["startMicros"]),
+        micros(&observation["endMicros"]),
+    ) else {
+        return Err(not_approved());
+    };
+    if anchor_end <= anchor_start
+        || observation_end <= observation_start
+        || anchor_end <= window_start
+        || anchor_start >= window_end
+        || observation_end <= window_start
+        || observation_start >= window_end
+    {
+        return Err(not_approved());
+    }
+    Ok(anchor)
+}
+
+fn hybrid_track(
+    project: &Value,
+    commands: &mut Vec<Value>,
+    package_id: &str,
+    role: &str,
+    name: &str,
+) -> Result<String> {
+    let id = uuid(&format!("{package_id}:track:{role}"));
+    if let Some(track) = project["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|track| track["id"] == json!(id))
+    {
+        if track["kind"] != "mg" {
+            return Err(EditError::new(
+                "TRANSACTION_CONFLICT",
+                "a managed hybrid track id is already used by another track kind",
+                "/tracks",
+            ));
+        }
+    } else {
+        commands.push(project_patch(vec![json!({
+            "op":"add",
+            "path":"/tracks/-",
+            "value":{"id":id,"kind":"mg","name":name,"muted":false,"locked":false,"clips":[]}
+        })]));
+    }
+    Ok(id)
+}
+
+fn emit_managed_clip(
+    project: &Value,
+    commands: &mut Vec<Value>,
+    track_id: &str,
+    clip: &Value,
+) -> Result<()> {
+    let id = clip["id"].as_str().unwrap();
+    let existing = project["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|track| track["clips"].as_array().unwrap())
+        .find(|existing| existing["id"] == json!(id));
+    match existing {
+        Some(existing) => {
+            if existing["type"] != "mg" {
+                return Err(EditError::new(
+                    "TRANSACTION_CONFLICT",
+                    "a managed hybrid clip id is already used by another clip type",
+                    "/tracks",
+                ));
+            }
+            for field in [
+                "name",
+                "startMicros",
+                "durationMicros",
+                "shotId",
+                "seed",
+                "props",
+                "handoff",
+                "handoffIn",
+                "handoffOut",
+                "depthLayer",
+                "webScene",
+            ] {
+                if let Some(value) = clip.get(field) {
+                    commands.push(json!({
+                        "type":"timeline.update_clip",
+                        "clipId":id,
+                        "patch":{"op":"add","path":format!("/{field}"),"value":value}
+                    }));
+                }
+            }
+        }
+        None => commands.push(json!({
+            "type":"timeline.insert_clip",
+            "trackId":track_id,
+            "clip":clip
+        })),
+    }
+    Ok(())
+}
+
+fn hybrid_aroll(
+    project: &Value,
+    recipe: &Value,
+    _command_id: &str,
+    commands: &mut Vec<Value>,
+) -> Result<()> {
+    let start = micros(&recipe["startMicros"])?;
+    let duration = micros(&recipe["durationMicros"])?;
+    if start < 0 || duration <= 0 || duration > 300_000_000 {
+        return Err(bad(
+            "hybrid window must be positive and at most 300s",
+            "/recipe/durationMicros",
+        ));
+    }
+    let end = start
+        .checked_add(duration)
+        .ok_or_else(|| bad("hybrid window overflow", "/recipe/durationMicros"))?;
+    let canvases = project["canvases"].as_array().unwrap();
+    let find_canvas = |ratio: &str| -> Result<&Value> {
+        let matches: Vec<_> = canvases
+            .iter()
+            .filter(|canvas| canvas["aspectRatio"] == ratio)
+            .collect();
+        if matches.len() != 1 {
+            return Err(EditError::new(
+                "CANVAS_NOT_FOUND",
+                "hybrid packages require exactly one 16:9 and one 9:16 canvas",
+                "/canvases",
+            ));
+        }
+        Ok(matches[0])
+    };
+    let horizontal = find_canvas("16:9")?;
+    let vertical = find_canvas("9:16")?;
+    let horizontal_id = horizontal["id"].as_str().unwrap();
+    let vertical_id = vertical["id"].as_str().unwrap();
+
+    let package_id = recipe["packageId"].as_str().unwrap();
+    let entries = recipe["approvedAnchors"].as_array().unwrap();
+    let mut covered = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut evidence = Vec::new();
+    for entry in entries {
+        let canvas_id = entry["canvasId"].as_str().unwrap();
+        if canvas_id != horizontal_id && canvas_id != vertical_id {
+            return Err(bad(
+                "approvedAnchors may only target the 16:9 and 9:16 canvases",
+                "/recipe/approvedAnchors",
+            ));
+        }
+        let anchor_id = entry["anchorId"].as_str().unwrap();
+        if !seen.insert(canvas_id.to_owned()) {
+            return Err(bad(
+                "approvedAnchors must not repeat a canvasId",
+                "/recipe/approvedAnchors",
+            ));
+        }
+        let anchor = approved_evidence(project, anchor_id, canvas_id, start, end)?;
+        covered.insert(canvas_id.to_owned());
+        evidence.push((canvas_id.to_owned(), anchor));
+    }
+    if !covered.contains(horizontal_id) || !covered.contains(vertical_id) {
+        return Err(EditError::new(
+            "ANCHOR_NOT_APPROVED",
+            "approvedAnchors must cover both the 16:9 and 9:16 canvases",
+            "/recipe/approvedAnchors",
+        ));
+    }
+
+    let footage_id = recipe["footageClipId"].as_str().unwrap();
+    let mut footage = None;
+    for track in project["tracks"].as_array().unwrap() {
+        for clip in track["clips"].as_array().unwrap() {
+            if clip["id"] == footage_id && clip["type"] == "footage" {
+                footage = Some((track, clip));
+            }
+        }
+    }
+    let Some((footage_track, footage_clip)) = footage else {
+        return Err(EditError::new(
+            "FOOTAGE_RANGE_REQUIRED",
+            "footageClipId must name a footage clip on an active video track",
+            "/recipe/footageClipId",
+        ));
+    };
+    let footage_start = micros(&footage_clip["startMicros"])?;
+    let footage_duration = micros(&footage_clip["durationMicros"])?;
+    let footage_end = footage_start
+        .checked_add(footage_duration)
+        .ok_or_else(|| bad("footage range overflow", "/recipe/footageClipId"))?;
+    if footage_track["kind"] != "video"
+        || footage_track["muted"] == true
+        || footage_start < 0
+        || footage_duration <= 0
+        || footage_start > start
+        || footage_end < end
+    {
+        return Err(EditError::new(
+            "FOOTAGE_RANGE_REQUIRED",
+            "the footage clip must be active, unmuted and cover the whole window",
+            "/recipe/footageClipId",
+        ));
+    }
+
+    // Deterministic beat map, optionally aligned to pause boundaries.
+    let percent = |part: i64| -> i64 {
+        let value = i128::from(duration) * i128::from(part);
+        i64::try_from(value / 100).unwrap_or(i64::MAX)
+    };
+    let mut title_end = start + percent(40);
+    let mut callout_end = start + percent(75);
+    if let Some(intervals) = recipe.get("pauseIntervals").and_then(Value::as_array) {
+        let mut pauses = intervals
+            .iter()
+            .map(|interval| {
+                Ok((
+                    micros(&interval["startMicros"])?,
+                    micros(&interval["endMicros"])?,
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        pauses.sort_unstable();
+        if pauses.iter().any(|&(s, e)| s < start || e > end || e <= s)
+            || pauses.windows(2).any(|window| window[0].1 > window[1].0)
+        {
+            return Err(bad(
+                "pause intervals must be positive, non-overlapping and inside the window",
+                "/recipe/pauseIntervals",
+            ));
+        }
+        let min_title = start + percent(10);
+        let max_title = start + percent(80);
+        title_end = pauses[0].0.clamp(min_title, max_title);
+        let after: Vec<i64> = pauses
+            .iter()
+            .map(|(s, _)| *s)
+            .filter(|s| *s > title_end)
+            .collect();
+        let max_callout = end - percent(5).max(1);
+        let min_callout = (title_end + percent(10)).min(max_callout);
+        if min_callout <= max_callout {
+            callout_end = after
+                .last()
+                .copied()
+                .unwrap_or(callout_end)
+                .clamp(min_callout, max_callout);
+        }
+    }
+    if title_end <= start || callout_end <= title_end || end <= callout_end {
+        return Err(bad(
+            "hybrid beat map must leave three positive segments",
+            "/recipe/pauseIntervals",
+        ));
+    }
+
+    let selected = evidence
+        .iter()
+        .find(|(canvas, _)| canvas == horizontal_id)
+        .or_else(|| evidence.first())
+        .unwrap();
+    let selected_anchor = &selected.1;
+    let selected_canvas = &selected.0;
+    let selected_run = selected_anchor["source"]["runId"].as_str().unwrap();
+    let target = selected_anchor["bbox"].clone();
+
+    let palette = recipe["palette"].as_str().unwrap_or("ink");
+    let seed = recipe["seed"].as_u64().unwrap_or(0) as u32;
+    let title = recipe["title"].as_str().unwrap();
+    let subtitle = recipe["subtitle"].as_str().unwrap_or("");
+    let callout_recipe = &recipe["callout"];
+    let callout_label = truncate(callout_recipe["label"].as_str().unwrap(), 36);
+    let callout_detail = truncate(callout_recipe["detail"].as_str().unwrap_or(""), 80);
+
+    let roles = [
+        ("behind", "Hybrid · Behind"),
+        ("callout", "Hybrid · Callout"),
+        ("transition", "Hybrid · Transition"),
+        ("web", "Hybrid · Web Scene"),
+        ("speaker", "Hybrid · Speaker"),
+    ];
+    let mut tracks = std::collections::BTreeMap::new();
+    for (role, name) in roles {
+        tracks.insert(
+            role,
+            hybrid_track(project, commands, package_id, role, name)?,
+        );
+    }
+
+    let title_shot = library_shot("hero-kinetic-title")?;
+    let mut title_props = title_shot["defaultProps"].clone();
+    set_prop(
+        &mut title_props,
+        &title_shot["propsSchema"],
+        "title",
+        json!(truncate(title, 60)),
+    );
+    if !subtitle.is_empty() {
+        set_prop(
+            &mut title_props,
+            &title_shot["propsSchema"],
+            "subtitle",
+            json!(truncate(subtitle, 90)),
+        );
+    }
+    set_prop(
+        &mut title_props,
+        &title_shot["propsSchema"],
+        "align",
+        json!("center"),
+    );
+    set_prop(
+        &mut title_props,
+        &title_shot["propsSchema"],
+        "palette",
+        json!(palette),
+    );
+    set_prop(
+        &mut title_props,
+        &title_shot["propsSchema"],
+        "depthLayer",
+        json!("behind_subject"),
+    );
+    Validator::new(title_shot["propsSchema"].clone())?.validate(&title_props)?;
+    let title_handoff = title_shot["defaultHandoff"].clone();
+    Validator::new(title_shot["handoffSchema"].clone())?.validate(&title_handoff)?;
+    emit_managed_clip(
+        project,
+        commands,
+        &tracks["behind"],
+        &json!({
+            "type":"mg",
+            "id":uuid(&format!("{package_id}:clip:behind-title")),
+            "name":"Hybrid · Behind title",
+            "startMicros":start.to_string(),
+            "durationMicros":(title_end - start).to_string(),
+            "shotId":"hero-kinetic-title",
+            "seed":seed,
+            "props":title_props,
+            "handoff":title_handoff,
+            "handoffIn":title_handoff,
+            "handoffOut":title_handoff,
+            "depthLayer":"behind_subject"
+        }),
+    )?;
+
+    let callout_shot = library_shot("aroll-smart-callout")?;
+    let mut callout_props = callout_shot["defaultProps"].clone();
+    set_prop(
+        &mut callout_props,
+        &callout_shot["propsSchema"],
+        "label",
+        json!(callout_label),
+    );
+    set_prop(
+        &mut callout_props,
+        &callout_shot["propsSchema"],
+        "detail",
+        json!(callout_detail),
+    );
+    set_prop(
+        &mut callout_props,
+        &callout_shot["propsSchema"],
+        "target",
+        target.clone(),
+    );
+    set_prop(
+        &mut callout_props,
+        &callout_shot["propsSchema"],
+        "shape",
+        json!("ring"),
+    );
+    set_prop(
+        &mut callout_props,
+        &callout_shot["propsSchema"],
+        "placement",
+        json!("auto"),
+    );
+    set_prop(
+        &mut callout_props,
+        &callout_shot["propsSchema"],
+        "palette",
+        json!(palette),
+    );
+    set_prop(
+        &mut callout_props,
+        &callout_shot["propsSchema"],
+        "depthLayer",
+        json!("above_subject"),
+    );
+    let callout_duration = callout_end - title_end;
+    let samples = tracked_props(
+        project,
+        selected_run,
+        selected_canvas,
+        title_end,
+        callout_duration,
+    )?;
+    if !samples.is_empty()
+        && callout_shot["propsSchema"]["properties"]
+            .get("tracking")
+            .is_some()
+    {
+        callout_props["tracking"] = json!({
+            "clipStartMicros":title_end.to_string(),
+            "samples":samples,
+            "fallback":"static"
+        });
+    }
+    Validator::new(callout_shot["propsSchema"].clone())?.validate(&callout_props)?;
+    let callout_handoff = callout_shot["defaultHandoff"].clone();
+    Validator::new(callout_shot["handoffSchema"].clone())?.validate(&callout_handoff)?;
+    emit_managed_clip(
+        project,
+        commands,
+        &tracks["callout"],
+        &json!({
+            "type":"mg",
+            "id":uuid(&format!("{package_id}:clip:callout")),
+            "name":"Hybrid · A-roll callout",
+            "startMicros":title_end.to_string(),
+            "durationMicros":callout_duration.to_string(),
+            "shotId":"aroll-smart-callout",
+            "seed":seed,
+            "props":callout_props,
+            "handoff":callout_handoff,
+            "handoffIn":callout_handoff,
+            "handoffOut":callout_handoff,
+            "depthLayer":"above_subject"
+        }),
+    )?;
+
+    let transition_shot = library_shot("focus-handoff-bridge")?;
+    let mut transition_props = transition_shot["defaultProps"].clone();
+    set_prop(
+        &mut transition_props,
+        &transition_shot["propsSchema"],
+        "label",
+        json!("虚实融合"),
+    );
+    set_prop(
+        &mut transition_props,
+        &transition_shot["propsSchema"],
+        "palette",
+        json!(palette),
+    );
+    set_prop(
+        &mut transition_props,
+        &transition_shot["propsSchema"],
+        "depthLayer",
+        json!("above_subject"),
+    );
+    Validator::new(transition_shot["propsSchema"].clone())?.validate(&transition_props)?;
+    let transition_handoff = transition_shot["defaultHandoff"].clone();
+    Validator::new(transition_shot["handoffSchema"].clone())?.validate(&transition_handoff)?;
+    emit_managed_clip(
+        project,
+        commands,
+        &tracks["transition"],
+        &json!({
+            "type":"mg",
+            "id":uuid(&format!("{package_id}:clip:transition")),
+            "name":"Hybrid · Focus bridge",
+            "startMicros":callout_end.to_string(),
+            "durationMicros":(end - callout_end).to_string(),
+            "shotId":"focus-handoff-bridge",
+            "seed":seed,
+            "props":transition_props,
+            "handoff":transition_handoff,
+            "handoffIn":transition_handoff,
+            "handoffOut":transition_handoff,
+            "depthLayer":"above_subject"
+        }),
+    )?;
+
+    if let Some(path) = recipe.get("webScenePath").and_then(Value::as_str) {
+        let depth = recipe["webSceneDepthLayer"]
+            .as_str()
+            .unwrap_or("behind_subject");
+        emit_managed_clip(
+            project,
+            commands,
+            &tracks["web"],
+            &json!({
+                "type":"mg",
+                "id":uuid(&format!("{package_id}:clip:web-scene")),
+                "name":"Hybrid · Web Scene",
+                "startMicros":start.to_string(),
+                "durationMicros":duration.to_string(),
+                "shotId":"web-scene",
+                "seed":seed,
+                "props":{"palette":palette},
+                "handoff":{},
+                "handoffIn":{},
+                "handoffOut":{},
+                "depthLayer":depth,
+                "webScene":{"path":path}
+            }),
+        )?;
+    }
+
+    if let Some(speaker) = recipe.get("speaker") {
+        let speaker_shot = library_shot("speaker-lower-third")?;
+        let mut props = speaker_shot["defaultProps"].clone();
+        let name = truncate(speaker["name"].as_str().unwrap(), 24);
+        set_prop(
+            &mut props,
+            &speaker_shot["propsSchema"],
+            "name",
+            json!(name),
+        );
+        if let Some(role) = speaker.get("role").and_then(Value::as_str) {
+            set_prop(
+                &mut props,
+                &speaker_shot["propsSchema"],
+                "role",
+                json!(truncate(role, 48)),
+            );
+        }
+        if let Some(index) = speaker.get("chapterIndex").and_then(Value::as_u64) {
+            let index = index.clamp(1, 12);
+            set_prop(
+                &mut props,
+                &speaker_shot["propsSchema"],
+                "chapterIndex",
+                json!(index),
+            );
+        }
+        if let Some(total) = speaker.get("chapterTotal").and_then(Value::as_u64) {
+            let total = total.clamp(1, 12);
+            set_prop(
+                &mut props,
+                &speaker_shot["propsSchema"],
+                "chapterTotal",
+                json!(total),
+            );
+        }
+        if let Some(label) = speaker.get("chapterLabel").and_then(Value::as_str) {
+            set_prop(
+                &mut props,
+                &speaker_shot["propsSchema"],
+                "chapterLabel",
+                json!(truncate(label, 20)),
+            );
+        }
+        set_prop(
+            &mut props,
+            &speaker_shot["propsSchema"],
+            "side",
+            json!("left"),
+        );
+        set_prop(
+            &mut props,
+            &speaker_shot["propsSchema"],
+            "subject",
+            target.clone(),
+        );
+        set_prop(
+            &mut props,
+            &speaker_shot["propsSchema"],
+            "palette",
+            json!(palette),
+        );
+        set_prop(
+            &mut props,
+            &speaker_shot["propsSchema"],
+            "depthLayer",
+            json!("above_subject"),
+        );
+        Validator::new(speaker_shot["propsSchema"].clone())?.validate(&props)?;
+        let handoff = speaker_shot["defaultHandoff"].clone();
+        Validator::new(speaker_shot["handoffSchema"].clone())?.validate(&handoff)?;
+        emit_managed_clip(
+            project,
+            commands,
+            &tracks["speaker"],
+            &json!({
+                "type":"mg",
+                "id":uuid(&format!("{package_id}:clip:speaker")),
+                "name":"Hybrid · Speaker",
+                "startMicros":start.to_string(),
+                "durationMicros":duration.to_string(),
+                "shotId":"speaker-lower-third",
+                "seed":seed,
+                "props":props,
+                "handoff":handoff,
+                "handoffIn":handoff,
+                "handoffOut":handoff,
+                "depthLayer":"above_subject"
+            }),
+        )?;
+    }
+    Ok(())
+}
+
 fn cut_pauses(project: &Value, recipe: &Value, command_id: &str) -> Result<Value> {
     let mut cuts = list(recipe, "intervals")?
         .iter()

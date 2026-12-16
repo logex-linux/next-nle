@@ -32,6 +32,10 @@ pub struct CaptureOptions {
     pub columns: u32,
     #[serde(default = "thumb")]
     pub thumbnail_width: u32,
+    /// Opt-in contact sheet waveform strip (M4 Sprint 2A). Omitted from every
+    /// serialized form while false so default capture hashes stay byte-identical.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waveform: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub variant_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -74,7 +78,13 @@ fn cached_array<'a>(value: &'a Value, name: &str, max: usize) -> Result<&'a [Val
         .filter(|v| !v.is_empty() && v.len() <= max)
         .ok_or_else(|| MediaError::new("CACHE_CORRUPT", format!("invalid capture {name}")))
 }
-fn validate_cached(cached: &Value, snapshot: &RenderSnapshot, key: &str, path: &str) -> Result<()> {
+fn validate_cached(
+    cached: &Value,
+    snapshot: &RenderSnapshot,
+    key: &str,
+    path: &str,
+    require_waveform: bool,
+) -> Result<()> {
     let corrupt = || {
         MediaError::new(
             "CACHE_CORRUPT",
@@ -133,6 +143,15 @@ fn validate_cached(cached: &Value, snapshot: &RenderSnapshot, key: &str, path: &
         schema
             .definition("MotionWindow", &Value::Object(fields))
             .map_err(|_| corrupt())?;
+        match window.get("waveform") {
+            Some(waveform) => {
+                if !valid_waveform(waveform, window, cached_array(cached, "contactSheets", 16)?) {
+                    return Err(corrupt());
+                }
+            }
+            None if require_waveform => return Err(corrupt()),
+            None => {}
+        }
         for frame in cached_array(window, "frames", 24)? {
             let mut fields = serde_json::Map::new();
             for key in ["frame", "timeMicros", "path", "sha256", "orientation"] {
@@ -187,7 +206,13 @@ impl RenderEngine {
         let receipt = self.root.output(&format!("{base}/capture.json"))?;
         if receipt.exists() {
             let mut cached = crate::cache::read_receipt(&receipt)?;
-            validate_cached(&cached, snapshot, &key, &format!("{base}/capture.json"))?;
+            validate_cached(
+                &cached,
+                snapshot,
+                &key,
+                &format!("{base}/capture.json"),
+                options.waveform,
+            )?;
             for artifact in cached["artifacts"]
                 .as_array()
                 .ok_or_else(|| MediaError::new("CACHE_CORRUPT", "missing capture artifacts"))?
@@ -425,10 +450,16 @@ impl RenderEngine {
                 }
                 thumbnails.push((*time, frame_index, image.clone()));
             }
-            let sheet = sheet(&thumbnails, options.columns)?;
+            let waveform = if options.waveform {
+                Some(window_waveform(self, snapshot, start, end)?)
+            } else {
+                None
+            };
+            let sheet = sheet(&thumbnails, options.columns, waveform.as_ref(), start, end)?;
             let path = format!("{base}/w{wi}-contact.png");
             write_png(&self.root.output(&path)?, &sheet)?;
-            let contact = json!({"sheetId":format!("sheet-{wi}"),"windowId":window_id,"path":path,"sha256":crate::hash_file(&self.root.resolve(&path)?)?,"frameCount":thumbnails.len()});
+            let sheet_sha256 = crate::hash_file(&self.root.resolve(&path)?)?;
+            let contact = json!({"sheetId":format!("sheet-{wi}"),"windowId":window_id,"path":path,"sha256":sheet_sha256,"frameCount":thumbnails.len()});
             artifacts.push(contact.clone());
             sheets.push(contact);
             // `max_jump` is only a measurement when there is at least one
@@ -441,7 +472,21 @@ impl RenderEngine {
                 .iter()
                 .filter(|c| c.2["safeOutsideRatio"].as_f64().unwrap() > 0.001)
                 .count();
-            windows.push(json!({"windowId":window_id,"startFrame":index(start,fps),"endFrame":index(end-1,fps),"startTimeMicros":start.to_string(),"endTimeMicros":end.to_string(),"contactSheetPath":path,"metrics":{"layoutJumpScore":max_jump,"subjectOverlapScore":0,"temporalStabilityScore":1.0-max_jump,"safeAreaViolations":violations,"subjectOcclusions":0},"frames":refs,"candidateCount":candidates.len(),"actionPeakMethod":"maximum-sampled-adjacent-RGB-delta","sampledActionPeakTimeMicros":candidates[action].0.to_string()}));
+            let mut window = json!({"windowId":window_id,"startFrame":index(start,fps),"endFrame":index(end-1,fps),"startTimeMicros":start.to_string(),"endTimeMicros":end.to_string(),"contactSheetPath":path,"metrics":{"layoutJumpScore":max_jump,"subjectOverlapScore":0,"temporalStabilityScore":1.0-max_jump,"safeAreaViolations":violations,"subjectOcclusions":0},"frames":refs,"candidateCount":candidates.len(),"actionPeakMethod":"maximum-sampled-adjacent-RGB-delta","sampledActionPeakTimeMicros":candidates[action].0.to_string()});
+            if let Some(waveform) = &waveform {
+                window["waveform"] = json!({
+                    "sheetPath": path,
+                    "sheetSha256": sheet_sha256,
+                    "startTimeMicros": start.to_string(),
+                    "endTimeMicros": end.to_string(),
+                    "heightPx": WAVEFORM_HEIGHT,
+                    "hasAudio": waveform.has_audio,
+                    "silence": waveform.silence,
+                    "peak": waveform.peak,
+                    "sampleCount": waveform.sample_count,
+                });
+            }
+            windows.push(window);
         }
         representatives.sort_by_key(|f| nle_core::timeline::micros(&f["timeMicros"]).unwrap());
         let final_frame = representatives
@@ -459,11 +504,125 @@ impl RenderEngine {
     }
 }
 
-fn sheet(images: &[(i64, u64, Frame)], columns: u32) -> Result<Frame> {
+/// Height in pixels appended to the contact sheet when `waveform` is enabled.
+const WAVEFORM_HEIGHT: u32 = 40;
+/// Top part of the strip that carries the waveform bars and sample ticks.
+const WAVEFORM_PLOT_HEIGHT: u32 = 26;
+
+/// Audio evidence mixed for one capture window.
+struct Waveform {
+    pcm: Vec<f32>,
+    has_audio: bool,
+    silence: bool,
+    peak: f64,
+    sample_count: u64,
+}
+
+/// Decide whether any unmuted audio clip overlaps `[start, end)` without decoding.
+fn window_has_audio(snapshot: &RenderSnapshot, start: i64, end: i64) -> Result<bool> {
+    for track in snapshot.project["tracks"].as_array().unwrap() {
+        if track["muted"] == true {
+            continue;
+        }
+        for clip in track["clips"].as_array().unwrap() {
+            if clip["type"] != "audio" {
+                continue;
+            }
+            let at = nle_core::timeline::micros(&clip["startMicros"])?;
+            let duration = nle_core::timeline::micros(&clip["durationMicros"])?;
+            let clip_end = at
+                .checked_add(duration)
+                .ok_or_else(|| MediaError::new("INVALID_TIME", "audio clip time overflow"))?;
+            if at < end && clip_end > start {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn window_waveform(
+    engine: &RenderEngine,
+    snapshot: &RenderSnapshot,
+    start: i64,
+    end: i64,
+) -> Result<Waveform> {
+    if !window_has_audio(snapshot, start, end)? {
+        return Ok(Waveform {
+            pcm: Vec::new(),
+            has_audio: false,
+            silence: true,
+            peak: 0.0,
+            sample_count: 0,
+        });
+    }
+    let pcm = crate::audio::mix_project(engine, snapshot, start, end, &[])?;
+    let peak = pcm
+        .iter()
+        .fold(0.0f32, |best, sample| best.max(sample.abs()));
+    let peak = f64::from(peak);
+    Ok(Waveform {
+        sample_count: (pcm.len() / 2) as u64,
+        silence: peak == 0.0,
+        peak,
+        has_audio: true,
+        pcm,
+    })
+}
+
+/// Validate the optional waveform evidence block of a cached window.
+fn valid_waveform(waveform: &Value, window: &Value, contacts: &[Value]) -> bool {
+    let Some(map) = waveform.as_object() else {
+        return false;
+    };
+    const FIELDS: [&str; 9] = [
+        "sheetPath",
+        "sheetSha256",
+        "startTimeMicros",
+        "endTimeMicros",
+        "heightPx",
+        "hasAudio",
+        "silence",
+        "peak",
+        "sampleCount",
+    ];
+    if map.len() != FIELDS.len() || !FIELDS.iter().all(|key| map.contains_key(*key)) {
+        return false;
+    }
+    let has_audio = waveform["hasAudio"].as_bool();
+    let silence = waveform["silence"].as_bool();
+    let peak = waveform["peak"].as_f64();
+    waveform["sheetPath"] == window["contactSheetPath"]
+        && contacts.iter().any(|contact| {
+            contact["path"] == waveform["sheetPath"] && contact["sha256"] == waveform["sheetSha256"]
+        })
+        && waveform["startTimeMicros"] == window["startTimeMicros"]
+        && waveform["endTimeMicros"] == window["endTimeMicros"]
+        && waveform["heightPx"] == WAVEFORM_HEIGHT
+        && has_audio.is_some()
+        && silence.is_some()
+        && waveform["sampleCount"].as_u64().is_some()
+        && peak.is_some_and(|value| value.is_finite() && value >= 0.0)
+        && (has_audio == Some(true) || (silence == Some(true) && peak == Some(0.0)))
+}
+
+fn sheet(
+    images: &[(i64, u64, Frame)],
+    columns: u32,
+    waveform: Option<&Waveform>,
+    start: i64,
+    end: i64,
+) -> Result<Frame> {
     let tw = images[0].2.width;
     let th = images[0].2.height;
     let width = tw * columns;
-    let height = (th + 20) * (images.len() as u32).div_ceil(columns);
+    let thumbnails_height = (th + 20) * (images.len() as u32).div_ceil(columns);
+    let height = thumbnails_height
+        + if waveform.is_some() {
+            WAVEFORM_HEIGHT
+        } else {
+            0
+        };
     let mut bytes = vec![0; crate::render::frame_bytes(width, height)?];
     for p in bytes.chunks_exact_mut(4) {
         p.copy_from_slice(&[18, 23, 31, 255]);
@@ -526,7 +685,119 @@ fn sheet(images: &[(i64, u64, Frame)], columns: u32) -> Result<Frame> {
             );
         }
     }
+    if let Some(waveform) = waveform {
+        draw_waveform(
+            &mut bytes,
+            (width, height),
+            thumbnails_height,
+            waveform,
+            images,
+            start,
+            end,
+        );
+    }
     Frame::new(width, height, bytes)
+}
+
+/// Time label shared with the thumbnail caption format (`HH:MM:SS.micros`).
+fn time_label(micros: i64) -> String {
+    let seconds = micros / 1_000_000;
+    format!(
+        "{:02}:{:02}:{:02}.{:06}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60,
+        micros % 1_000_000
+    )
+}
+
+/// Draw the bottom waveform strip: full-width linear time axis, sample tick
+/// lines, normalized bars and window start/end labels. The strip is deliberately
+/// independent of the thumbnail column grid so multi-row sheets stay readable.
+fn draw_waveform(
+    bytes: &mut [u8],
+    size: (u32, u32),
+    top: u32,
+    waveform: &Waveform,
+    images: &[(i64, u64, Frame)],
+    start: i64,
+    end: i64,
+) {
+    let (width, height) = size;
+    let fill = |bytes: &mut [u8], x: u32, y: u32, color: [u8; 4]| {
+        if x < width && y < height {
+            let offset = ((y * width + x) * 4) as usize;
+            bytes[offset..offset + 4].copy_from_slice(&color);
+        }
+    };
+    for y in top..top + WAVEFORM_HEIGHT {
+        for x in 0..width {
+            fill(bytes, x, y, [12, 16, 22, 255]);
+        }
+    }
+    let center = top + WAVEFORM_PLOT_HEIGHT / 2;
+    let half = WAVEFORM_PLOT_HEIGHT / 2;
+    // Silent baseline is always visible so "no signal" and "no audio" both read clearly.
+    for x in 0..width {
+        fill(bytes, x, center, [92, 104, 122, 255]);
+    }
+    // Waveform bars, peak-normalized per window, one column per sheet pixel.
+    if waveform.has_audio && !waveform.silence && waveform.peak > 0.0 {
+        let frames = waveform.pcm.len() / 2;
+        for x in 0..width {
+            let from = (u64::from(x) * frames as u64 / u64::from(width)) as usize;
+            let to = (((u64::from(x) + 1) * frames as u64) / u64::from(width)).max(from as u64 + 1)
+                as usize;
+            let to = to.min(frames);
+            let mut column = 0.0f32;
+            for frame in waveform.pcm[from * 2..to * 2].chunks_exact(2) {
+                column = column.max(frame[0].abs()).max(frame[1].abs());
+            }
+            let ratio = (column / waveform.peak as f32).clamp(0.0, 1.0);
+            let extent = (ratio * half as f32).round() as u32;
+            if extent > 0 {
+                for y in center.saturating_sub(extent)
+                    ..=(center + extent).min(top + WAVEFORM_PLOT_HEIGHT - 1)
+                {
+                    fill(bytes, x, y, [95, 168, 255, 255]);
+                }
+            }
+        }
+    }
+    // Sample tick lines on the full-width linear time axis.
+    for (time, _, _) in images {
+        let x = if end > start {
+            (((i128::from(*time - start) * (i128::from(width) - 1)) / i128::from(end - start))
+                .max(0) as u32)
+                .min(width.saturating_sub(1))
+        } else {
+            0
+        };
+        for y in top..top + WAVEFORM_PLOT_HEIGHT {
+            fill(bytes, x, y, [214, 222, 234, 255]);
+        }
+    }
+    let label_y = top + WAVEFORM_PLOT_HEIGHT + 2;
+    draw_label(
+        bytes,
+        (width, height),
+        (2, label_y),
+        &time_label(start),
+        width.saturating_sub(4),
+        1,
+    );
+    let end_text = time_label(end);
+    let end_width = end_text.len() as u32 * 4;
+    if width > end_width + 4 {
+        draw_label(
+            bytes,
+            (width, height),
+            (width - end_width - 2, label_y),
+            &end_text,
+            end_width,
+            1,
+        );
+    }
 }
 fn draw_label(
     bytes: &mut [u8],
@@ -672,7 +943,7 @@ mod tests {
     #[test]
     fn minimum_width_sheet_renders_the_last_microsecond_digit() {
         let frame = crate::Frame::new(96, 54, vec![0; 96 * 54 * 4]).unwrap();
-        let sheet = super::sheet(&[(123456, 0, frame)], 1).unwrap();
+        let sheet = super::sheet(&[(123456, 0, frame)], 1, None, 0, 100_000).unwrap();
         let pixel = ((54 + 11 + 4) * 96 + (4 + 14 * 4 + 2)) * 4;
         assert_eq!(&sheet.rgba[pixel..pixel + 4], &[232, 238, 245, 255]);
     }

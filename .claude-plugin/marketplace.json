@@ -1,0 +1,14 @@
+{
+  "name": "next-nle",
+  "owner": {
+    "name": "next-nle contributors"
+  },
+  "description": "next-nle skills for coding agents.",
+  "plugins": [
+    {
+      "name": "next-nle",
+      "source": "./",
+      "description": "Direct next-nle Vibe Motion and hybrid live-action/Web Scene work with coding agents."
+    }
+  ]
+}

@@ -1,0 +1,483 @@
+// Adapted from OpenFilm (MIT License, Copyright (c) 2026 OpenFilm contributors); see THIRD_PARTY_NOTICES.md.
+/**
+ * Hybrid director panel (M4 Sprint 2A v1.3 · 一键虚实编导).
+ *
+ * Explicit clicks only: nothing here approves an anchor, records a run or
+ * submits an edit by itself. The one-click flow is two phases — one atomic
+ * `motion.composite.compile` → `dispatch_v13` edit commit, then per-canvas
+ * `motion.webscene.render` → `media_cache_ingest_v13` preparation — and every
+ * phase is shown separately (`编辑已提交` / `画幅就绪` / `失败`). A canvas is
+ * never reported ready without an ingest receipt; no native evidence is faked.
+ */
+import { useMemo, useState, type ReactElement } from 'react';
+import type { CommandBody, EditorCommand, Project } from '@next-nle/contracts';
+import type { ApplyResult, EditorBridge } from '../bridge/types';
+import { Icon } from '../design-system/Icon';
+import { proposeAnchorBody, recordRunBody, reviewAnchorBody } from '../perception/commands';
+import { dispatchCommandV13 as sessionDispatchCommandV13, dispatchV13 as sessionDispatchV13, getBridge, hasBridge, redo, undo } from '../state/session';
+import { app, useStore } from '../state/store';
+import {
+  activeFootageClips,
+  buildHybridRecipe,
+  CANVAS_KEYS,
+  defaultHybridWindow,
+  hybridAnchorStatus,
+  hybridCanvasPair,
+  hybridWindow,
+  initialFrameStatus,
+  markSubmitted,
+  plateSubjectObservations,
+  prepareCanvasFrame,
+  proposedSourcedAnchors,
+  webSceneClipIdFromCommand,
+  windowTimesForClip,
+  withCanvasStatus,
+  type CanvasKey,
+  type HybridFrameStatus,
+} from './hybrid';
+
+export interface HybridDirectorServices {
+  /** Injected bridge (tests); defaults to the session bridge. */
+  bridge?: EditorBridge;
+  /** Injected command submission (tests); defaults to the bridge / session `dispatchV13`. */
+  dispatchCommand?: (command: EditorCommand) => Promise<ApplyResult>;
+  newId?: () => string;
+}
+
+function failureText(e: unknown): string {
+  if (e && typeof e === 'object' && 'code' in e) {
+    const { code, message } = e as { code?: unknown; message?: unknown };
+    return `${String(code)} · ${typeof message === 'string' ? message : '失败'}`;
+  }
+  return e instanceof Error ? e.message : String(e);
+}
+
+const PHASE_LABEL: Record<HybridFrameStatus['canvas169']['phase'], string> = {
+  idle: '未准备',
+  submitted: '已提交（待原生渲染）',
+  ready: 'Web Scene 已就绪（模板 MG 待烘焙）',
+  failed: '失败',
+};
+
+export function HybridDirectorPanel({ project, services }: { project: Project; services?: HybridDirectorServices }): ReactElement {
+  const native = useStore(app, (s) => s.native);
+  const variantId = useStore(app, (s) => s.variantId);
+  const newId = services?.newId ?? (() => crypto.randomUUID());
+
+  const footage = useMemo(() => activeFootageClips(project), [project]);
+  const [footageChoice, setFootageChoice] = useState('');
+  const footageClip = footage.find((entry) => entry.clip.id === footageChoice)?.clip ?? footage[0]?.clip ?? null;
+  const defaults = footageClip ? defaultHybridWindow(footageClip) : { startMicros: '0', durationMicros: '0' };
+  const [startInput, setStartInput] = useState('');
+  const [durationInput, setDurationInput] = useState('');
+  const startMicros = startInput.trim() || defaults.startMicros;
+  const durationMicros = durationInput.trim() || defaults.durationMicros;
+
+  const [packageId, setPackageId] = useState('hybrid-package');
+  const [title, setTitle] = useState('Hybrid Title');
+  const [subtitle, setSubtitle] = useState('');
+  const [calloutLabel, setCalloutLabel] = useState('Callout');
+  const [calloutDetail, setCalloutDetail] = useState('');
+  const [webScenePath, setWebScenePath] = useState('');
+  const [actor, setActor] = useState('editor');
+
+  const [observationChoice, setObservationChoice] = useState('');
+  const [anchorChoice, setAnchorChoice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [perceptionStatus, setPerceptionStatus] = useState<string | null>(null);
+  const [reviewStatus, setReviewStatus] = useState<string | null>(null);
+  const [flowStatus, setFlowStatus] = useState<string | null>(null);
+  const [flowError, setFlowError] = useState<string | null>(null);
+  const [editCommittedRevision, setEditCommittedRevision] = useState<number | null>(null);
+  const [frameStatus, setFrameStatus] = useState<HybridFrameStatus>(initialFrameStatus);
+
+  const pair = useMemo(() => hybridCanvasPair(project), [project]);
+  const window = useMemo(() => hybridWindow(startMicros, durationMicros), [startMicros, durationMicros]);
+  const anchorStatus = useMemo(() => (window ? hybridAnchorStatus(project, window) : null), [project, window]);
+  const observations = useMemo(() => plateSubjectObservations(project), [project]);
+  const proposed = useMemo(() => proposedSourcedAnchors(project), [project]);
+  const observation = observations.find((entry) => `${entry.run.id}:${entry.observation.observationId}` === observationChoice) ?? null;
+  const proposedAnchor = proposed.find((anchor) => anchor.id === anchorChoice) ?? null;
+
+  const reason = (() => {
+    if (!pair.ok) return pair.message;
+    if (!window) return '窗口时间必须是规范微秒字符串且 duration > 0';
+    if (!anchorStatus || !anchorStatus.ok) return anchorStatus && !anchorStatus.ok ? anchorStatus.message : '锚点状态不可用';
+    const missing: string[] = [];
+    if (!anchorStatus.canvas169.approved) missing.push('16:9');
+    if (!anchorStatus.canvas916.approved) missing.push('9:16');
+    return missing.length ? `画幅未批准：${missing.join(' / ')}` : null;
+  })();
+  const canOneClick = reason === null && !busy && footageClip !== null;
+
+  const resolveBridge = (): EditorBridge | null => {
+    if (services?.bridge) return services.bridge;
+    return hasBridge() ? getBridge() : null;
+  };
+
+  const submitCommand = async (command: EditorCommand): Promise<ApplyResult> => {
+    if (services?.dispatchCommand) return services.dispatchCommand(command);
+    if (services?.bridge) return services.bridge.dispatchV13 ? services.bridge.dispatchV13(command) : services.bridge.apply(command);
+    return sessionDispatchCommandV13(command);
+  };
+
+  const submitBody = (body: CommandBody): Promise<ApplyResult> =>
+    submitCommand({ commandId: newId(), expectedRevision: project.revision, body });
+
+  const runPerceptionWindow = async () => {
+    const bridge = resolveBridge();
+    if (!bridge || !footageClip || !pair.ok || !window) {
+      setPerceptionStatus('VALIDATION_FAILED · 缺少可用的 bridge、footage 或画幅');
+      return;
+    }
+    const client = bridge.perception?.();
+    if (!client) {
+      setPerceptionStatus('UNSUPPORTED · 当前后端没有感知通道');
+      return;
+    }
+    const times = windowTimesForClip(project, footageClip, startMicros);
+    if (!times.ok) {
+      setPerceptionStatus(`${times.code} · ${times.message}`);
+      return;
+    }
+    setBusy(true);
+    try {
+      let revision = project.revision;
+      const done: string[] = [];
+      for (const key of CANVAS_KEYS) {
+        const canvas = key === 'canvas169' ? pair.pair.canvas169 : pair.pair.canvas916;
+        if (anchorStatus && anchorStatus.ok && anchorStatus[key].approved) continue;
+        const result = await client.analyzeRun({
+          expectedRevision: revision,
+          analysisMicros: times.analysisMicros,
+          windowTimesMicros: times.windowTimesMicros,
+          canvasId: canvas.id,
+          selection: { kind: 'base' },
+          evidenceDomain: 'plate',
+        });
+        const applied = await submitBody(recordRunBody(result));
+        if (!applied.ok) {
+          setPerceptionStatus(`${applied.error.code} · ${applied.error.message}`);
+          return;
+        }
+        revision = applied.revision;
+        done.push(`${canvas.aspectRatio} 已记录 plate 运行 r${applied.revision}`);
+      }
+      setPerceptionStatus(done.length ? done.join(' · ') : '两画幅均已有批准锚点，无需重新运行');
+    } catch (e) {
+      setPerceptionStatus(failureText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const proposeAnchor = async () => {
+    if (!observation || actor.trim().length === 0) return;
+    setBusy(true);
+    try {
+      const result = await submitBody(proposeAnchorBody({ runId: observation.run.id, observationId: observation.observation.observationId, actor }));
+      setReviewStatus(result.ok ? `锚点已提议 · r${result.revision}（尚未批准）` : `${result.error.code} · ${result.error.message}`);
+    } catch (e) {
+      setReviewStatus(failureText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const approveAnchor = async () => {
+    if (!proposedAnchor || actor.trim().length === 0) return;
+    setBusy(true);
+    try {
+      const result = await submitBody(reviewAnchorBody({ anchorId: proposedAnchor.id, actor, status: 'approved' }));
+      setReviewStatus(result.ok ? `锚点已批准 · r${result.revision}（⌘Z 可撤销）` : `${result.error.code} · ${result.error.message}`);
+    } catch (e) {
+      setReviewStatus(failureText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const oneClick = async () => {
+    const bridge = resolveBridge();
+    if (!bridge || !footageClip || !pair.ok) {
+      setFlowError('UNSUPPORTED · 缺少可用的 bridge、footage 或画幅');
+      return;
+    }
+    const built = buildHybridRecipe({
+      project,
+      packageId: packageId.trim(),
+      footageClipId: footageClip.id,
+      startMicros,
+      durationMicros,
+      title,
+      subtitle,
+      calloutLabel,
+      calloutDetail,
+      webScenePath,
+    });
+    if (!built.ok) {
+      setFlowError(`${built.code} · ${built.message}`);
+      return;
+    }
+    setBusy(true);
+    setFlowError(null);
+    setFlowStatus(null);
+    setFrameStatus(initialFrameStatus());
+    try {
+      if (!bridge.motionCompositeCompile) throw { code: 'UNSUPPORTED', message: '当前后端未开放 motion.composite.compile' };
+      const compiled = await bridge.motionCompositeCompile({ commandId: newId(), expectedRevision: project.revision, recipe: built.recipe });
+      const submitted = await submitCommand(compiled);
+      if (!submitted.ok) {
+        setFlowError(`${submitted.error.code} · ${submitted.error.message}`);
+        return;
+      }
+      const newRevision = submitted.revision;
+      setEditCommittedRevision(newRevision);
+      if (!built.recipe.webScenePath) {
+        setFlowStatus('编辑已提交，模板画幅待原生烘焙');
+        return;
+      }
+      const clipId = webSceneClipIdFromCommand(compiled, submitted.project);
+      if (!clipId) {
+        setFlowError('VALIDATION_FAILED · 编译结果中没有 web-scene clip');
+        return;
+      }
+      if (!bridge.motionWebsceneRender || !bridge.mediaCacheIngestV13) {
+        throw { code: 'UNSUPPORTED', message: '当前后端未开放 Web Scene 准入渲染' };
+      }
+      setFrameStatus(markSubmitted());
+      const render = bridge.motionWebsceneRender.bind(bridge);
+      const ingest = bridge.mediaCacheIngestV13.bind(bridge);
+      for (const key of CANVAS_KEYS) {
+        const canvas = key === 'canvas169' ? pair.pair.canvas169 : pair.pair.canvas916;
+        const outcome = await prepareCanvasFrame(
+          { clipId, canvasId: canvas.id, expectedRevision: newRevision, ...(variantId ? { variantId } : {}) },
+          { render, ingest },
+        );
+        setFrameStatus((current) => withCanvasStatus(current, key, outcome));
+        if (outcome.phase === 'failed') setFlowError(`${canvas.aspectRatio}：${outcome.error ?? '失败'}`);
+      }
+      setFlowStatus('Web Scene 画幅准备完成（模板 MG 需另行烘焙；就绪画幅才可预览/导出）');
+    } catch (e) {
+      setFlowError(failureText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="insp-section" aria-label="虚实编导" data-hybrid-director data-hybrid-native={native ? 'true' : 'false'}>
+      <div className="insp-section-head">
+        <span>虚实编导（Hybrid A-roll）</span>
+        <span className="section-tail">{`r${project.revision}`}</span>
+      </div>
+      <div className="insp-fields">
+        {!pair.ok && (
+          <div className="insp-note is-error" role="alert" data-hybrid-error>
+            <Icon name="warning" size={12} />
+            <span>{`${pair.code} · ${pair.message}`}</span>
+          </div>
+        )}
+
+        <label className="field">
+          <span className="field-label">footage 片段</span>
+          <span className="field-control">
+            <select className="input" aria-label="footage 片段" value={footageClip?.id ?? ''} disabled={busy || footage.length === 0} onChange={(e) => setFootageChoice(e.target.value)}>
+              {footage.length === 0 && <option value="">— 无活动未静音的 footage —</option>}
+              {footage.map((entry) => (
+                <option key={entry.clip.id} value={entry.clip.id}>
+                  {`${entry.clip.name} · ${entry.clip.startMicros}µs`}
+                </option>
+              ))}
+            </select>
+          </span>
+        </label>
+
+        <div className="insp-grid2">
+          <label className="field">
+            <span className="field-label">startMicros</span>
+            <span className="field-control">
+              <input className="input mono" aria-label="startMicros" value={startInput} placeholder={defaults.startMicros} disabled={busy} onChange={(e) => setStartInput(e.target.value)} />
+            </span>
+          </label>
+          <label className="field">
+            <span className="field-label">durationMicros</span>
+            <span className="field-control">
+              <input className="input mono" aria-label="durationMicros" value={durationInput} placeholder={defaults.durationMicros} disabled={busy} onChange={(e) => setDurationInput(e.target.value)} />
+            </span>
+          </label>
+        </div>
+
+        <label className="field">
+          <span className="field-label">packageId</span>
+          <span className="field-control">
+            <input className="input mono" aria-label="packageId" value={packageId} disabled={busy} onChange={(e) => setPackageId(e.target.value)} />
+          </span>
+        </label>
+        <label className="field">
+          <span className="field-label">title</span>
+          <span className="field-control">
+            <input className="input" aria-label="title" value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
+          </span>
+        </label>
+        <label className="field">
+          <span className="field-label">subtitle</span>
+          <span className="field-control">
+            <input className="input" aria-label="subtitle" value={subtitle} disabled={busy} onChange={(e) => setSubtitle(e.target.value)} />
+          </span>
+        </label>
+        <label className="field">
+          <span className="field-label">callout label</span>
+          <span className="field-control">
+            <input className="input" aria-label="callout label" value={calloutLabel} disabled={busy} onChange={(e) => setCalloutLabel(e.target.value)} />
+          </span>
+        </label>
+        <label className="field">
+          <span className="field-label">callout detail</span>
+          <span className="field-control">
+            <input className="input" aria-label="callout detail" value={calloutDetail} disabled={busy} onChange={(e) => setCalloutDetail(e.target.value)} />
+          </span>
+        </label>
+        <label className="field">
+          <span className="field-label">webScenePath（可选）</span>
+          <span className="field-control">
+            <input className="input mono" aria-label="webScenePath" value={webScenePath} disabled={busy} onChange={(e) => setWebScenePath(e.target.value)} placeholder="scenes/intro.html" />
+          </span>
+        </label>
+        <label className="field">
+          <span className="field-label">操作者 actor</span>
+          <span className="field-control">
+            <input className="input" aria-label="虚实编导 actor" value={actor} disabled={busy} onChange={(e) => setActor(e.target.value)} />
+          </span>
+        </label>
+
+        <div className="insp-fields" aria-label="画幅锚点状态">
+          {(['canvas169', 'canvas916'] as const).map((key) => {
+            const entry = anchorStatus && anchorStatus.ok ? anchorStatus[key] : null;
+            return (
+              <div key={key} className="kv-row" data-hybrid-anchor={key} data-approved={entry?.approved ? 'true' : 'false'}>
+                <span className="kv-key">{entry?.aspectRatio ?? (key === 'canvas169' ? '16:9' : '9:16')}</span>
+                <span className="kv-val mono">{entry?.approved ? `已批准(plate) · ${entry.anchorId}` : '未批准'}</span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div role="group" aria-label="底片感知">
+          <button type="button" className="btn btn-secondary btn-sm" data-hybrid-run-perception disabled={busy || !footageClip || !pair.ok} onClick={() => void runPerceptionWindow()}>
+            {busy ? '处理中…' : '运行底片感知窗口（3 帧）'}
+          </button>
+        </div>
+        {perceptionStatus !== null && (
+          <p className="insp-note" role="status" data-hybrid-perception-status>
+            {perceptionStatus}
+          </p>
+        )}
+
+        <label className="field">
+          <span className="field-label">semantic subject observation</span>
+          <span className="field-control">
+            <select className="input" aria-label="semantic subject observation" value={observationChoice} disabled={busy} onChange={(e) => setObservationChoice(e.target.value)}>
+              <option value="">— 选择 plate run 的 semantic subject 观察 —</option>
+              {observations.map((entry) => (
+                <option key={`${entry.run.id}:${entry.observation.observationId}`} value={`${entry.run.id}:${entry.observation.observationId}`}>
+                  {`${entry.run.id} · ${entry.observation.observationId} · ${entry.observation.label}`}
+                </option>
+              ))}
+            </select>
+          </span>
+        </label>
+        <div role="group" aria-label="锚点提议">
+          <button type="button" className="btn btn-secondary btn-sm" data-hybrid-propose disabled={busy || observation === null || actor.trim().length === 0} onClick={() => void proposeAnchor()}>
+            提议锚点
+          </button>
+        </div>
+
+        <label className="field">
+          <span className="field-label">待批准锚点</span>
+          <span className="field-control">
+            <select className="input" aria-label="待批准锚点" value={proposedAnchor?.id ?? ''} disabled={busy} onChange={(e) => setAnchorChoice(e.target.value)}>
+              <option value="">— 选择 proposed 的 sourced 锚点 —</option>
+              {proposed.map((anchor) => (
+                <option key={anchor.id} value={anchor.id}>
+                  {`${anchor.id} · ${anchor.label}`}
+                </option>
+              ))}
+            </select>
+          </span>
+        </label>
+        <div role="group" aria-label="锚点批准">
+          <button type="button" className="btn btn-primary btn-sm" data-hybrid-approve disabled={busy || proposedAnchor === null || actor.trim().length === 0} onClick={() => void approveAnchor()}>
+            批准锚点
+          </button>
+        </div>
+        {reviewStatus !== null && (
+          <p className="insp-note" role="status" data-hybrid-review-status>
+            {reviewStatus}
+          </p>
+        )}
+
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          data-hybrid-oneclick
+          data-hybrid-reason={reason ?? undefined}
+          disabled={!canOneClick}
+          title={reason ?? '编译并提交 hybrid_aroll_package，再逐画幅准备'}
+          onClick={() => void oneClick()}
+        >
+          {busy ? '处理中…' : '一键虚实编导'}
+        </button>
+        {reason !== null && (
+          <p className="insp-note" role="status" data-hybrid-reason>
+            {reason}
+          </p>
+        )}
+        {flowError !== null && (
+          <div className="insp-note is-error" role="alert" data-hybrid-flow-error>
+            <Icon name="warning" size={12} />
+            <span>{flowError}</span>
+          </div>
+        )}
+        {flowStatus !== null && (
+          <p className="insp-note" role="status" data-hybrid-flow-status>
+            {flowStatus}
+          </p>
+        )}
+        {editCommittedRevision !== null && (
+          <p className="insp-note mono" data-hybrid-committed={editCommittedRevision}>
+            {`编辑已提交 · r${editCommittedRevision}（Undo 可回滚）`}
+          </p>
+        )}
+
+        <table className="qc-metrics" data-hybrid-status aria-label="画幅准备状态">
+          <tbody>
+            {CANVAS_KEYS.map((key: CanvasKey) => {
+              const row = frameStatus[key];
+              const label = pair.ok ? (key === 'canvas169' ? pair.pair.canvas169.aspectRatio : pair.pair.canvas916.aspectRatio) : key;
+              return (
+                <tr key={key} data-hybrid-status-row={key} data-phase={row.phase}>
+                  <td>{label}</td>
+                  <td>{PHASE_LABEL[row.phase]}</td>
+                  <td className="mono">{row.error ?? row.admissionId ?? ''}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+
+        <div role="group" aria-label="撤销重做">
+          <button type="button" className="btn btn-secondary btn-sm" data-hybrid-undo disabled={busy || Boolean(services)} onClick={() => { setFrameStatus(initialFrameStatus()); setFlowStatus('已撤销：画幅状态已重置，需重新准备'); void undo(); }}>
+            撤销（⌘Z）
+          </button>{' '}
+          <button type="button" className="btn btn-secondary btn-sm" data-hybrid-redo disabled={busy || Boolean(services)} onClick={() => { setFrameStatus(initialFrameStatus()); setFlowStatus('已重做：画幅状态已重置，需重新准备'); void redo(); }}>
+            重做（⇧⌘Z）
+          </button>
+        </div>
+        {footageClip && (
+          <p className="insp-note mono">{`窗口 ${startMicros} → +${durationMicros}µs`}</p>
+        )}
+      </div>
+    </section>
+  );
+}

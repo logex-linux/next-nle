@@ -386,6 +386,12 @@ pub struct CommandClip {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff_out: Option<JsonObject>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_layer: Option<crate::project::MgDepthLayer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_scene: Option<crate::project::WebSceneRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overrides: Option<Vec<crate::project::MgOverride>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,

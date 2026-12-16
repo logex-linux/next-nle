@@ -65,6 +65,64 @@ export function normalizeTrackingSamples(samples: readonly TrackingSample[]): re
   return sorted;
 }
 
+/** Clip-local tracking payload as stored on a template clip's props. */
+export interface TrackingPayload {
+  /** Clip start micros the samples are local to (must equal `clip.startMicros`). */
+  readonly clipStartMicros: string;
+  readonly samples: readonly TrackingSample[];
+  readonly fallback?: 'static' | 'hold';
+}
+
+export interface ResolvedTrackedTarget {
+  readonly bbox: TrackingRect;
+  readonly source: 'tracking' | 'hold' | 'static';
+  readonly lowConfidence: boolean;
+}
+
+/**
+ * Resolve the tracked subject bbox at a clip-local microsecond time.
+ *
+ * - A clean interpolation is `source: 'tracking'`.
+ * - A low-confidence interpolation is `hold` or `static` per `fallback`
+ *   (default `static`), never silently trusted.
+ * - Outside a continuous segment (gaps, `breakBefore`, before the first or
+ *   after the last sample) `hold` keeps the latest sample at or before the
+ *   requested time (BigInt comparison, no float precision loss); otherwise the
+ *   caller's static rect is returned.
+ */
+export function resolveTrackedTarget(
+  tracking: TrackingPayload | undefined,
+  localMicros: string,
+  fallback: TrackingRect,
+): ResolvedTrackedTarget {
+  const target = canonicalMicros(localMicros);
+  const staticResult = (): ResolvedTrackedTarget => ({ bbox: { ...fallback }, source: 'static', lowConfidence: false });
+  if (!tracking) return staticResult();
+  canonicalMicros(tracking.clipStartMicros);
+  if (tracking.samples.length === 0) return staticResult();
+  const ordered = normalizeTrackingSamples(tracking.samples);
+  const result = interpolateTracking(ordered, localMicros);
+  const mode = tracking.fallback ?? 'static';
+  if (result) {
+    if (!result.lowConfidence) {
+      return { bbox: { ...result.bbox }, source: 'tracking', lowConfidence: false };
+    }
+    if (mode === 'hold') return { bbox: { ...result.bbox }, source: 'hold', lowConfidence: true };
+    return staticResult();
+  }
+  if (mode === 'hold') {
+    let held: TrackingSample | null = null;
+    for (const sample of ordered) {
+      if (canonicalMicros(sample.micros) > target) break;
+      held = sample;
+    }
+    if (held) {
+      return { bbox: { ...held.bbox }, source: 'hold', lowConfidence: held.confidence < 0.5 };
+    }
+  }
+  return staticResult();
+}
+
 /** Interpolate the subject bbox at an exact canonical microsecond time. */
 export function interpolateTracking(samples: readonly TrackingSample[], micros: string): TrackingResult | null {
   const target = canonicalMicros(micros);

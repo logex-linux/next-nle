@@ -22,9 +22,9 @@ use crate::{cache, Frame, MediaError, RenderEngine, RenderSnapshot, Result};
 use next_nle_contracts::{
     ContractVersion, I64Micros, PerceptionBackend, PerceptionCacheHit, PerceptionCapabilities,
     PerceptionCapability, PerceptionClassification, PerceptionComputeUnit, PerceptionDeterminism,
-    PerceptionDeterminismStatus, PerceptionEnvironment, PerceptionFallback, PerceptionObservation,
-    PerceptionPlatform, PerceptionProvenance, PerceptionRect, PerceptionRun, PerceptionTrial,
-    SemanticAnchorKind, VariantSelection,
+    PerceptionDeterminismStatus, PerceptionEnvironment, PerceptionEvidenceDomain,
+    PerceptionFallback, PerceptionObservation, PerceptionPlatform, PerceptionProvenance,
+    PerceptionRect, PerceptionRun, PerceptionTrial, SemanticAnchorKind, VariantSelection,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -1177,6 +1177,26 @@ struct Scope {
     analysis_micros: i64,
     snapshot: String,
     input_fingerprint: String,
+    evidence_domain: PerceptionEvidenceDomain,
+}
+
+fn recorded_evidence_domain(
+    evidence_domain: PerceptionEvidenceDomain,
+) -> Option<PerceptionEvidenceDomain> {
+    match evidence_domain {
+        PerceptionEvidenceDomain::Picture => None,
+        PerceptionEvidenceDomain::Plate => Some(PerceptionEvidenceDomain::Plate),
+    }
+}
+
+fn scope_snapshot_determinant(
+    snapshot: &RenderSnapshot,
+    evidence_domain: PerceptionEvidenceDomain,
+) -> Result<String> {
+    match evidence_domain {
+        PerceptionEvidenceDomain::Picture => Ok(snapshot.picture_determinant.clone()),
+        PerceptionEvidenceDomain::Plate => crate::render::plate_picture_determinant(snapshot),
+    }
 }
 
 fn text(value: &Value, key: &str) -> Result<String> {
@@ -1230,6 +1250,17 @@ fn validate_selection(selection: &VariantSelection) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn window_step_valid(step: i64, frame_duration: i64, snapshot: &RenderSnapshot) -> bool {
+    let fps = &snapshot.project["timebase"]["fps"];
+    let numerator = fps["numerator"].as_i64().unwrap_or(0);
+    let denominator = fps["denominator"].as_i64().unwrap_or(0);
+    if numerator <= 0 || denominator <= 0 {
+        return false;
+    }
+    let floor = (1_000_000i128 * i128::from(denominator) / i128::from(numerator)) as i64;
+    step == frame_duration || step == floor
 }
 
 fn frame_micros(snapshot: &RenderSnapshot) -> Result<i64> {
@@ -1430,6 +1461,86 @@ fn window_input_fingerprint_value(
     ))
 }
 
+/// Plate-domain single-frame fingerprint. The `snapshot` term is the live-action plate
+/// determinant and the explicit `evidenceDomain` label keeps plate and picture identities
+/// disjoint even when both render identical bytes. The legacy picture formula above is
+/// untouched, so old runs keep their exact bytes and hashes.
+fn plate_input_fingerprint_value(
+    identity: &FingerprintIdentity<'_>,
+    backend: &FingerprintBackend<'_>,
+    frame: &Frame,
+) -> Result<String> {
+    let value = json!({
+        "schema": 2,
+        "evidenceDomain": "plate",
+        "projectId": identity.project_id,
+        "sourceRevision": identity.source_revision,
+        "snapshot": identity.picture_snapshot,
+        "canvasId": identity.canvas_id,
+        "selection": identity.selection,
+        "analysisMicros": identity.analysis_micros.to_string(),
+        "backend": backend.backend,
+        "algorithmId": backend.algorithm_id,
+        "algorithmVersion": backend.algorithm_version,
+        "backendFingerprint": backend.backend_fingerprint,
+        "frame": {
+            "width": frame.width,
+            "height": frame.height,
+            "contentHash": frame.hash(),
+        },
+    });
+    Ok(format!(
+        "sha256:{}",
+        crate::digest(&crate::canonical_json(&value)?)
+    ))
+}
+
+/// Plate-domain window fingerprint: every window frame hash plus the plate determinant and
+/// explicit domain label. The legacy picture window formula stays byte-identical.
+fn plate_window_input_fingerprint_value(
+    identity: &FingerprintIdentity<'_>,
+    backend: &FingerprintBackend<'_>,
+    frames: &[(i64, &Frame)],
+) -> Result<String> {
+    if frames.len() < 2 {
+        return Err(MediaError::new(
+            "INVALID_ARGUMENTS",
+            "a window fingerprint needs at least two frames",
+        ));
+    }
+    let mut times = Vec::with_capacity(frames.len());
+    let mut frame_values = Vec::with_capacity(frames.len());
+    for (time, frame) in frames {
+        times.push(time.to_string());
+        frame_values.push(json!({
+            "time": time.to_string(),
+            "width": frame.width,
+            "height": frame.height,
+            "contentHash": frame.hash(),
+        }));
+    }
+    let value = json!({
+        "schema": 3,
+        "evidenceDomain": "plate",
+        "projectId": identity.project_id,
+        "sourceRevision": identity.source_revision,
+        "snapshot": identity.picture_snapshot,
+        "canvasId": identity.canvas_id,
+        "selection": identity.selection,
+        "analysisMicros": identity.analysis_micros.to_string(),
+        "windowTimesMicros": times,
+        "backend": backend.backend,
+        "algorithmId": backend.algorithm_id,
+        "algorithmVersion": backend.algorithm_version,
+        "backendFingerprint": backend.backend_fingerprint,
+        "frames": frame_values,
+    });
+    Ok(format!(
+        "sha256:{}",
+        crate::digest(&crate::canonical_json(&value)?)
+    ))
+}
+
 impl Scope {
     /// Bound into every derived identity: never a clock, never a random source. The snapshot
     /// term is the picture-only determinant, so recording truth or approving an anchor does
@@ -1457,23 +1568,60 @@ impl Scope {
         algorithm_version: &str,
         backend_fingerprint: &str,
     ) -> Result<String> {
-        input_fingerprint_value(
-            &FingerprintIdentity {
-                project_id: &self.project_id,
-                source_revision: self.source_revision,
-                picture_snapshot: &self.snapshot,
-                canvas_id: &self.canvas_id,
-                selection: &self.selection,
-                analysis_micros: self.analysis_micros,
-            },
-            &FingerprintBackend {
-                backend,
-                algorithm_id,
-                algorithm_version,
-                backend_fingerprint,
-            },
-            frame,
-        )
+        let identity = FingerprintIdentity {
+            project_id: &self.project_id,
+            source_revision: self.source_revision,
+            picture_snapshot: &self.snapshot,
+            canvas_id: &self.canvas_id,
+            selection: &self.selection,
+            analysis_micros: self.analysis_micros,
+        };
+        let backend_identity = FingerprintBackend {
+            backend,
+            algorithm_id,
+            algorithm_version,
+            backend_fingerprint,
+        };
+        match self.evidence_domain {
+            PerceptionEvidenceDomain::Picture => {
+                input_fingerprint_value(&identity, &backend_identity, frame)
+            }
+            PerceptionEvidenceDomain::Plate => {
+                plate_input_fingerprint_value(&identity, &backend_identity, frame)
+            }
+        }
+    }
+
+    fn window_input_fingerprint(
+        &self,
+        backend: PerceptionBackend,
+        algorithm_id: &str,
+        algorithm_version: &str,
+        backend_fingerprint: &str,
+        frames: &[(i64, &Frame)],
+    ) -> Result<String> {
+        let identity = FingerprintIdentity {
+            project_id: &self.project_id,
+            source_revision: self.source_revision,
+            picture_snapshot: &self.snapshot,
+            canvas_id: &self.canvas_id,
+            selection: &self.selection,
+            analysis_micros: self.analysis_micros,
+        };
+        let backend_identity = FingerprintBackend {
+            backend,
+            algorithm_id,
+            algorithm_version,
+            backend_fingerprint,
+        };
+        match self.evidence_domain {
+            PerceptionEvidenceDomain::Picture => {
+                window_input_fingerprint_value(&identity, &backend_identity, frames)
+            }
+            PerceptionEvidenceDomain::Plate => {
+                plate_window_input_fingerprint_value(&identity, &backend_identity, frames)
+            }
+        }
     }
 }
 
@@ -1545,6 +1693,27 @@ pub fn recorded_run_input_fingerprint_with_engine(
     snapshot: &RenderSnapshot,
     run: &Value,
 ) -> Result<String> {
+    recorded_run_fingerprint_with_engine(engine, snapshot, run, PerceptionEvidenceDomain::Picture)
+}
+
+/// Recompute the plate-domain input fingerprint for a recorded run. The identity uses the
+/// live-action plate determinant and every frame is re-rendered with `plate_frame`, so the
+/// fingerprint is unaffected by MG clips/bindings while any plate asset, transform, canvas,
+/// variant, timebase or frame time change invalidates it.
+pub fn recorded_run_plate_input_fingerprint_with_engine(
+    engine: &RenderEngine,
+    snapshot: &RenderSnapshot,
+    run: &Value,
+) -> Result<String> {
+    recorded_run_fingerprint_with_engine(engine, snapshot, run, PerceptionEvidenceDomain::Plate)
+}
+
+fn recorded_run_fingerprint_with_engine(
+    engine: &RenderEngine,
+    snapshot: &RenderSnapshot,
+    run: &Value,
+    evidence_domain: PerceptionEvidenceDomain,
+) -> Result<String> {
     let invalid = |field: &str| {
         MediaError::new(
             "PERCEPTION_RUN_INVALID",
@@ -1577,10 +1746,11 @@ pub fn recorded_run_input_fingerprint_with_engine(
     let backend_fingerprint = run["backendFingerprint"]
         .as_str()
         .ok_or_else(|| invalid("backendFingerprint"))?;
+    let snapshot_determinant = scope_snapshot_determinant(snapshot, evidence_domain)?;
     let identity = FingerprintIdentity {
         project_id,
         source_revision,
-        picture_snapshot: &snapshot.picture_determinant,
+        picture_snapshot: &snapshot_determinant,
         canvas_id,
         selection: &selection,
         analysis_micros,
@@ -1591,10 +1761,21 @@ pub fn recorded_run_input_fingerprint_with_engine(
         algorithm_version,
         backend_fingerprint,
     };
+    let frame_at = |time: i64| match evidence_domain {
+        PerceptionEvidenceDomain::Picture => engine.render_frame(snapshot, time),
+        PerceptionEvidenceDomain::Plate => engine.plate_frame(snapshot, time),
+    };
     match run.get("windowTimesMicros") {
         None => {
-            let frame = engine.render_frame(snapshot, analysis_micros)?;
-            input_fingerprint_value(&identity, &backend_identity, &frame)
+            let frame = frame_at(analysis_micros)?;
+            match evidence_domain {
+                PerceptionEvidenceDomain::Picture => {
+                    input_fingerprint_value(&identity, &backend_identity, &frame)
+                }
+                PerceptionEvidenceDomain::Plate => {
+                    plate_input_fingerprint_value(&identity, &backend_identity, &frame)
+                }
+            }
         }
         Some(Value::Array(items)) => {
             let frame_duration = frame_micros(snapshot)?;
@@ -1610,17 +1791,26 @@ pub fn recorded_run_input_fingerprint_with_engine(
                 return Err(invalid("windowTimesMicros"));
             }
             for pair in times.windows(2) {
-                if pair[1] <= pair[0] || pair[1] - pair[0] != frame_duration {
+                if pair[1] <= pair[0]
+                    || !window_step_valid(pair[1] - pair[0], frame_duration, snapshot)
+                {
                     return Err(invalid("windowTimesMicros"));
                 }
             }
             let mut frames = Vec::with_capacity(times.len());
             for time in &times {
-                frames.push((*time, engine.render_frame(snapshot, *time)?));
+                frames.push((*time, frame_at(*time)?));
             }
             let timed: Vec<(i64, &Frame)> =
                 frames.iter().map(|(time, frame)| (*time, frame)).collect();
-            window_input_fingerprint_value(&identity, &backend_identity, &timed)
+            match evidence_domain {
+                PerceptionEvidenceDomain::Picture => {
+                    window_input_fingerprint_value(&identity, &backend_identity, &timed)
+                }
+                PerceptionEvidenceDomain::Plate => {
+                    plate_window_input_fingerprint_value(&identity, &backend_identity, &timed)
+                }
+            }
         }
         Some(_) => Err(invalid("windowTimesMicros")),
     }
@@ -1674,6 +1864,7 @@ fn cached_run(
         || run.selection != scope.selection
         || run.analysis_micros.as_i64() != scope.analysis_micros
         || run.backend != backend
+        || run.evidence_domain != recorded_evidence_domain(scope.evidence_domain)
         || run.id != stable_uuid(&format!("perception-run:{}", scope.input_fingerprint))
     {
         return Err(corrupt());
@@ -1909,14 +2100,38 @@ impl RenderEngine {
         backend: Option<PerceptionBackend>,
         selection: &VariantSelection,
     ) -> Result<PerceptionAnalysis> {
+        self.analyze_perception_run_in_domain(snapshot, time_us, backend, selection, None)
+    }
+
+    /// Analyze one snapshot sample in an explicit evidence domain. `None`/`picture` keeps the
+    /// legacy full-picture behaviour; `plate` renders and fingerprints the live-action plate
+    /// (non-MG layers) so MG insertion cannot invalidate recorded evidence.
+    pub fn analyze_perception_run_in_domain(
+        &self,
+        snapshot: &RenderSnapshot,
+        time_us: i64,
+        backend: Option<PerceptionBackend>,
+        selection: &VariantSelection,
+        evidence_domain: Option<PerceptionEvidenceDomain>,
+    ) -> Result<PerceptionAnalysis> {
         if time_us < 0 {
             return Err(MediaError::new("INVALID_TIME", "negative analysis time"));
         }
         validate_selection(selection)?;
+        let evidence_domain = evidence_domain.unwrap_or(PerceptionEvidenceDomain::Picture);
         let backend = resolve_backend(backend)?;
-        let frame = self.render_frame(snapshot, time_us)?;
+        let frame = match evidence_domain {
+            PerceptionEvidenceDomain::Picture => self.render_frame(snapshot, time_us)?,
+            PerceptionEvidenceDomain::Plate => self.plate_frame(snapshot, time_us)?,
+        };
         if backend == PerceptionBackend::AppleVision {
-            return self.analyze_vision_perception_run(snapshot, time_us, selection, frame);
+            return self.analyze_vision_perception_run(
+                snapshot,
+                time_us,
+                selection,
+                frame,
+                evidence_domain,
+            );
         }
         let payload = crate::analysis::analyze_frame(&frame);
         let measured_hash = payload_hash(&payload)?;
@@ -1930,8 +2145,9 @@ impl RenderEngine {
             canvas_id: text(&snapshot.canvas, "id")?,
             selection: selection.clone(),
             analysis_micros: time_us,
-            snapshot: snapshot.picture_determinant.clone(),
+            snapshot: scope_snapshot_determinant(snapshot, evidence_domain)?,
             input_fingerprint: String::new(),
+            evidence_domain,
         };
         scope.input_fingerprint = scope.input_fingerprint(&frame, backend, &backend_fingerprint)?;
         let key = cache_key(&scope, backend, &backend_fingerprint)?;
@@ -1971,6 +2187,7 @@ impl RenderEngine {
             analysis_micros: I64Micros::from_i64(scope.analysis_micros),
             window_times_micros: None,
             selection: scope.selection.clone(),
+            evidence_domain: recorded_evidence_domain(scope.evidence_domain),
             provenance: PerceptionProvenance {
                 platform: platform(),
                 environment,
@@ -2028,6 +2245,19 @@ impl RenderEngine {
         backend: Option<PerceptionBackend>,
         selection: &VariantSelection,
     ) -> Result<PerceptionAnalysis> {
+        self.analyze_perception_window_in_domain(snapshot, times, backend, selection, None)
+    }
+
+    /// Multi-frame window analysis in an explicit evidence domain. Every window frame is
+    /// rendered through the selected domain (`plate_frame` for plate) before hashing.
+    pub fn analyze_perception_window_in_domain(
+        &self,
+        snapshot: &RenderSnapshot,
+        times: &[i64],
+        backend: Option<PerceptionBackend>,
+        selection: &VariantSelection,
+        evidence_domain: Option<PerceptionEvidenceDomain>,
+    ) -> Result<PerceptionAnalysis> {
         validate_selection(selection)?;
         if times.len() < 2 {
             return Err(MediaError::new(
@@ -2040,13 +2270,15 @@ impl RenderEngine {
         }
         let frame_duration = frame_micros(snapshot)?;
         for pair in times.windows(2) {
-            if pair[1] <= pair[0] || pair[1] - pair[0] != frame_duration {
+            if pair[1] <= pair[0] || !window_step_valid(pair[1] - pair[0], frame_duration, snapshot)
+            {
                 return Err(MediaError::new(
                     "INVALID_ARGUMENTS",
                     "window times must be strictly increasing contiguous frame-grid times",
                 ));
             }
         }
+        let evidence_domain = evidence_domain.unwrap_or(PerceptionEvidenceDomain::Picture);
         let backend = resolve_backend(backend)?;
         if backend != PerceptionBackend::AppleVision {
             return Err(MediaError::new(
@@ -2058,7 +2290,10 @@ impl RenderEngine {
         let backend_fingerprint = vision_backend_fingerprint()?;
         let mut frames = Vec::with_capacity(times.len());
         for time in times {
-            frames.push(self.render_frame(snapshot, *time)?);
+            frames.push(match evidence_domain {
+                PerceptionEvidenceDomain::Picture => self.render_frame(snapshot, *time)?,
+                PerceptionEvidenceDomain::Plate => self.plate_frame(snapshot, *time)?,
+            });
         }
         let mut scope = Scope {
             project_id: text(&snapshot.project, "id")?,
@@ -2068,25 +2303,16 @@ impl RenderEngine {
             canvas_id: text(&snapshot.canvas, "id")?,
             selection: selection.clone(),
             analysis_micros: times[0],
-            snapshot: snapshot.picture_determinant.clone(),
+            snapshot: scope_snapshot_determinant(snapshot, evidence_domain)?,
             input_fingerprint: String::new(),
+            evidence_domain,
         };
         let timed_frames: Vec<(i64, &Frame)> = times.iter().copied().zip(frames.iter()).collect();
-        scope.input_fingerprint = window_input_fingerprint_value(
-            &FingerprintIdentity {
-                project_id: &scope.project_id,
-                source_revision: scope.source_revision,
-                picture_snapshot: &scope.snapshot,
-                canvas_id: &scope.canvas_id,
-                selection: &scope.selection,
-                analysis_micros: scope.analysis_micros,
-            },
-            &FingerprintBackend {
-                backend: PerceptionBackend::AppleVision,
-                algorithm_id: VISION_ALGORITHM_ID,
-                algorithm_version: VISION_ALGORITHM_VERSION,
-                backend_fingerprint: &backend_fingerprint,
-            },
+        scope.input_fingerprint = scope.window_input_fingerprint(
+            PerceptionBackend::AppleVision,
+            VISION_ALGORITHM_ID,
+            VISION_ALGORITHM_VERSION,
+            &backend_fingerprint,
             &timed_frames,
         )?;
         let first = run_vision_helper(&frames[0])?;
@@ -2146,6 +2372,7 @@ impl RenderEngine {
                     .collect(),
             ),
             selection: scope.selection,
+            evidence_domain: recorded_evidence_domain(scope.evidence_domain),
             provenance: PerceptionProvenance {
                 platform: platform(),
                 environment,
@@ -2175,6 +2402,7 @@ impl RenderEngine {
         time_us: i64,
         selection: &VariantSelection,
         frame: Frame,
+        evidence_domain: PerceptionEvidenceDomain,
     ) -> Result<PerceptionAnalysis> {
         let environment = environment()?;
         let backend_fingerprint = vision_backend_fingerprint()?;
@@ -2186,8 +2414,9 @@ impl RenderEngine {
             canvas_id: text(&snapshot.canvas, "id")?,
             selection: selection.clone(),
             analysis_micros: time_us,
-            snapshot: snapshot.picture_determinant.clone(),
+            snapshot: scope_snapshot_determinant(snapshot, evidence_domain)?,
             input_fingerprint: String::new(),
+            evidence_domain,
         };
         scope.input_fingerprint = scope.input_fingerprint_for(
             &frame,
@@ -2240,6 +2469,7 @@ impl RenderEngine {
             analysis_micros: I64Micros::from_i64(scope.analysis_micros),
             window_times_micros: None,
             selection: scope.selection,
+            evidence_domain: recorded_evidence_domain(scope.evidence_domain),
             provenance: PerceptionProvenance {
                 platform: platform(),
                 environment,

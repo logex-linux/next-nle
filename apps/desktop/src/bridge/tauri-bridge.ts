@@ -24,13 +24,17 @@ import {
   type FrameReceipt,
   type Job,
   type JobState,
+  type MediaCacheIngestV13Input,
   type MediaProbeReceipt,
+  type MotionCompositeCompileInput,
+  type MotionWebsceneRenderInput,
   type ProjectFileInfo,
   type ProjectTarget,
   type ProxyProgress,
   type ProxyReceipt,
   type ProxySourceContext,
   type RevisionEventReceipt,
+  type WebSceneRenderResult,
 } from './types';
 
 type InvokeEnvelope = {
@@ -458,6 +462,86 @@ export class TauriNativeBridge implements EditorBridge {
       return { ok: false, error: toCommandError(e) };
     } finally {
       this.inFlight.delete(command.commandId);
+    }
+  }
+
+  // ── v1.3 surface ───────────────────────────────────────────────────────────
+
+  /**
+   * `dispatch_v13` — the session-confined v1.3 mutation lane. Same command and
+   * `ApplyResult` semantics as `apply`, but v1.3 bodies (`webScene`, `overrides`,
+   * `evidenceDomain`, …) are only reachable through this explicit `1.3.0`
+   * surface; the legacy `dispatch` / `dispatch_v12` lanes stay frozen.
+   */
+  async dispatchV13(command: EditorCommand): Promise<ApplyResult> {
+    this.setStatus({ state: 'syncing' });
+    this.inFlight.add(command.commandId);
+    try {
+      if (!this.sessionId) throw { code: 'SESSION_CONFLICT', message: '没有活动的原生会话，无法提交 v1.3 命令', data: {} };
+      await this.call('dispatch_v13', { command }, { expectedSessionId: this.sessionId, contractVersion: '1.3.0' });
+      // dispatch returns only `{commandResult: {event, revision}}`; the snapshot is the source of truth.
+      const snapshot = await this.snapshot();
+      this.applied += 1;
+      this.setStatus({ state: 'connected', revision: snapshot.revision });
+      return { ok: true, revision: snapshot.revision, project: snapshot.project };
+    } catch (e) {
+      this.setStatus({ state: 'connected' });
+      return { ok: false, error: toCommandError(e) };
+    } finally {
+      this.inFlight.delete(command.commandId);
+    }
+  }
+
+  /**
+   * `motion_webscene_render` — renders one Web Scene clip under the offline
+   * sandbox. The answer is the bridge's admission receipt (opaque `admissionId`,
+   * locator and MgKey); a malformed answer is an error, never a claimed success.
+   */
+  async motionWebsceneRender(input: MotionWebsceneRenderInput): Promise<WebSceneRenderResult> {
+    const sessionId = this.sessionId;
+    if (!sessionId) throw { code: 'SESSION_CONFLICT', message: '没有活动的原生会话，无法渲染 Web Scene', data: {} };
+    try {
+      const raw = await this.call<unknown>('motion_webscene_render', { ...input }, { expectedSessionId: sessionId });
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw { code: 'VALIDATION_FAILED', message: 'motion_webscene_render 未返回对象', data: {} };
+      const r = raw as Record<string, unknown>;
+      if (typeof r.admissionId !== 'string' || !r.admissionId) throw { code: 'VALIDATION_FAILED', message: 'motion_webscene_render 缺少 admissionId', data: {} };
+      if (typeof r.locator !== 'string' || !r.locator) throw { code: 'VALIDATION_FAILED', message: 'motion_webscene_render 缺少 locator', data: {} };
+      if (typeof r.key !== 'object' || r.key === null || Array.isArray(r.key)) throw { code: 'VALIDATION_FAILED', message: 'motion_webscene_render 缺少 key', data: {} };
+      return r as unknown as WebSceneRenderResult;
+    } catch (e) {
+      return rethrow(e);
+    }
+  }
+
+  /** `media_cache_ingest_v13` — the additive v1.3 ingest lane (carries `admissionId`). */
+  async mediaCacheIngestV13(input: MediaCacheIngestV13Input): Promise<unknown> {
+    const sessionId = this.sessionId;
+    if (!sessionId) throw { code: 'SESSION_CONFLICT', message: '没有活动的原生会话，无法执行 v1.3 ingest', data: {} };
+    try {
+      return await this.call<unknown>('media_cache_ingest_v13', { ...input }, { expectedSessionId: sessionId });
+    } catch (e) {
+      return rethrow(e);
+    }
+  }
+
+  /**
+   * `motion_composite_compile` — compiles one v1.3 recipe into a single atomic
+   * `EditorCommand`. Compiling is read-only: the command is never applied here.
+   */
+  async motionCompositeCompile(input: MotionCompositeCompileInput): Promise<EditorCommand> {
+    const sessionId = this.sessionId;
+    if (!sessionId) throw { code: 'SESSION_CONFLICT', message: '没有活动的原生会话，无法编译编排', data: {} };
+    try {
+      const raw = await this.call<unknown>('motion_composite_compile', { ...input }, { expectedSessionId: sessionId });
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw { code: 'VALIDATION_FAILED', message: 'motion_composite_compile 未返回对象', data: {} };
+      const record = raw as Record<string, unknown>;
+      const candidate = typeof record.command === 'object' && record.command !== null ? (record.command as Record<string, unknown>) : record;
+      if (typeof candidate.commandId !== 'string' || typeof candidate.body !== 'object' || candidate.body === null) {
+        throw { code: 'VALIDATION_FAILED', message: 'motion_composite_compile 未返回 EditorCommand', data: {} };
+      }
+      return candidate as unknown as EditorCommand;
+    } catch (e) {
+      return rethrow(e);
     }
   }
 

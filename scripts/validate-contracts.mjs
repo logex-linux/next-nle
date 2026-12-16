@@ -24,10 +24,12 @@ const schemaForFixture = {
   'command-v12-override-source': 'command.schema.json',
   'command-v12-review-proposed': 'command.schema.json',
   'command-v12-truth-patch': 'command.schema.json',
+  'command-v13-webscene': 'command.schema.json',
   'rpc-request': 'rpc-mcp.schema.json',
   'rpc-response': 'rpc-mcp.schema.json',
   'rpc-catalog-v11': 'rpc-mcp.schema.json',
   'rpc-catalog-v12': 'rpc-mcp.schema.json',
+  'rpc-catalog-v13': 'rpc-mcp.schema.json',
   'rpc-capabilities-v12': 'rpc-mcp.schema.json',
   'rpc-capabilities-no-reason-v12': 'rpc-mcp.schema.json',
   'rpc-run-result-v12': 'rpc-mcp.schema.json',
@@ -42,6 +44,10 @@ const schemaForFixture = {
   'rpc-matrix-dup-v12': 'rpc-mcp.schema.json',
   'rpc-matrix-empty-v12': 'rpc-mcp.schema.json',
   'rpc-request-v12': 'rpc-mcp.schema.json',
+  'rpc-request-v13-webscene': 'rpc-mcp.schema.json',
+  'rpc-request-unsupported-version-v13': 'rpc-mcp.schema.json',
+  'rpc-webscene-result-v13': 'rpc-mcp.schema.json',
+  'rpc-webscene-result-v13-missing-admission': 'rpc-mcp.schema.json',
   'rpc-request-unsupported-version-v12': 'rpc-mcp.schema.json',
   'rpc-run-result-bbox-total-v12': 'rpc-mcp.schema.json',
   'rpc-catalog': 'rpc-mcp.schema.json',
@@ -60,6 +66,9 @@ const schemaForFixture = {
   'project-v12-time': 'project.schema.json',
   'project-v12-review-status': 'project.schema.json',
   'project-v12-truth-patch': 'project.schema.json',
+  'project-v13-webscene': 'project.schema.json',
+  'project-v13-webscene-bad-path': 'project.schema.json',
+  'project-v13-override-bad-value': 'project.schema.json',
   project: 'project.schema.json',
   command: 'command.schema.json',
   shot: 'shot-library.schema.json'
@@ -363,17 +372,20 @@ const NEW_V12_METHODS = [
   'perception.variants.evaluate_matrix'
 ];
 const V12_METHODS = [...V11_METHODS, ...NEW_V12_METHODS];
+const NEW_V13_METHODS = ['motion.webscene.render'];
+const V13_METHODS = [...V12_METHODS, ...NEW_V13_METHODS];
 
 const rpcSchema = JSON.parse(await readFile(path.join(schemaDir, 'rpc-mcp.schema.json'), 'utf8'));
 const allMethods = rpcSchema.definitions.RpcMethod.enum;
 const v1Catalog = JSON.parse(await readFile(path.join(fixtureDir, 'rpc-catalog.valid.json'), 'utf8'));
 const v11Catalog = JSON.parse(await readFile(path.join(fixtureDir, 'rpc-catalog-v11.valid.json'), 'utf8'));
 const v12Catalog = JSON.parse(await readFile(path.join(fixtureDir, 'rpc-catalog-v12.valid.json'), 'utf8'));
+const v13Catalog = JSON.parse(await readFile(path.join(fixtureDir, 'rpc-catalog-v13.valid.json'), 'utf8'));
 
 const sameSet = (left, right) =>
   left.length === right.length && left.every((method) => right.includes(method));
 
-for (const catalog of [v1Catalog, v11Catalog, v12Catalog]) {
+for (const catalog of [v1Catalog, v11Catalog, v12Catalog, v13Catalog]) {
   for (const tool of catalog.tools) {
     if (!catalog.tiers[tool.tier].includes(tool.method)) {
       throw new Error(`MCP tool ${tool.name} method ${tool.method} is missing from tier ${tool.tier}`);
@@ -392,11 +404,17 @@ if (v11Catalog.schemaVersion !== '1.1.0') {
 if (v12Catalog.schemaVersion !== '1.2.0') {
   throw new Error(`MCP v1.2 catalog schemaVersion must be 1.2.0, found ${v12Catalog.schemaVersion}`);
 }
-if (!sameSet(allMethods, V12_METHODS)) {
-  throw new Error('RpcMethod enum no longer matches the frozen v1.2 method set');
+if (!sameSet(v12Catalog.tiers.full, V12_METHODS)) {
+  throw new Error('MCP v1.2 full tier must preserve the frozen v1.2 method set');
 }
-if (!sameSet(v12Catalog.tiers.full, allMethods)) {
-  throw new Error('MCP v1.2 full tier must expose every RPC method exactly once');
+if (v13Catalog.schemaVersion !== '1.3.0') {
+  throw new Error(`MCP v1.3 catalog schemaVersion must be 1.3.0, found ${v13Catalog.schemaVersion}`);
+}
+if (!sameSet(allMethods, V13_METHODS)) {
+  throw new Error('RpcMethod enum no longer matches the v1.3 method set');
+}
+if (!sameSet(v13Catalog.tiers.full, allMethods)) {
+  throw new Error('MCP v1.3 full tier must expose every RPC method exactly once');
 }
 if (!V11_METHODS.every((method) => v12Catalog.tiers.full.includes(method))) {
   throw new Error('MCP v1.2 full tier must preserve every v1.1 method');
@@ -411,6 +429,19 @@ for (const [label, catalog] of [
     for (const method of NEW_V12_METHODS) {
       if (methods.includes(method)) {
         throw new Error(`MCP ${label} ${tierName} tier must not advertise v1.2 method ${method}`);
+      }
+    }
+  }
+}
+for (const [label, catalog] of [
+  ['v1.0', v1Catalog],
+  ['v1.1', v11Catalog],
+  ['v1.2', v12Catalog]
+]) {
+  for (const [tierName, methods] of Object.entries(catalog.tiers)) {
+    for (const method of NEW_V13_METHODS) {
+      if (methods.includes(method)) {
+        throw new Error(`MCP ${label} ${tierName} tier must not advertise v1.3 method ${method}`);
       }
     }
   }

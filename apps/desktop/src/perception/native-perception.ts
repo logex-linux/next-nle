@@ -26,6 +26,8 @@ export const PERCEPTION_COMMANDS = {
 
 /** The contract surface every perception command is typed against. */
 export const PERCEPTION_CONTRACT_VERSION = '1.2.0' as const;
+/** The additive v1.3 surface, selected only by an explicit `evidenceDomain`. */
+export const PERCEPTION_CONTRACT_VERSION_V13 = '1.3.0' as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const BACKENDS = new Set(['rgba-edge-saliency-v1', 'apple-vision', 'coreml']);
@@ -56,6 +58,13 @@ export interface AnalyzeRunParams {
   canvasId?: string;
   backend?: string;
   selection: VariantSelection;
+  /**
+   * v1.3 evidence domain: `plate` binds the run fingerprint to the live-action
+   * base plate (non-MG layers) so approved anchors stay verifiable after MG
+   * clips are composed. When present the request uses the `1.3.0` surface;
+   * when absent the frozen `1.2.0` envelope is unchanged.
+   */
+  evidenceDomain?: 'picture' | 'plate';
 }
 
 export interface SuggestCuesParams {
@@ -131,10 +140,10 @@ export function createPerceptionClient(options: PerceptionClientOptions): Percep
     return session;
   };
 
-  const send = async <T>(command: string, input: Record<string, unknown>): Promise<T> => {
+  const send = async <T>(command: string, input: Record<string, unknown>, contractVersion: string = PERCEPTION_CONTRACT_VERSION): Promise<T> => {
     const expectedSessionId = requireSession();
     try {
-      return (await options.invoke(command, { input, expectedSessionId, contractVersion: PERCEPTION_CONTRACT_VERSION })) as T;
+      return (await options.invoke(command, { input, expectedSessionId, contractVersion })) as T;
     } catch (e) {
       throw toRpcError(e);
     }
@@ -179,8 +188,14 @@ export function createPerceptionClient(options: PerceptionClientOptions): Percep
         input.backend = params.backend;
       }
       input.selection = assertVariantSelection(params?.selection);
+      if (params.evidenceDomain !== undefined) {
+        if (params.evidenceDomain !== 'picture' && params.evidenceDomain !== 'plate') invalid('evidenceDomain must be picture | plate');
+        input.evidenceDomain = params.evidenceDomain;
+      }
 
-      const raw = await send<unknown>(PERCEPTION_COMMANDS.analyzeRun, input);
+      // An explicit evidenceDomain is a v1.3 parameter: it selects the 1.3.0 surface.
+      const contractVersion = params.evidenceDomain !== undefined ? PERCEPTION_CONTRACT_VERSION_V13 : PERCEPTION_CONTRACT_VERSION;
+      const raw = await send<unknown>(PERCEPTION_COMMANDS.analyzeRun, input, contractVersion);
       if (!isRecord(raw) || !isRecord(raw.run) || typeof raw.runHandle !== 'string' || raw.runHandle.length === 0) {
         throw new PerceptionRpcError('VALIDATION_FAILED', 'the analysis answer is not an admitted {run, runHandle} envelope');
       }

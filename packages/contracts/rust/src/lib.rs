@@ -20,15 +20,16 @@ pub use perception::{
     AnchorReview, AnchorReviewDecision, AnchorReviewStatus, AnchorSource, CueApproval,
     CueSfxSuggestion, CueSource, PerceptionAnchorField, PerceptionAnchorValues, PerceptionBackend,
     PerceptionCacheHit, PerceptionClassification, PerceptionComputeUnit, PerceptionDeterminism,
-    PerceptionDeterminismStatus, PerceptionEnvironment, PerceptionObservation, PerceptionPlatform,
-    PerceptionProvenance, PerceptionRect, PerceptionReviewEvent, PerceptionRun, PerceptionTrial,
-    RunHandle, VariantSelection,
+    PerceptionDeterminismStatus, PerceptionEnvironment, PerceptionEvidenceDomain,
+    PerceptionObservation, PerceptionPlatform, PerceptionProvenance, PerceptionRect,
+    PerceptionReviewEvent, PerceptionRun, PerceptionTrial, RunHandle, VariantSelection,
 };
 pub use project::{
     AnchorRef, AnchorRefMode, Asset, AssetKind, AudioClip, CanvasSpec, Checkpoint, Clip, CueToSfx,
-    FootageClip, MediaProbe, MediaStream, MediaStreamKind, MgClip, NormalizedRect, OverlayClip,
-    Project, SafeArea, SemanticAnchor, SemanticAnchorKind, SubtitleClip, Timebase, Track,
-    TrackKind, VariantOverlay, VariantOverride, VariantOverrideOp,
+    FootageClip, MediaProbe, MediaStream, MediaStreamKind, MgClip, MgDepthLayer, MgOverride,
+    MgOverrideProperty, MgOverrideTarget, NormalizedRect, OverlayClip, Project, SafeArea,
+    SemanticAnchor, SemanticAnchorKind, SubtitleClip, Timebase, Track, TrackKind, VariantOverlay,
+    VariantOverride, VariantOverrideOp, WebSceneRef,
 };
 pub use quality_audit::{
     ArtifactFrame, AuditStatus, AuditSummary, ContactSheet, FramePurpose, MotionMetrics,
@@ -50,5 +51,5 @@ pub use shot_library::{
     Renderer, ShotCategory, ShotDefinition, ShotLibrary,
 };
 
-pub const CONTRACT_VERSION: &str = "1.2.0";
+pub const CONTRACT_VERSION: &str = "1.3.0";
 pub const MIN_COMPATIBLE_CONTRACT_VERSION: &str = "1.0.0";

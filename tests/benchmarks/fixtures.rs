@@ -94,6 +94,8 @@ pub fn mg_key(p: &Value) -> nle_media::mg::MgKey {
         codec: "lossless".into(),
         fps: p["timebase"]["fps"].clone(),
         duration_micros: Some(next_nle_contracts::I64Micros::from_i64(1_000_000)),
+        overrides: None,
+        web_scene: None,
     }
 }
 pub fn add_mg(p: &mut Value, key: &nle_media::mg::MgKey) {

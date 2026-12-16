@@ -1,7 +1,9 @@
 use crate::admission::{Admission, Admissions};
 use crate::catalog;
 use crate::{ContractVersion, Surface, ToolTier, MAX_RPC_BYTES};
-use next_nle_contracts::{PerceptionBackend, VariantMatrixResult, VariantSelection};
+use next_nle_contracts::{
+    PerceptionBackend, PerceptionEvidenceDomain, VariantMatrixResult, VariantSelection,
+};
 use nle_core::{
     schema::{contract, Contract, Validator},
     EditError, Editor,
@@ -41,6 +43,10 @@ pub struct Service {
     activation: Mutex<Option<String>>,
     /// Bounded process-local admitted-run receipts.
     admissions: Mutex<Admissions>,
+    /// One-time Web Scene render admissions bound to this service instance.
+    web_scene_admissions: Mutex<BTreeMap<String, Value>>,
+    /// Monotonic per-service sequence that keeps every admission token unique.
+    web_scene_seq: AtomicU64,
 }
 /// The perception-truth members an inline `core.project.open` document may never carry.
 ///
@@ -120,6 +126,89 @@ fn conflict(message: &str, path: &str) -> EditError {
 fn matrix_scope(selection: &Value) -> String {
     let digest = nle_core::digest::digest(selection);
     format!("matrix:{}", &digest["sha256:".len()..])
+}
+
+/// Whether a project carries any v1.3-only MgClip member.
+fn has_v13_mg_clip(project: &Value) -> bool {
+    project["tracks"].as_array().is_some_and(|tracks| {
+        tracks.iter().any(|track| {
+            track["clips"].as_array().is_some_and(|clips| {
+                clips.iter().any(|clip| {
+                    clip["type"] == "mg"
+                        && (clip.get("webScene").is_some() || clip.get("overrides").is_some())
+                })
+            })
+        })
+    })
+}
+
+/// The first v1.3-only field or clip member in a command body, if any.
+fn first_v13_command(value: &Value) -> Option<&'static str> {
+    match value {
+        Value::Object(map) => {
+            if map.get("type").and_then(Value::as_str) == Some("mg") {
+                if map.contains_key("webScene") {
+                    return Some("webScene");
+                }
+                if map.contains_key("overrides") {
+                    return Some("overrides");
+                }
+            }
+            if map.contains_key("op") {
+                if let Some(path) = map.get("path").and_then(Value::as_str) {
+                    if path.contains("/webScene") {
+                        return Some("webScene");
+                    }
+                    if path.contains("/overrides") && !path.contains("/variants/") {
+                        return Some("overrides");
+                    }
+                }
+            }
+            for child in map.values() {
+                if let Some(found) = first_v13_command(child) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(items) => {
+            for item in items {
+                if let Some(found) = first_v13_command(item) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// The first v1.3-only parameter key anywhere in a request's params.
+fn v13_param_key(value: &Value) -> Option<&'static str> {
+    match value {
+        Value::Object(map) => {
+            for key in ["evidenceDomain", "admissionId", "waveform"] {
+                if map.contains_key(key) {
+                    return Some(key);
+                }
+            }
+            for child in map.values() {
+                if let Some(found) = v13_param_key(child) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(items) => {
+            for item in items {
+                if let Some(found) = v13_param_key(item) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 /// The first v1.2 command body of `body`, including nested transaction bodies.
@@ -203,6 +292,8 @@ impl Service {
             instance,
             activation: Mutex::new(None),
             admissions: Mutex::new(Admissions::new()),
+            web_scene_admissions: Mutex::new(BTreeMap::new()),
+            web_scene_seq: AtomicU64::new(0),
         }
     }
     /// Bind the process-local admission store to one native activation.
@@ -232,6 +323,7 @@ impl Service {
     /// Drop every pending admitted run without changing the activation (reopen/reset).
     pub fn reset_admissions(&self) {
         self.admissions.lock().unwrap().clear();
+        self.web_scene_admissions.lock().unwrap().clear();
     }
     /// Handles still admitted and not yet recorded.
     pub fn pending_run_handles(&self) -> Vec<String> {
@@ -406,6 +498,39 @@ impl Service {
                 );
             }
         }
+        // Every v1.3-only parameter, recipe or clip member is rejected outright on an older
+        // surface instead of being ignored or downgraded.
+        if !surface.v13() {
+            let found = if method == "core.command.apply" {
+                first_v13_command(&params["command"])
+            } else if method == "media.cache.ingest" {
+                if params["key"].get("webScene").is_some() {
+                    Some("webScene")
+                } else if params["key"].get("overrides").is_some() {
+                    Some("overrides")
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+            .or_else(|| {
+                if params["recipe"]["type"] == "hybrid_aroll_package" {
+                    Some("hybrid_aroll_package")
+                } else {
+                    None
+                }
+            })
+            .or_else(|| v13_param_key(params));
+            if let Some(field) = found {
+                return crate::error(
+                    id,
+                    -32601,
+                    "field requires a newer contract surface",
+                    json!({"field":field,"contractVersion":surface.version.as_str()}),
+                );
+            }
+        }
         if let Err(e) = self.validate_params(method, params, surface.version) {
             return crate::error(id, -32602, "invalid method parameters", json!({"cause":e}));
         }
@@ -414,6 +539,7 @@ impl Service {
                 // A v1.2 result is validated against its typed definition; a legacy result
                 // keeps its frozen shape and is never re-shaped by a newer contract.
                 let typed = catalog::requires_v12(method)
+                    || catalog::requires_v13(method)
                     || (surface.explicit && method == "full.session.capabilities");
                 if typed {
                     if let Err(e) = self.validate_result(method, &result) {
@@ -478,6 +604,13 @@ impl Service {
                     }
                     inline
                 };
+                if !surface.v13() && has_v13_mg_clip(&p) {
+                    return Err(EditError::new(
+                        "UNSUPPORTED",
+                        "project carries v1.3-only MgClip members",
+                        "/project/tracks",
+                    ));
+                }
                 let editor = Editor::new(p)?;
                 let mut state = self.editor.write().unwrap();
                 if state.is_some() {
@@ -490,9 +623,20 @@ impl Service {
                 *state = Some(editor);
                 // A reopen never inherits runs admitted for a previous document.
                 self.admissions.lock().unwrap().clear();
+                self.web_scene_admissions.lock().unwrap().clear();
                 Ok(json!({"project":state.as_ref().unwrap().project()}))
             }
-            "core.project.get" => Ok(json!({"project":self.project_snapshot(None)?.as_ref()})),
+            "core.project.get" => {
+                let project = self.project_snapshot(None)?;
+                if !surface.v13() && has_v13_mg_clip(project.as_ref()) {
+                    return Err(EditError::new(
+                        "UNSUPPORTED",
+                        "project carries v1.3-only MgClip members",
+                        "/project/tracks",
+                    ));
+                }
+                Ok(json!({"project":project.as_ref()}))
+            }
             "core.command.apply" => self.apply_command(params["command"].clone(), surface),
             "core.command.undo" | "core.command.redo" => {
                 let command = json!({"commandId":params["commandId"],"expectedRevision":params["expectedRevision"],"body":{"type":if method.ends_with("undo"){ "history.undo" }else{"history.redo"}}});
@@ -508,9 +652,18 @@ impl Service {
                 time()?,
             )),
             "motion.composite.compile" => {
+                let mut params = params.clone();
+                if params["recipe"]["type"] == "hybrid_aroll_package"
+                    && params["recipe"]["autoPauseAnalysis"] == true
+                    && params["recipe"].get("pauseIntervals").is_none()
+                {
+                    if let Some(intervals) = self.auto_pause_intervals(&params) {
+                        params["recipe"]["pauseIntervals"] = intervals;
+                    }
+                }
                 let p =
                     self.revision_snapshot(params["expectedRevision"].as_u64().unwrap(), None)?;
-                let command = crate::composite::compile(p.as_ref(), params)?;
+                let command = crate::composite::compile(p.as_ref(), &params, surface.version)?;
                 Ok(json!({"command":command,"revision":p["revision"],"executed":false}))
             }
             "media.probe" => {
@@ -550,17 +703,116 @@ impl Service {
                         })?,
                 )
                 .map_err(media_error),
-            "media.cache.ingest" => self
-                .bake_motion(
-                    params["clipId"].as_str().unwrap(),
-                    serde_json::from_value(params["key"].clone())
-                        .map_err(|e| EditError::new("VALIDATION_FAILED", e.to_string(), "/key"))?,
-                    params["locator"].as_str().unwrap(),
-                    params["variantId"].as_str(),
-                    params["video"] == true,
-                    params["expectedRevision"].as_u64().unwrap(),
+            "media.cache.ingest" => {
+                let expected = params["expectedRevision"].as_u64().unwrap();
+                let variant = params["variantId"].as_str();
+                let snapshot = self.revision_snapshot(expected, variant)?;
+                let clip = snapshot["tracks"]
+                    .as_array()
+                    .and_then(|tracks| {
+                        tracks.iter().find_map(|track| {
+                            track["clips"].as_array().and_then(|clips| {
+                                clips.iter().find(|clip| {
+                                    clip["id"] == params["clipId"] && clip["type"] == "mg"
+                                })
+                            })
+                        })
+                    })
+                    .cloned();
+                match clip.filter(|clip| clip.get("webScene").is_some()) {
+                    Some(clip) => {
+                        if !surface.v13() {
+                            return Err(EditError::new(
+                                "WEB_SCENE_ADMISSION_REQUIRED",
+                                "Web Scene clips require the v1.3 admission lane",
+                                "/clipId",
+                            ));
+                        }
+                        self.ingest_web_scene(params, snapshot.as_ref(), &clip)
+                            .map_err(media_error)
+                    }
+                    None => self
+                        .bake_motion(
+                            params["clipId"].as_str().unwrap(),
+                            serde_json::from_value(params["key"].clone()).map_err(|e| {
+                                EditError::new("VALIDATION_FAILED", e.to_string(), "/key")
+                            })?,
+                            params["locator"].as_str().unwrap(),
+                            variant,
+                            params["video"] == true,
+                            expected,
+                        )
+                        .map_err(media_error),
+                }
+            }
+            "motion.webscene.render" => {
+                let expected = params["expectedRevision"].as_u64().unwrap();
+                let variant = params["variantId"].as_str();
+                let canvas_id = params["canvasId"].as_str().unwrap();
+                let clip_id = params["clipId"].as_str().unwrap();
+                let engine = self.engine().map_err(media_error)?;
+                let snapshot = engine
+                    .snapshot_variant(
+                        self.revision_snapshot(expected, variant)?,
+                        Some(canvas_id),
+                        variant,
+                    )
+                    .map_err(media_error)?;
+                let clip = snapshot.project["tracks"]
+                    .as_array()
+                    .and_then(|tracks| {
+                        tracks.iter().find_map(|track| {
+                            track["clips"].as_array().and_then(|clips| {
+                                clips
+                                    .iter()
+                                    .find(|clip| clip["id"] == clip_id && clip["type"] == "mg")
+                            })
+                        })
+                    })
+                    .cloned()
+                    .ok_or_else(|| EditError::new("NOT_FOUND", "MG clip missing", "/clipId"))?;
+                let outcome = nle_media::web_scene::render_web_scene(
+                    &engine,
+                    &snapshot,
+                    &clip,
+                    &snapshot.canvas,
                 )
-                .map_err(media_error),
+                .map_err(media_error)?;
+                let seed = nle_core::digest::digest(&json!({
+                    "domain":"next-nle:webscene-admission",
+                    "projectId":snapshot.project["id"],
+                    "revision":expected,
+                    "clipId":outcome.clip_id,
+                    "canvasId":outcome.canvas_id,
+                    "variantId":variant,
+                    "sceneSha256":outcome.scene_sha256,
+                    "contextHash":outcome.context_hash,
+                    "sourceHash":outcome.source_hash,
+                    "seq": self.web_scene_seq.fetch_add(1, Ordering::Relaxed),
+                }));
+                let admission_id = crate::composite::uuid(&seed);
+                let mut result = outcome.result.clone();
+                result["admissionId"] = json!(admission_id);
+                self.web_scene_admissions.lock().unwrap().insert(
+                    admission_id,
+                    json!({
+                        "projectId":snapshot.project["id"],
+                        "revision":expected,
+                        "clipId":outcome.clip_id,
+                        "canvasId":outcome.canvas_id,
+                        "variantId":variant,
+                        "sceneSha256":outcome.scene_sha256,
+                        "contextHash":outcome.context_hash,
+                        "overridesHash":outcome.overrides_hash,
+                        "locator":outcome.locator,
+                        "sourceHash":outcome.source_hash,
+                        "frameCount":outcome.frame_count,
+                        "frameHashes":outcome.frame_hashes,
+                        "key":outcome.key,
+                    }),
+                );
+                Ok(result)
+            }
             "media.export.start" => {
                 let expected = params["expectedRevision"].as_u64().unwrap();
                 self.revision_snapshot(expected, None)?;
@@ -939,6 +1191,12 @@ impl Service {
             ),
             None => None,
         };
+        let evidence_domain: Option<PerceptionEvidenceDomain> = match params.get("evidenceDomain") {
+            Some(value) => Some(serde_json::from_value(value.clone()).map_err(|e| {
+                EditError::new("INVALID_ARGUMENTS", e.to_string(), "/evidenceDomain")
+            })?),
+            None => None,
+        };
         let canvas_id = params["canvasId"].as_str();
         let (project, selector) =
             self.selection_snapshot(&selection, &params["selection"], expected)?;
@@ -948,10 +1206,22 @@ impl Service {
             .map_err(media_error)?;
         let analysis = match &window_times {
             Some(times) => engine
-                .analyze_perception_window(&snapshot, times, backend, &selection)
+                .analyze_perception_window_in_domain(
+                    &snapshot,
+                    times,
+                    backend,
+                    &selection,
+                    evidence_domain,
+                )
                 .map_err(media_error)?,
             None => engine
-                .analyze_perception_run(&snapshot, analysis_micros, backend, &selection)
+                .analyze_perception_run_in_domain(
+                    &snapshot,
+                    analysis_micros,
+                    backend,
+                    &selection,
+                    evidence_domain,
+                )
                 .map_err(media_error)?,
         };
         let run = serde_json::to_value(&analysis.run)
@@ -1434,6 +1704,217 @@ impl Service {
             .prepare_confined(&self.root, locator, max_width, expected_source_hash)
             .map_err(media_error)
     }
+    /// Deterministic pause intervals derived from the footage clip audio, if available.
+    fn auto_pause_intervals(&self, params: &Value) -> Option<Value> {
+        let recipe = &params["recipe"];
+        let clip_id = recipe["footageClipId"].as_str()?;
+        let project = self.project_snapshot(None).ok()?;
+        let mut found = None;
+        for track in project["tracks"].as_array()? {
+            for clip in track["clips"].as_array()? {
+                if clip["id"] == clip_id && clip["type"] == "footage" {
+                    found = Some((track, clip));
+                }
+            }
+        }
+        let (track, clip) = found?;
+        if track["kind"] != "video" || track["muted"] == true {
+            return None;
+        }
+        let asset = project["assets"]
+            .as_array()?
+            .iter()
+            .find(|asset| asset["id"] == clip["assetId"])?;
+        let locator = asset["relativePath"].as_str()?;
+        let hash = asset["contentHash"].as_str()?;
+        let window_start = nle_core::timeline::micros(&recipe["startMicros"]).ok()?;
+        let window_duration = nle_core::timeline::micros(&recipe["durationMicros"]).ok()?;
+        let clip_start = nle_core::timeline::micros(&clip["startMicros"]).ok()?;
+        let source_in = nle_core::timeline::micros(&clip["sourceInMicros"]).ok()?;
+        let rate_n = clip["playbackRate"]["numerator"].as_i64().unwrap_or(1);
+        let rate_d = clip["playbackRate"]["denominator"].as_i64().unwrap_or(1);
+        if rate_n <= 0 || rate_d <= 0 {
+            return None;
+        }
+        let scale = |delta: i64| -> Option<i64> {
+            i64::try_from(i128::from(delta) * i128::from(rate_n) / i128::from(rate_d)).ok()
+        };
+        let source_start = source_in + scale(window_start - clip_start)?;
+        let source_end = source_start + scale(window_duration)?;
+        if source_end <= 0 {
+            return None;
+        }
+        let engine = self.engine().ok()?;
+        let analysis = engine
+            .analyze_audio(
+                locator,
+                hash,
+                source_end,
+                &nle_media::analysis::AudioAnalysisConfig::default(),
+            )
+            .ok()?;
+        let silences = analysis["silence"].as_array()?;
+        let mut intervals = Vec::new();
+        for silence in silences {
+            let start = nle_core::timeline::micros(&silence["startMicros"]).ok()?;
+            let end = nle_core::timeline::micros(&silence["endMicros"]).ok()?;
+            let to_timeline = |source: i64| -> Option<i64> {
+                i64::try_from(
+                    i128::from(clip_start)
+                        + (i128::from(source) - i128::from(source_in)) * i128::from(rate_d)
+                            / i128::from(rate_n),
+                )
+                .ok()
+            };
+            let start = to_timeline(start)?.max(window_start);
+            let end = to_timeline(end)?.min(window_start + window_duration);
+            if end > start {
+                intervals
+                    .push(json!({"startMicros":start.to_string(),"endMicros":end.to_string()}));
+            }
+            if intervals.len() >= 32 {
+                break;
+            }
+        }
+        if intervals.is_empty() {
+            None
+        } else {
+            Some(Value::Array(intervals))
+        }
+    }
+
+    /// Validate and consume one Web Scene render admission, then bake and bind its cache.
+    fn ingest_web_scene(
+        &self,
+        params: &Value,
+        snapshot: &Value,
+        clip: &Value,
+    ) -> nle_media::Result<Value> {
+        let stale =
+            |message: &str| nle_media::MediaError::new("WEB_SCENE_ADMISSION_STALE", message);
+        let admission_id = params["admissionId"].as_str().ok_or_else(|| {
+            nle_media::MediaError::new(
+                "WEB_SCENE_ADMISSION_REQUIRED",
+                "Web Scene ingest requires a render admissionId",
+            )
+        })?;
+        // Claim the one-time token atomically before any validation or side effect.
+        let record = self
+            .web_scene_admissions
+            .lock()
+            .unwrap()
+            .remove(admission_id)
+            .ok_or_else(|| stale("Web Scene admission is unknown or already consumed"))?;
+        let clip_id = params["clipId"].as_str().unwrap();
+        let expected = params["expectedRevision"].as_u64().unwrap();
+        let variant = params["variantId"].as_str();
+        let locator = params["locator"].as_str().unwrap();
+        let mut key: nle_media::mg::MgKey = serde_json::from_value(params["key"].clone())
+            .map_err(|error| nle_media::MediaError::new("VALIDATION_FAILED", error.to_string()))?;
+        key.hash()?;
+        let canvas = snapshot["canvases"]
+            .as_array()
+            .and_then(|canvases| canvases.iter().find(|canvas| **canvas == key.viewport))
+            .cloned()
+            .ok_or_else(|| stale("viewport is not a project canvas"))?;
+        let canvas_id = canvas["id"].as_str().unwrap_or_default();
+        if record["projectId"] != snapshot["id"]
+            || record["revision"].as_u64() != Some(expected)
+            || record["clipId"].as_str() != Some(clip_id)
+            || record["canvasId"].as_str() != Some(canvas_id)
+            || record["variantId"].as_str() != variant
+        {
+            return Err(stale(
+                "Web Scene admission is bound to another project/revision/clip/canvas/variant",
+            ));
+        }
+        let clip_duration = nle_core::timeline::micros(&clip["durationMicros"])
+            .map_err(|error| nle_media::MediaError::new(&error.code, error.message))?;
+        if key
+            .duration_micros
+            .as_ref()
+            .is_some_and(|duration| duration.as_i64() != clip_duration)
+        {
+            return Err(stale("ingest key duration differs from the live clip"));
+        }
+        key.duration_micros = Some(next_nle_contracts::I64Micros::from_i64(clip_duration));
+        if serde_json::to_value(&key)? != record["key"] {
+            return Err(stale("ingest key differs from the admitted Web Scene key"));
+        }
+        let handoff_in = clip.get("handoffIn").unwrap_or(&clip["handoff"]);
+        if key.shot_id != clip["shotId"].as_str().unwrap_or_default()
+            || key.props != clip["props"]
+            || u64::from(key.seed) != clip["seed"].as_u64().unwrap_or_default()
+            || &key.handoff_in != handoff_in
+            || clip
+                .get("handoffOut")
+                .is_some_and(|h| h != &key.handoff_out)
+            || key.viewport != canvas
+            || key.fps != snapshot["timebase"]["fps"]
+            || !key.matches_clip_features(clip)
+        {
+            return Err(stale("ingest key differs from the live clip"));
+        }
+        let web = key
+            .web_scene
+            .as_ref()
+            .ok_or_else(|| stale("Web Scene key is missing its scene identity"))?;
+        if web["sha256"] != record["sceneSha256"]
+            || web["contextHash"] != record["contextHash"]
+            || web["overridesHash"] != record["overridesHash"]
+        {
+            return Err(stale("Web Scene scene identity differs from the admission"));
+        }
+        if record["locator"].as_str() != Some(locator) {
+            return Err(stale("locator differs from the admission"));
+        }
+        // Copy the provider bytes once through the confined reader and verify the
+        // exact immutable copy (source hash + every frame hash) before baking/binding.
+        let provider = self.root.confine_input(locator, INGEST_MAX_BYTES)?;
+        if provider.digest() != record["sourceHash"].as_str().unwrap_or_default() {
+            return Err(stale("Web Scene frames changed since admission"));
+        }
+        let path = provider.path().to_path_buf();
+        let (width, height) = nle_media::render::dimensions(&canvas)?;
+        let frame_bytes = nle_media::render::frame_bytes(width, height)?;
+        let frame_count = record["frameCount"]
+            .as_u64()
+            .ok_or_else(|| stale("admission frame count is missing"))?;
+        let expected_len = frame_count
+            .checked_mul(frame_bytes as u64)
+            .ok_or_else(|| stale("Web Scene frame budget overflow"))?;
+        if std::fs::metadata(&path)?.len() != expected_len {
+            return Err(stale(
+                "Web Scene frame file size differs from the admission",
+            ));
+        }
+        if record["frameHashes"].as_array().map(Vec::len) != Some(frame_count as usize) {
+            return Err(stale("admitted frame hash count mismatch"));
+        }
+        {
+            let mut file = std::fs::File::open(&path)?;
+            let mut buffer = vec![0u8; frame_bytes];
+            let admitted_hashes = record["frameHashes"].as_array().unwrap();
+            for (index, admitted) in admitted_hashes.iter().enumerate() {
+                file.read_exact(&mut buffer)?;
+                let actual = format!("sha256:{}", nle_media::digest(&buffer));
+                if admitted.as_str() != Some(actual.as_str()) {
+                    return Err(stale(&format!(
+                        "Web Scene frame {index} differs from the admission"
+                    )));
+                }
+            }
+        }
+        let cache = self.bake_motion(clip_id, key, provider.locator(), variant, false, expected)?;
+        if cache["frameHashes"] != record["frameHashes"]
+            || cache["determinants"]["sourceHash"] != record["sourceHash"]
+        {
+            return Err(stale(
+                "baked frames differ from the admitted Web Scene frames",
+            ));
+        }
+        Ok(cache)
+    }
     pub fn bake_motion(
         &self,
         clip_id: &str,
@@ -1473,6 +1954,7 @@ impl Service {
                 .get("handoffOut")
                 .is_some_and(|h| h != &key.handoff_out)
             || key.fps != p["timebase"]["fps"]
+            || !key.matches_clip_features(clip)
             || key.duration_micros.as_ref().is_some_and(|d| {
                 d.as_i64() != nle_core::timeline::micros(&clip["durationMicros"]).unwrap()
             })
@@ -1507,7 +1989,10 @@ impl Service {
             }
             nle_media::mg::bake_video(&self.root, &engine.ffmpeg, key, provider.locator())?
         } else {
-            if std::path::Path::new(locator).extension() != Some(std::ffi::OsStr::new("rgba")) {
+            let raw_provider = std::path::Path::new(locator).extension()
+                == Some(std::ffi::OsStr::new("rgba"))
+                || (locator.starts_with(".ingest-") && locator.ends_with("/input.bin"));
+            if !raw_provider {
                 return Err(nle_media::MediaError::new(
                     "INVALID_PATH",
                     "raw provider output requires a .rgba file",
