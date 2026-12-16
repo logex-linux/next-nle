@@ -329,6 +329,27 @@ impl RenderEngine {
         canvas_id: Option<&str>,
         variant: Option<&str>,
     ) -> Result<RenderSnapshot> {
+        self.snapshot_variant_inner(project, canvas_id, variant, None)
+    }
+    /// Variant-aware snapshot for re-rendering one clip whose previous MG binding may
+    /// be stale. Only that clip's `MG_CACHE_STALE` binding is omitted; every other clip
+    /// remains strictly validated. Normal snapshot callers must use `snapshot_variant`.
+    pub fn snapshot_variant_for_clip_rerender(
+        &self,
+        project: nle_core::Snapshot,
+        canvas_id: Option<&str>,
+        variant: Option<&str>,
+        clip_id: &str,
+    ) -> Result<RenderSnapshot> {
+        self.snapshot_variant_inner(project, canvas_id, variant, Some(clip_id))
+    }
+    fn snapshot_variant_inner(
+        &self,
+        project: nle_core::Snapshot,
+        canvas_id: Option<&str>,
+        variant: Option<&str>,
+        allow_stale_clip: Option<&str>,
+    ) -> Result<RenderSnapshot> {
         let normalized_variant = normalize_variant(variant)?;
         nle_core::timeline::validate_project(&project)?;
         let canvas = project["canvases"]
@@ -408,8 +429,19 @@ impl RenderEngine {
                             && key.canvas.as_deref().map_or(true, |c| c == canvas_id)
                     });
                     if let Some((_, cache)) = binding {
-                        cache.matches_clip(clip, &canvas, &project["timebase"]["fps"])?;
-                        selected_mg.insert(clip_id.into(), cache.clone());
+                        match cache.matches_clip(clip, &canvas, &project["timebase"]["fps"]) {
+                            Ok(()) => {
+                                selected_mg.insert(clip_id.into(), cache.clone());
+                            }
+                            Err(error)
+                                if allow_stale_clip == Some(clip_id)
+                                    && error.code == "MG_CACHE_STALE" =>
+                            {
+                                // The clip is being re-rendered specifically to replace this
+                                // stale binding. Do not let it block its own replacement.
+                            }
+                            Err(error) => return Err(error),
+                        }
                     }
                 }
                 layers.push(RenderLayer {
@@ -426,7 +458,7 @@ impl RenderEngine {
             .iter()
             .map(|(id, c)| {
                 (
-                    id,
+                    id.clone(),
                     json!({
                         "key":c.key,
                         "frameCount":c.frame_count,
@@ -441,44 +473,54 @@ impl RenderEngine {
                 )
             })
             .collect();
-        // Whitelist only material the renderer can read. Revision bookkeeping, perception
-        // truth, review metadata and cue audio are deliberately absent, so recording a run or
-        // approving an anchor cannot change the picture a run was measured from.
-        let picture_project = json!({
-            "id": project["id"],
-            "timebase": project["timebase"],
-            "canvases": project["canvases"],
-            "assets": project["assets"],
-            "tracks": project["tracks"],
-            "variants": project["variants"],
-        });
-        let has_depth_layers = project["tracks"]
-            .as_array()
-            .map(|tracks| {
-                tracks.iter().any(|track| {
-                    track["clips"].as_array().is_some_and(|clips| {
-                        clips.iter().any(|clip| {
-                            clip["type"] == "mg" && clip["depthLayer"] == "behind_subject"
+        let compute_determinants = |project: &nle_core::Snapshot,
+                                    canvas: &Value,
+                                    variant: &str,
+                                    bindings: BTreeMap<_, _>|
+         -> Result<(String, String)> {
+            // Whitelist only material the renderer can read. Revision bookkeeping, perception
+            // truth, review metadata and cue audio are deliberately absent, so recording a run or
+            // approving an anchor cannot change the picture a run was measured from.
+            let picture_project = json!({
+                "id": project["id"],
+                "timebase": project["timebase"],
+                "canvases": project["canvases"],
+                "assets": project["assets"],
+                "tracks": project["tracks"],
+                "variants": project["variants"],
+            });
+            let has_depth_layers = project["tracks"]
+                .as_array()
+                .map(|tracks| {
+                    tracks.iter().any(|track| {
+                        track["clips"].as_array().is_some_and(|clips| {
+                            clips.iter().any(|clip| {
+                                clip["type"] == "mg" && clip["depthLayer"] == "behind_subject"
+                            })
                         })
                     })
                 })
-            })
-            .unwrap_or(false);
-        let mut picture_identity = json!({"version":1,"variant":normalized_variant,"project":picture_project,"canvas":canvas,"mg":bindings.clone()});
-        if has_depth_layers {
-            picture_identity["depthCompositing"] = crate::matte::segmentation_identity();
-        }
-        let picture_determinant = crate::digest(&crate::canonical_json(&picture_identity)?);
-        let determinant = crate::digest(&crate::canonical_json(
-            &json!({"version":3,"variant":normalized_variant,"project":project.as_ref(),"canvas":canvas,"mg":bindings}),
-        )?);
+                .unwrap_or(false);
+            let mut picture_identity = json!({"version":1,"variant":variant,"project":picture_project,"canvas":canvas,"mg":bindings.clone()});
+            if has_depth_layers {
+                picture_identity["depthCompositing"] = crate::matte::segmentation_identity();
+            }
+            let picture_determinant = crate::digest(&crate::canonical_json(&picture_identity)?);
+            let determinant = crate::digest(&crate::canonical_json(&json!({
+                "version":3,"variant":variant,"project":project.as_ref(),"canvas":canvas,"mg":bindings
+            }))?);
+            Ok((picture_determinant, determinant))
+        };
+        // Web Scene identity validation needs the picture determinant during validation.
+        let (picture_determinant, determinant) =
+            compute_determinants(&project, &canvas, &normalized_variant, bindings)?;
         let semantic_anchors = project["semanticAnchors"]
             .as_array()
             .unwrap()
             .clone()
             .into();
         let cue_sfx = project["cueToSfx"].as_array().unwrap().clone().into();
-        let snapshot = RenderSnapshot {
+        let mut snapshot = RenderSnapshot {
             project,
             canvas,
             mg: selected_mg,
@@ -489,7 +531,12 @@ impl RenderEngine {
             cue_sfx,
             layers: layers.into(),
         };
-        for (clip_id, cache) in &snapshot.mg {
+        let mut removed_stale = false;
+        let selected_clip_ids: Vec<String> = snapshot.mg.keys().cloned().collect();
+        for clip_id in selected_clip_ids {
+            let Some(cache) = snapshot.mg.get(&clip_id) else {
+                continue;
+            };
             let clip = snapshot.project["tracks"].as_array().and_then(|tracks| {
                 tracks.iter().find_map(|track| {
                     track["clips"].as_array().and_then(|clips| {
@@ -503,27 +550,70 @@ impl RenderEngine {
             if clip.get("webScene").is_none() {
                 continue;
             }
-            let (scene_sha, context_hash, overrides_hash) =
-                crate::web_scene::expected_web_scene_identity(
-                    self,
-                    &self.root,
-                    &snapshot,
-                    clip,
-                    &snapshot.canvas,
-                )?;
-            let web = cache.determinants.web_scene.as_ref().ok_or_else(|| {
-                MediaError::new("MG_CACHE_STALE", "Web Scene cache has no scene identity")
-            })?;
-            if web["path"] != clip["webScene"]["path"]
-                || web["sha256"] != json!(scene_sha)
-                || web["contextHash"] != json!(context_hash)
-                || web["overridesHash"] != json!(overrides_hash)
-            {
-                return Err(MediaError::new(
-                    "MG_CACHE_STALE",
-                    "Web Scene identity changed; re-render and re-ingest the scene",
-                ));
+            let validation = (|| {
+                let (scene_sha, context_hash, overrides_hash) =
+                    crate::web_scene::expected_web_scene_identity(
+                        self,
+                        &self.root,
+                        &snapshot,
+                        clip,
+                        &snapshot.canvas,
+                    )?;
+                let web = cache.determinants.web_scene.as_ref().ok_or_else(|| {
+                    MediaError::new("MG_CACHE_STALE", "Web Scene cache has no scene identity")
+                })?;
+                if web["path"] != clip["webScene"]["path"]
+                    || web["sha256"] != json!(scene_sha)
+                    || web["contextHash"] != json!(context_hash)
+                    || web["overridesHash"] != json!(overrides_hash)
+                {
+                    return Err(MediaError::new(
+                        "MG_CACHE_STALE",
+                        "Web Scene identity changed; re-render and re-ingest the scene",
+                    ));
+                }
+                Ok(())
+            })();
+            match validation {
+                Ok(()) => {}
+                Err(error)
+                    if allow_stale_clip == Some(clip_id.as_str())
+                        && error.code == "MG_CACHE_STALE" =>
+                {
+                    snapshot.mg.remove(&clip_id);
+                    removed_stale = true;
+                }
+                Err(error) => return Err(error),
             }
+        }
+        if removed_stale {
+            // Recompute both identities only when validation actually omitted a stale binding.
+            let bindings: BTreeMap<_, _> = snapshot
+                .mg
+                .iter()
+                .map(|(id, c)| {
+                    (
+                        id.clone(),
+                        json!({
+                            "key":c.key,
+                            "frameCount":c.frame_count,
+                            "rawLocator":c.relative_path,
+                            "rawBytes":c.raw_bytes,
+                            "encodedLocator":c.encoded_relative_path,
+                            "encodedCodec":c.encoded_codec,
+                            "encodedBytes":c.encoded_bytes,
+                            "frameHashes":c.frame_hashes,
+                            "codecValidation":c.codec_validation,
+                        }),
+                    )
+                })
+                .collect();
+            (snapshot.picture_determinant, snapshot.determinant) = compute_determinants(
+                &snapshot.project,
+                &snapshot.canvas,
+                &snapshot.variant,
+                bindings,
+            )?;
         }
         Ok(snapshot)
     }

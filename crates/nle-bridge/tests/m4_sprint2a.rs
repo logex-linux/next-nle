@@ -6,7 +6,10 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex,
+};
 
 const CANVAS_16_9: &str = "22222222-2222-4222-8222-222222222222";
 const CANVAS_9_16: &str = "22222222-2222-4222-8222-222222222223";
@@ -20,6 +23,7 @@ const OBS_9_16: &str = "44444444-4444-4444-8444-4444444444b2";
 const WEB_CLIP: &str = "55555555-5555-4555-8555-555555555551";
 const FOOTAGE_ASSET: &str = "33333333-3333-4333-8333-333333333333";
 const FOOTAGE_LOCATOR: &str = "media/interview.mp4";
+static WEB_SCENE_ENV_LOCK: Mutex<()> = Mutex::new(());
 
 struct Scratch(PathBuf);
 
@@ -998,6 +1002,7 @@ process.stdout.write(JSON.stringify({
 
 #[test]
 fn web_scene_render_admission_is_bound_and_consumed_once() {
+    let _web_scene_env = WEB_SCENE_ENV_LOCK.lock().unwrap();
     let scratch = Scratch::new();
     std::fs::create_dir_all(scratch.0.join("scenes")).unwrap();
     std::fs::write(
@@ -1138,5 +1143,135 @@ fn web_scene_render_admission_is_bound_and_consumed_once() {
         "WEB_SCENE_ADMISSION_REQUIRED",
         "{old_surface}"
     );
+    std::env::remove_var("NLE_WEB_SCENE_RENDERER");
+}
+
+#[test]
+fn web_scene_clip_rerender_replaces_stale_cache_without_weakening_snapshot_pinning() {
+    let _web_scene_env = WEB_SCENE_ENV_LOCK.lock().unwrap();
+    let scratch = Scratch::new();
+    std::fs::create_dir_all(scratch.0.join("scenes")).unwrap();
+    std::fs::write(
+        scratch.0.join("scenes/test.html"),
+        "<!doctype html><html><body>ok</body></html>",
+    )
+    .unwrap();
+    let helper = scratch.0.join("fake-helper.mjs");
+    let mut file = std::fs::File::create(&helper).unwrap();
+    file.write_all(FAKE_HELPER.as_bytes()).unwrap();
+    drop(file);
+    std::env::set_var("NLE_WEB_SCENE_RENDERER", &helper);
+
+    let service = make_service(&scratch.0, true);
+    let opened = call(
+        &service,
+        Some("1.3.0"),
+        "core.project.open",
+        json!({"project": web_scene_project()}),
+    );
+    assert!(opened.get("result").is_some(), "{opened}");
+
+    let render_and_ingest = |expected_revision: u64| {
+        let rendered = call(
+            &service,
+            Some("1.3.0"),
+            "motion.webscene.render",
+            json!({
+                "clipId":WEB_CLIP,
+                "canvasId":CANVAS_16_9,
+                "expectedRevision":expected_revision
+            }),
+        );
+        assert!(rendered.get("result").is_some(), "{rendered}");
+        let result = rendered["result"].clone();
+        let ingested = call(
+            &service,
+            Some("1.3.0"),
+            "media.cache.ingest",
+            json!({
+                "clipId": WEB_CLIP,
+                "key": result["key"],
+                "locator": result["locator"],
+                "expectedRevision": expected_revision,
+                "admissionId": result["admissionId"]
+            }),
+        );
+        assert!(ingested.get("result").is_some(), "{ingested}");
+    };
+
+    render_and_ingest(0);
+    service
+        .pin_render_snapshot(0, None, Some(CANVAS_16_9))
+        .unwrap();
+
+    // Depth-only edits are caught by expected_web_scene_identity rather than
+    // MgCache::matches_clip, so this exercises the second stale-cache gate.
+    let depth_patch = json!({
+        "commandId":"ffffffff-ffff-4fff-8fff-ffffffffffff",
+        "expectedRevision":0,
+        "body":{
+            "type":"timeline.update_clip",
+            "clipId":WEB_CLIP,
+            "patch":{"op":"replace","path":"/depthLayer","value":"above_subject"}
+        }
+    });
+    let patched = call(
+        &service,
+        Some("1.3.0"),
+        "core.command.apply",
+        json!({"command": depth_patch}),
+    );
+    assert_eq!(patched["result"]["revision"], 1, "{patched}");
+    assert_eq!(
+        service
+            .pin_render_snapshot(1, None, Some(CANVAS_16_9))
+            .unwrap_err()
+            .code,
+        "MG_CACHE_STALE"
+    );
+    render_and_ingest(1);
+    service
+        .pin_render_snapshot(1, None, Some(CANVAS_16_9))
+        .unwrap();
+
+    // Structured overrides are part of MgCache::matches_clip. The normal pin
+    // remains fail-closed, while the clip-specific rerender lane can replace it.
+    let overrides_patch = json!({
+        "commandId":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeef01",
+        "expectedRevision":1,
+        "body":{
+            "type":"timeline.update_clip",
+            "clipId":WEB_CLIP,
+            "patch":{
+                "op":"add",
+                "path":"/overrides",
+                "value":[{
+                    "target":"scene",
+                    "key":"title",
+                    "property":"text",
+                    "value":"Updated title"
+                }]
+            }
+        }
+    });
+    let patched = call(
+        &service,
+        Some("1.3.0"),
+        "core.command.apply",
+        json!({"command": overrides_patch}),
+    );
+    assert_eq!(patched["result"]["revision"], 2, "{patched}");
+    assert_eq!(
+        service
+            .pin_render_snapshot(2, None, Some(CANVAS_16_9))
+            .unwrap_err()
+            .code,
+        "MG_CACHE_STALE"
+    );
+    render_and_ingest(2);
+    service
+        .pin_render_snapshot(2, None, Some(CANVAS_16_9))
+        .unwrap();
+
     std::env::remove_var("NLE_WEB_SCENE_RENDERER");
 }

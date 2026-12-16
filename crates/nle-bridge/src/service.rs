@@ -852,10 +852,11 @@ impl Service {
                 let clip_id = params["clipId"].as_str().unwrap();
                 let engine = self.engine().map_err(media_error)?;
                 let snapshot = engine
-                    .snapshot_variant(
+                    .snapshot_variant_for_clip_rerender(
                         self.revision_snapshot(expected, variant)?,
                         Some(canvas_id),
                         variant,
+                        clip_id,
                     )
                     .map_err(media_error)?;
                 let clip = snapshot.project["tracks"]
