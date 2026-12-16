@@ -11,6 +11,8 @@ import { createPerceptionClient, type PerceptionClient } from '../perception/nat
 import { clearProgramFrame } from './native-render';
 import {
   checkProxyReceipt,
+  checkTemplateBakeReceipt,
+  checkWebSceneReceipt,
   NO_CAPABILITIES,
   type ApplyResult,
   type AssetImportReceipt,
@@ -27,6 +29,7 @@ import {
   type MediaCacheIngestV13Input,
   type MediaProbeReceipt,
   type MotionCompositeCompileInput,
+  type MotionTemplateBakeInput,
   type MotionWebsceneRenderInput,
   type ProjectFileInfo,
   type ProjectTarget,
@@ -34,7 +37,8 @@ import {
   type ProxyReceipt,
   type ProxySourceContext,
   type RevisionEventReceipt,
-  type WebSceneRenderResult,
+  type TemplateBakeReceipt,
+  type WebSceneRenderReceipt,
 } from './types';
 
 type InvokeEnvelope = {
@@ -495,19 +499,20 @@ export class TauriNativeBridge implements EditorBridge {
   /**
    * `motion_webscene_render` — renders one Web Scene clip under the offline
    * sandbox. The answer is the bridge's admission receipt (opaque `admissionId`,
-   * locator and MgKey); a malformed answer is an error, never a claimed success.
+   * locator, MgKey and the full `pass` admission block); `checkWebSceneReceipt`
+   * rejects every incomplete or self-contradictory answer as
+   * `VALIDATION_FAILED`, never as a claimed success.
    */
-  async motionWebsceneRender(input: MotionWebsceneRenderInput): Promise<WebSceneRenderResult> {
+  async motionWebsceneRender(input: MotionWebsceneRenderInput): Promise<WebSceneRenderReceipt> {
     const sessionId = this.sessionId;
     if (!sessionId) throw { code: 'SESSION_CONFLICT', message: '没有活动的原生会话，无法渲染 Web Scene', data: {} };
     try {
       const raw = await this.call<unknown>('motion_webscene_render', { ...input }, { expectedSessionId: sessionId });
-      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw { code: 'VALIDATION_FAILED', message: 'motion_webscene_render 未返回对象', data: {} };
-      const r = raw as Record<string, unknown>;
-      if (typeof r.admissionId !== 'string' || !r.admissionId) throw { code: 'VALIDATION_FAILED', message: 'motion_webscene_render 缺少 admissionId', data: {} };
-      if (typeof r.locator !== 'string' || !r.locator) throw { code: 'VALIDATION_FAILED', message: 'motion_webscene_render 缺少 locator', data: {} };
-      if (typeof r.key !== 'object' || r.key === null || Array.isArray(r.key)) throw { code: 'VALIDATION_FAILED', message: 'motion_webscene_render 缺少 key', data: {} };
-      return r as unknown as WebSceneRenderResult;
+      const checked = checkWebSceneReceipt(raw);
+      if (!checked.ok) {
+        throw { code: 'VALIDATION_FAILED', message: `motion_webscene_render 回执不完整：${checked.reason}`, data: { reason: checked.reason } };
+      }
+      return checked.receipt;
     } catch (e) {
       return rethrow(e);
     }
@@ -519,6 +524,29 @@ export class TauriNativeBridge implements EditorBridge {
     if (!sessionId) throw { code: 'SESSION_CONFLICT', message: '没有活动的原生会话，无法执行 v1.3 ingest', data: {} };
     try {
       return await this.call<unknown>('media_cache_ingest_v13', { ...input }, { expectedSessionId: sessionId });
+    } catch (e) {
+      return rethrow(e);
+    }
+  }
+
+  /**
+   * `motion_template_bake` — rasterizes the supplied template SVG frames offline
+   * into a transparent RGBA provider and binds it to the native session. The
+   * strict envelope is `{ input, expectedSessionId }`; binding a cache receipt
+   * is not a project mutation (no revision event). The answer must be a complete
+   * `MgCache` receipt whose frame budget matches the frames we sent, otherwise
+   * the bridge rejects it as `VALIDATION_FAILED` instead of claiming a bake.
+   */
+  async motionTemplateBake(input: MotionTemplateBakeInput): Promise<TemplateBakeReceipt> {
+    const sessionId = this.sessionId;
+    if (!sessionId) throw { code: 'SESSION_CONFLICT', message: '没有活动的原生会话，无法烘焙模板 MG', data: {} };
+    try {
+      const raw = await this.call<unknown>('motion_template_bake', { ...input }, { expectedSessionId: sessionId });
+      const checked = checkTemplateBakeReceipt(raw, { frameCount: input.svgFrames.length });
+      if (!checked.ok) {
+        throw { code: 'VALIDATION_FAILED', message: `motion_template_bake 回执不完整：${checked.reason}`, data: { reason: checked.reason } };
+      }
+      return checked.receipt;
     } catch (e) {
       return rethrow(e);
     }

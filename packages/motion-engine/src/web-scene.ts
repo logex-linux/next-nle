@@ -203,6 +203,39 @@ export function applyTemplateOverrides<P extends Record<string, unknown>>(
   return merged as P;
 }
 
+/**
+ * Effective props of a template clip (Sprint 2B P1-07): `rawProps` with every
+ * `target: 'template'` override applied and the merged result validated against
+ * the shot's `propsSchema`. `target: 'scene'` overrides address the Web Scene
+ * DOM and are ignored here — they never change template props.
+ *
+ * Without a template override the input is returned as a shallow copy and
+ * nothing is validated, so a legacy clip keeps its exact previous props bytes
+ * (and therefore its determinant/cache key). With overrides the array is
+ * validated strictly first (key, structural field, property, duplicate) and the
+ * merged props must satisfy `propsSchema`; every failure throws
+ * `WebSceneError('OVERRIDE_INVALID')`. The input object is never mutated.
+ */
+export function resolveTemplateEffectiveProps<P extends Record<string, unknown>>(
+  rawProps: P,
+  overrides: unknown,
+  propsSchema: SchemaNode,
+): P {
+  if (rawProps === null || typeof rawProps !== 'object' || Array.isArray(rawProps)) {
+    fail('OVERRIDE_INVALID', 'rawProps must be an object');
+  }
+  if (overrides === undefined || overrides === null) return { ...rawProps };
+  if (!Array.isArray(overrides)) fail('OVERRIDE_INVALID', 'overrides must be an array');
+  // Scene overrides are validated/applied by the admitted host frame, not here;
+  // everything else is validated as a template override (so a non-object entry
+  // or an unknown target still fails).
+  const templateEntries = overrides.filter(
+    (item) => !(item && typeof item === 'object' && !Array.isArray(item) && (item as Record<string, unknown>).target === 'scene'),
+  );
+  if (templateEntries.length === 0) return { ...rawProps };
+  return applyTemplateOverrides(rawProps, validateWebSceneOverrides(templateEntries), propsSchema);
+}
+
 const CANONICAL_MICROS = /^(0|[1-9][0-9]*)$/;
 const I64_MAX = 9223372036854775807n;
 

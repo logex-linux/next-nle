@@ -1746,6 +1746,14 @@ fn recorded_run_fingerprint_with_engine(
     let backend_fingerprint = run["backendFingerprint"]
         .as_str()
         .ok_or_else(|| invalid("backendFingerprint"))?;
+    // A plate-domain run is bound to the live-action plate only: the fingerprint is
+    // recomputed on the non-MG plate snapshot, so MG clips/bindings can neither fail nor
+    // change it.
+    let plate = match evidence_domain {
+        PerceptionEvidenceDomain::Plate => Some(engine.plate_snapshot(snapshot)?),
+        PerceptionEvidenceDomain::Picture => None,
+    };
+    let snapshot = plate.as_ref().unwrap_or(snapshot);
     let snapshot_determinant = scope_snapshot_determinant(snapshot, evidence_domain)?;
     let identity = FingerprintIdentity {
         project_id,
@@ -2120,6 +2128,13 @@ impl RenderEngine {
         validate_selection(selection)?;
         let evidence_domain = evidence_domain.unwrap_or(PerceptionEvidenceDomain::Picture);
         let backend = resolve_backend(backend)?;
+        // A plate-domain analysis renders, fingerprints and caches against the non-MG
+        // live-action plate snapshot only; MG clips/bindings never enter its evidence.
+        let plate = match evidence_domain {
+            PerceptionEvidenceDomain::Plate => Some(self.plate_snapshot(snapshot)?),
+            PerceptionEvidenceDomain::Picture => None,
+        };
+        let snapshot = plate.as_ref().unwrap_or(snapshot);
         let frame = match evidence_domain {
             PerceptionEvidenceDomain::Picture => self.render_frame(snapshot, time_us)?,
             PerceptionEvidenceDomain::Plate => self.plate_frame(snapshot, time_us)?,
@@ -2280,6 +2295,13 @@ impl RenderEngine {
         }
         let evidence_domain = evidence_domain.unwrap_or(PerceptionEvidenceDomain::Picture);
         let backend = resolve_backend(backend)?;
+        // Every plate-domain window frame is rendered, hashed and cached from the non-MG
+        // plate snapshot, so stale/missing MG bindings cannot block or pollute it.
+        let plate = match evidence_domain {
+            PerceptionEvidenceDomain::Plate => Some(self.plate_snapshot(snapshot)?),
+            PerceptionEvidenceDomain::Picture => None,
+        };
+        let snapshot = plate.as_ref().unwrap_or(snapshot);
         if backend != PerceptionBackend::AppleVision {
             return Err(MediaError::new(
                 "PERCEPTION_WINDOW_UNSUPPORTED",

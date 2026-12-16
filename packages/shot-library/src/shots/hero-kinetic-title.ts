@@ -23,7 +23,7 @@ import {
   type TrackingSample,
 } from '@next-nle/motion-engine';
 import { cameraRect, charPositions, eyebrow, kineticText, revealLines, shadowDef, typeRamp } from '../design/kit';
-import { ALL_ORIENTATIONS, DEFAULT_HANDOFF, DEPTH_LAYER_SCHEMA, STANDARD_QUALITY, TRACKING_SCHEMA, type LibraryShot } from '../types';
+import { ALL_ORIENTATIONS, DEFAULT_HANDOFF, DEPTH_LAYER_SCHEMA, PER_CANVAS_LAYOUT_SCHEMA, STANDARD_QUALITY, TRACKING_SCHEMA, type LibraryShot, type PerCanvasLayout } from '../types';
 
 export interface HeroTracking {
   clipStartMicros: string;
@@ -42,6 +42,8 @@ export interface HeroKineticTitleProps {
   accentColor?: string;
   depthLayer?: 'above_subject' | 'behind_subject';
   tracking?: HeroTracking;
+  /** Per-canvas layout (M4 Sprint 2B); its tracking wins over `tracking` for the active canvas. */
+  canvasLayout?: PerCanvasLayout;
 }
 
 function resolveTracking(
@@ -137,8 +139,10 @@ function render(ctx: ShotContext<HeroKineticTitleProps>) {
   const range = findAccentRange(title, p.accentText);
   let trackingDx = 0;
   let hasTracking = false;
-  if (p.tracking) {
-    const resolved = resolveTracking(p.tracking, localMicros(ctx), { x: 0.5, y: 0.5, width: 0.01, height: 0.01 });
+  // Per-canvas tracking first: 16:9 and 9:16 carry their own samples, never one shared offset.
+  const layoutTracking = p.canvasLayout?.[ctx.orientation]?.tracking ?? p.tracking;
+  if (layoutTracking) {
+    const resolved = resolveTracking(layoutTracking, localMicros(ctx), { x: 0.5, y: 0.5, width: 0.01, height: 0.01 });
     if (resolved.source !== 'static') {
       const centerX = resolved.bbox.x + resolved.bbox.width / 2;
       trackingDx = clamp((centerX - 0.5) * ctx.width, -ctx.width * 0.04, ctx.width * 0.04);
@@ -282,6 +286,7 @@ export const heroKineticTitle: LibraryShot<HeroKineticTitleProps> = {
         accentColor: { type: 'string', pattern: '^#[a-fA-F0-9]{6}$', title: 'Accent override' },
         depthLayer: DEPTH_LAYER_SCHEMA,
         tracking: TRACKING_SCHEMA,
+        canvasLayout: PER_CANVAS_LAYOUT_SCHEMA,
       },
     },
     handoffSchema: HANDOFF_SCHEMA as LibraryShot['definition']['handoffSchema'],

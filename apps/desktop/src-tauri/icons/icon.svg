@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="next-nle app icon">
+  <title>next-nle app icon</title>
+  <!--
+    next-nle — original geometric app mark (no third-party logos, fonts or artwork).
+    Composition: dark rounded tile, an "N" monogram built from two stems plus one
+    folding stroke, a split timeline track pair below it and a thin playhead spike.
+    Every shape is a plain geometric primitive so the mark stays legible at 16 px.
+  -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1B2434"/>
+      <stop offset="0.52" stop-color="#101725"/>
+      <stop offset="1" stop-color="#090D15"/>
+    </linearGradient>
+
+    <!-- Shared user-space gradient: identical colour mapping on every mark shape,
+         so overlapping stems/stroke/tracks blend without seams. -->
+    <linearGradient id="mark" gradientUnits="userSpaceOnUse" x1="312" y1="0" x2="712" y2="0">
+      <stop offset="0" stop-color="#4FE6FF"/>
+      <stop offset="0.46" stop-color="#5AA6FF"/>
+      <stop offset="1" stop-color="#8A62FF"/>
+    </linearGradient>
+
+    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="924">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+
+    <radialGradient id="sheen" gradientUnits="userSpaceOnUse" cx="360" cy="210" r="720">
+      <stop offset="0" stop-color="#BFE4FF" stop-opacity="0.16"/>
+      <stop offset="0.55" stop-color="#BFE4FF" stop-opacity="0.02"/>
+      <stop offset="1" stop-color="#BFE4FF" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="vignette" gradientUnits="userSpaceOnUse" cx="512" cy="470" r="640">
+      <stop offset="0.55" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.24"/>
+    </radialGradient>
+
+    <filter id="soften" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+
+    <clipPath id="tile">
+      <rect x="100" y="100" width="824" height="824" rx="185"/>
+    </clipPath>
+  </defs>
+
+  <!-- Dark rounded tile (macOS icon grid: 824 px artwork inside a 1024 px canvas) -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+
+  <g clip-path="url(#tile)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#sheen)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#vignette)"/>
+
+    <!-- Ambient glow: same mark geometry, blurred, kept inside the tile -->
+    <g filter="url(#soften)" opacity="0.42">
+      <rect x="312" y="206" width="96" height="400" rx="48" fill="url(#mark)"/>
+      <rect x="616" y="206" width="96" height="400" rx="48" fill="url(#mark)"/>
+      <line x1="360" y1="261" x2="664" y2="551" stroke="url(#mark)" stroke-width="96" stroke-linecap="round"/>
+      <rect x="312" y="712" width="160" height="84" rx="42" fill="url(#mark)"/>
+      <rect x="552" y="712" width="160" height="84" rx="42" fill="url(#mark)"/>
+    </g>
+
+    <!-- "N" monogram: two stems + one folding stroke, round joins -->
+    <g fill="url(#mark)">
+      <rect x="312" y="206" width="96" height="400" rx="48"/>
+      <rect x="616" y="206" width="96" height="400" rx="48"/>
+    </g>
+    <line x1="360" y1="261" x2="664" y2="551" stroke="url(#mark)" stroke-width="96" stroke-linecap="round"/>
+
+    <!-- Split timeline track: two clip segments separated by a cut -->
+    <rect x="312" y="712" width="160" height="84" rx="42" fill="url(#mark)"/>
+    <rect x="552" y="712" width="160" height="84" rx="42" fill="url(#mark)"/>
+
+    <!-- Playhead spike sitting exactly in the cut -->
+    <rect x="505" y="688" width="14" height="128" rx="7" fill="#FFFFFF" fill-opacity="0.90"/>
+
+    <!-- Top-lit inner edge ring for depth -->
+    <rect x="104" y="104" width="816" height="816" rx="181" fill="none" stroke="url(#edge)" stroke-width="8"/>
+  </g>
+</svg>

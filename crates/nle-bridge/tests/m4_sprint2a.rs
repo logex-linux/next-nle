@@ -1,10 +1,11 @@
 //! M4 Sprint 2A — bridge v1.3 surface, hybrid A-roll composite and Web Scene admissions.
 use nle_bridge::{catalog, request, ContractVersion, Service, ToolTier};
 use nle_core::schema::{contract, Contract, Validator};
-use nle_media::{MediaConfig, ProjectRoot};
+use nle_media::{MediaConfig, ProjectRoot, RenderEngine};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const CANVAS_16_9: &str = "22222222-2222-4222-8222-222222222222";
@@ -17,6 +18,8 @@ const RUN_9_16: &str = "44444444-4444-4444-8444-4444444444a2";
 const OBS_16_9: &str = "44444444-4444-4444-8444-4444444444b1";
 const OBS_9_16: &str = "44444444-4444-4444-8444-4444444444b2";
 const WEB_CLIP: &str = "55555555-5555-4555-8555-555555555551";
+const FOOTAGE_ASSET: &str = "33333333-3333-4333-8333-333333333333";
+const FOOTAGE_LOCATOR: &str = "media/interview.mp4";
 
 struct Scratch(PathBuf);
 
@@ -146,9 +149,120 @@ fn review_event(event_id: &str, anchor_id: &str, run_id: &str, observation: &str
     })
 }
 
-fn hybrid_project() -> Value {
+/// Materialize the smallest real, decodable footage the plate snapshot can render.
+///
+/// The bridge re-verifies every recorded plate run against the live plate, so the fixture
+/// must carry a source whose bytes really hash to the asset `contentHash` and whose PTS
+/// index covers the fixture footage clip (`sourceInMicros + durationMicros = 9s`).
+fn ensure_footage(root: &Path) -> String {
+    let path = root.join(FOOTAGE_LOCATOR);
+    if !path.is_file() {
+        std::fs::create_dir_all(root.join("media")).unwrap();
+        let ffmpeg = nle_media::Ffmpeg::discover(MediaConfig::default()).unwrap();
+        let status = Command::new(&ffmpeg.executable)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x36:rate=30",
+                "-t",
+                "10",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                "30",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "ffmpeg footage fixture generation failed");
+    }
+    nle_media::hash_file(&path).unwrap()
+}
+
+/// Recompute every plate-domain run fingerprint from the live plate exactly like the
+/// bridge does (`plate_snapshot_for` + `recorded_run_plate_input_fingerprint_with_engine`),
+/// using the same default media configuration as the service under test.
+fn seal_plate_runs(root: &Path, project: &mut Value) {
+    let engine = RenderEngine::new(
+        ProjectRoot::new(root).unwrap(),
+        nle_media::Ffmpeg::discover(MediaConfig::default()).unwrap(),
+        128 * 1024 * 1024,
+    );
+    let snapshot = nle_core::Editor::new(project.clone()).unwrap().snapshot();
+    let mut sealed = Vec::new();
+    for run in project["perceptionRuns"].as_array().unwrap() {
+        let canvas = run["canvasId"].as_str().unwrap();
+        let plate = engine
+            .plate_snapshot_for(snapshot.clone(), Some(canvas), None)
+            .unwrap_or_else(|e| panic!("plate snapshot for {canvas}: {} {}", e.code, e.message));
+        let fingerprint = nle_media::perception::recorded_run_plate_input_fingerprint_with_engine(
+            &engine, &plate, run,
+        )
+        .unwrap();
+        let mut run = run.clone();
+        run["inputFingerprint"] = json!(fingerprint);
+        sealed.push(run);
+    }
+    project["perceptionRuns"] = json!(sealed);
+}
+
+fn hybrid_project(root: &Path) -> Value {
+    let footage_hash = ensure_footage(root);
     let mut project = base_project();
     project["revision"] = json!(1);
+    // Small real canvases keep the plate decode fast and deterministic.
+    project["canvases"] = json!([
+        {
+            "id": CANVAS_16_9,
+            "aspectRatio": "16:9",
+            "width": 64,
+            "height": 36,
+            "safeArea": {"top":0.05,"right":0.05,"bottom":0.05,"left":0.05}
+        },
+        {
+            "id": CANVAS_9_16,
+            "aspectRatio": "9:16",
+            "width": 36,
+            "height": 64,
+            "safeArea": {"top":0.12,"right":0.08,"bottom":0.16,"left":0.08}
+        },
+        {
+            "id": "22222222-2222-4222-8222-222222222224",
+            "aspectRatio": "1:1",
+            "width": 36,
+            "height": 36,
+            "safeArea": {"top":0.08,"right":0.08,"bottom":0.08,"left":0.08}
+        }
+    ]);
+    let asset = project["assets"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|asset| asset["id"] == FOOTAGE_ASSET)
+        .unwrap();
+    asset["relativePath"] = json!(FOOTAGE_LOCATOR);
+    asset["contentHash"] = json!(footage_hash);
+    asset["probe"] = json!({
+        "container": "mov",
+        "durationMicros": "10000000",
+        "streams": [
+            {"index":0,"kind":"video","codec":"h264","width":64,"height":36}
+        ]
+    });
+    // The plate snapshot keeps every non-MG layer, and a caption layer needs an explicit
+    // subtitle renderer at the recorded analysis time. The hybrid plate therefore carries
+    // the live-action footage only; the MG track stays to prove plate analysis strips it.
+    project["tracks"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|track| track["kind"] != "subtitle");
     let project_id = project["id"].as_str().unwrap().to_owned();
     project["perceptionRuns"] = json!([
         plate_run(&project_id, RUN_16_9, CANVAS_16_9, OBS_16_9, Some("plate")),
@@ -172,6 +286,7 @@ fn hybrid_project() -> Value {
             OBS_9_16
         ),
     ]);
+    seal_plate_runs(root, &mut project);
     project
 }
 
@@ -443,8 +558,13 @@ fn catalog_v13_surface_is_additive_and_old_surfaces_reject_v13_features() {
 #[test]
 fn hybrid_aroll_compiles_atomic_plan_and_preserves_recompile_overrides() {
     let scratch = Scratch::new();
-    let service = make_service(&scratch.0, false);
-    open_locator(&service, &scratch, "project.json", &hybrid_project());
+    let service = make_service(&scratch.0, true);
+    open_locator(
+        &service,
+        &scratch,
+        "project.json",
+        &hybrid_project(&scratch.0),
+    );
 
     let compiled = call(
         &service,
@@ -561,8 +681,13 @@ fn hybrid_aroll_compiles_atomic_plan_and_preserves_recompile_overrides() {
 #[test]
 fn hybrid_recompile_updates_managed_clips_and_keeps_overrides() {
     let scratch = Scratch::new();
-    let service = make_service(&scratch.0, false);
-    open_locator(&service, &scratch, "project.json", &hybrid_project());
+    let service = make_service(&scratch.0, true);
+    open_locator(
+        &service,
+        &scratch,
+        "project.json",
+        &hybrid_project(&scratch.0),
+    );
     let compiled = call(
         &service,
         Some("1.3.0"),
@@ -628,8 +753,13 @@ fn hybrid_recompile_updates_managed_clips_and_keeps_overrides() {
 #[test]
 fn hybrid_pause_intervals_align_the_beat_map() {
     let scratch = Scratch::new();
-    let service = make_service(&scratch.0, false);
-    open_locator(&service, &scratch, "project.json", &hybrid_project());
+    let service = make_service(&scratch.0, true);
+    open_locator(
+        &service,
+        &scratch,
+        "project.json",
+        &hybrid_project(&scratch.0),
+    );
     let mut params = hybrid_params();
     params["recipe"]["pauseIntervals"] = json!([
         {"startMicros":"1500000","endMicros":"1600000"},
@@ -723,11 +853,11 @@ fn hybrid_compile_fails_closed_on_missing_evidence_and_ranges() {
         ),
     ];
     for (name, mutate_project, mutate_params, expected) in cases {
-        let mut project = hybrid_project();
+        let mut project = hybrid_project(&scratch.0);
         mutate_project(&mut project);
         let mut params = hybrid_params();
         mutate_params(&mut params);
-        let service = make_service(&scratch.0, false);
+        let service = make_service(&scratch.0, true);
         open_locator(&service, &scratch, name, &project);
         let compiled = call(&service, Some("1.3.0"), "motion.composite.compile", params);
         assert!(compiled.get("result").is_none(), "{expected}: {compiled}");

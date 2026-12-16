@@ -114,8 +114,10 @@ struct MgBindingKey {
 /// Normalize an optional variant selector to a distinct, non-colliding token.
 /// `None` (base project) and every variant id keep separate identities even when
 /// their evaluated content is equal.
-/// Tracks of the live-action plate: MG tracks and MG clips are stripped while every
-/// non-MG track, its order and its remaining clips are kept verbatim.
+/// Tracks of the live-action plate: only footage clips are picture truth here.
+/// MG, subtitle and overlay tracks are graphics/overlay material, never the plate,
+/// so they are stripped while non-empty video tracks and their footage clips keep
+/// their order and verbatim fields.
 fn plate_tracks(project: &Value) -> Result<Vec<Value>> {
     let tracks = project["tracks"]
         .as_array()
@@ -127,11 +129,11 @@ fn plate_tracks(project: &Value) -> Result<Vec<Value>> {
             .ok_or_else(|| MediaError::new("INVALID_SNAPSHOT", "clip list is invalid"))?;
         let kept: Vec<Value> = clips
             .iter()
-            .filter(|clip| clip["type"] != "mg")
+            .filter(|clip| clip["type"] == "footage")
             .cloned()
             .collect();
-        // An MG track (or a track whose only clips were MG) is not part of the plate.
-        if track["kind"] == "mg" || (!clips.is_empty() && kept.is_empty()) {
+        // Only tracks that actually carry footage are part of the plate.
+        if track["kind"] != "video" || kept.is_empty() {
             continue;
         }
         let mut filtered = track.clone();
@@ -275,14 +277,17 @@ impl RenderEngine {
     }
     /// Derive a snapshot that contains only the non-MG live-action plate layers.
     /// The project keeps its id/timebase/canvases/assets/variants and non-MG tracks in order,
-    /// with every MG clip and MG binding removed.
+    /// with every MG clip and MG binding removed. The source revision is carried along so
+    /// consumers keep reporting the measured revision, but it never enters the plate
+    /// determinant (revision bookkeeping is not picture material).
     pub fn plate_snapshot(&self, snapshot: &RenderSnapshot) -> Result<RenderSnapshot> {
-        let project = plate_project(snapshot)?;
         let plate_determinant = plate_picture_determinant(snapshot)?;
+        let mut project = plate_project(snapshot)?;
+        project["revision"] = snapshot.project["revision"].clone();
         let layers: Vec<RenderLayer> = snapshot
             .layers
             .iter()
-            .filter(|layer| layer.clip["type"] != "mg")
+            .filter(|layer| layer.clip["type"] == "footage")
             .cloned()
             .collect();
         Ok(RenderSnapshot {
@@ -296,6 +301,25 @@ impl RenderEngine {
             cue_sfx: snapshot.cue_sfx.clone(),
             layers: layers.into(),
         })
+    }
+    /// Build the live-action plate snapshot straight from a project snapshot.
+    ///
+    /// MG tracks, MG clips and every MG binding are stripped *before* the snapshot is
+    /// derived, so a stale, missing or foreign MG binding (including a Web Scene identity
+    /// mismatch) can never fail or pollute plate analysis, plate rendering or the
+    /// re-verification of a recorded anchor run. The result carries only the non-MG
+    /// picture material, canvas, variant, assets and timebase, and its determinants are
+    /// the plate determinants.
+    pub fn plate_snapshot_for(
+        &self,
+        project: nle_core::Snapshot,
+        canvas_id: Option<&str>,
+        variant: Option<&str>,
+    ) -> Result<RenderSnapshot> {
+        let mut stripped = (*project).clone();
+        stripped["tracks"] = Value::Array(plate_tracks(project.as_ref())?);
+        let snapshot = self.snapshot_variant(Arc::new(stripped), canvas_id, variant)?;
+        self.plate_snapshot(&snapshot)
     }
     /// Variant-aware snapshot: selects only MG bindings scoped to the resolved
     /// canvas and the normalized variant, from a single consistent table view.

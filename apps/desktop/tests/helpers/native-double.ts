@@ -43,6 +43,7 @@ const DTO: Record<string, { required: string[]; optional?: string[]; envelope?: 
   quality_audit: { required: [], optional: ['capture', 'exportLocator', 'exportProfile', 'exportStartMicros', 'exportAudioEndMicros', 'exportTimesMicros', 'subjectBox', 'maxLayoutJump', 'maxSubjectOverlap'] },
   motion_webscene_render: { required: ['clipId', 'canvasId', 'expectedRevision'], optional: ['variantId'], envelope: ['expectedSessionId'] },
   media_cache_ingest_v13: { required: ['clipId', 'key', 'locator', 'expectedRevision'], optional: ['variantId', 'video', 'admissionId'], envelope: ['expectedSessionId'] },
+  motion_template_bake: { required: ['clipId', 'canvasId', 'expectedRevision', 'svgFrames'], optional: ['variantId'], envelope: ['expectedSessionId'] },
   motion_composite_compile: { required: ['commandId', 'expectedRevision', 'recipe'], envelope: ['expectedSessionId'] },
 };
 const EXPORT_KEYS = new Set(['locator', 'startMicros', 'endMicros', 'variantId', 'canvasId', 'voiceIntervals', 'profile']);
@@ -67,6 +68,18 @@ export interface NativeDoubleOptions {
   unregistered?: string[];
   /** `media_proxy_prepare` behaviour (default: one successful h264_videotoolbox proxy). */
   proxy?: { fail?: { code: string; message: string; data?: Record<string, unknown> }; receipt?: unknown };
+  /**
+   * `motion_template_bake` behaviour: answers are consumed from `queue` first
+   * (each entry may reject with `fail` or return `receipt`), then `fail`,
+   * then `receipt`, and otherwise the default `MgCache` receipt is produced.
+   */
+  templateBake?: NativeBakeAnswer & { queue?: NativeBakeAnswer[] };
+}
+
+/** One scripted `motion_template_bake` answer. */
+export interface NativeBakeAnswer {
+  fail?: { code: string; message: string; data?: Record<string, unknown> };
+  receipt?: unknown;
 }
 
 export function nativeDouble(options: NativeDoubleOptions = {}) {
@@ -89,7 +102,11 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
   const handlers = new Map<string, Set<(e: { payload: unknown }) => void>>();
   const jobs = new Map<string, Record<string, unknown>>();
   const pins = new Map<string, { pin: RenderPin; sessionId: string }>();
-  const admissions = new Map<string, { clipId: string; canvasId: string; revision: number; consumed: boolean }>();
+  const admissions = new Map<
+    string,
+    { clipId: string; canvasId: string; revision: number; consumed: boolean; frameCount: number; frameHashes: string[]; sourceHash: string; scene: Record<string, unknown>; key: Record<string, unknown> }
+  >();
+  const bakeQueue = [...(options.templateBake?.queue ?? [])];
   let admissionSeq = 0;
   const sha = (seed: string) => `sha256:${createHash('sha256').update(seed).digest('hex')}`;
   const proxies: Array<{ locator: string; relativePath: string; maxWidth: number | null; sessionId: string; revision: number }> = [];
@@ -228,7 +245,36 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
         const contextHash = sha(`${clip.id}:${canvas.id}:${view.revision}`);
         const overridesHash = sha(JSON.stringify(clip.overrides ?? []));
         const sourceHash = sha(`${clip.id}:${clip.webScene.path}`);
-        admissions.set(admissionId, { clipId: clip.id, canvasId: canvas.id, revision: view.revision, consumed: false });
+        const fps = view.timebase.fps;
+        const span = BigInt(clip.durationMicros);
+        const denomMicros = 1_000_000n * BigInt(fps.denominator);
+        const frameCount = Math.max(1, Number((span * BigInt(fps.numerator) + denomMicros - 1n) / denomMicros));
+        const frameHashes = Array.from({ length: frameCount }, (_, index) => sha(`${admissionId}:${index}`));
+        const frameStartAt = (index: number) => String((BigInt(index) * denomMicros + BigInt(fps.numerator) - 1n) / BigInt(fps.numerator));
+        const sampledTimesMicros = frameCount > 1 ? [frameStartAt(0), frameStartAt(frameCount - 1)] : [frameStartAt(0)];
+        const sampledIndexes = frameCount > 1 ? [0, frameCount - 1] : [0];
+        const samples = sampledIndexes.map((frameIndex, index) => ({
+          timeMicros: sampledTimesMicros[index]!,
+          frameIndex,
+          sha256A: frameHashes[frameIndex]!,
+          sha256B: frameHashes[frameIndex]!,
+          equal: true,
+        }));
+        const key = {
+          shotId: 'web-scene',
+          sourceHash,
+          props: clip.props,
+          viewport: canvas,
+          seed: clip.seed,
+          handoffIn: clip.handoff,
+          handoffOut: clip.handoff,
+          codec: 'preferred',
+          fps,
+          durationMicros: clip.durationMicros,
+          ...(clip.overrides ? { overrides: clip.overrides } : {}),
+          webScene: { path: scene.path, sha256: scene.sha256, contextHash, overridesHash },
+        };
+        admissions.set(admissionId, { clipId: clip.id, canvasId: canvas.id, revision: view.revision, consumed: false, frameCount, frameHashes, sourceHash, scene, key });
         const locator = `.motion/webscene/${clip.id}-${canvas.id}.rgba`;
         return {
           clipId: clip.id,
@@ -240,23 +286,22 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
           admissionId,
           locator,
           sourceHash,
-          frameCount: 1,
-          frameHashes: [sha(`${admissionId}:0`)],
-          key: {
-            shotId: 'web-scene',
-            sourceHash,
-            props: clip.props,
-            viewport: canvas,
-            seed: clip.seed,
-            handoffIn: {},
-            handoffOut: {},
-            codec: 'preferred',
-            fps: view.timebase.fps,
-            durationMicros: clip.durationMicros,
-            ...(clip.overrides ? { overrides: clip.overrides } : {}),
-            webScene: { path: scene.path, sha256: scene.sha256, contextHash, overridesHash },
+          frameCount,
+          frameHashes,
+          key,
+          admission: {
+            status: 'pass',
+            algorithm: 'web-scene-admission-v1',
+            sampledTimesMicros,
+            orderA: sampledTimesMicros.map((_, index) => index),
+            orderB: sampledTimesMicros.map((_, index) => sampledTimesMicros.length - 1 - index),
+            samples,
+            forbiddenApis: [],
+            blockedRequests: [],
+            consoleErrors: [],
+            fontErrors: [],
+            textOverflows: [],
           },
-          admission: { status: 'pass', algorithm: 'web-scene-admission-v1', sampledTimesMicros: ['0'], orderA: [0], orderB: [0] },
         };
       }
       case 'media_cache_ingest_v13': {
@@ -272,7 +317,75 @@ export function nativeDouble(options: NativeDoubleOptions = {}) {
           return reject('WEB_SCENE_ADMISSION_STALE', 'admission receipt does not match this clip/canvas/revision');
         }
         admission.consumed = true;
-        return { clipId: input.clipId, locator: input.locator, contentHash: sha(`${String(input.locator)}:${admissionId}`), cached: true, admissionId };
+        const locator = String(input.locator);
+        const cache = sha(`${locator}:${admissionId}`);
+        // The native lane answers with the bound `MgCache` receipt (key + determinants
+        // + frame budget + frame hashes), never with a bare acknowledgement.
+        return {
+          key: cache,
+          determinants: { ...admission.key, sourceHash: admission.sourceHash },
+          frameCount: admission.frameCount,
+          relativePath: locator,
+          encodedRelativePath: `.mg-cache/${cache.slice(7, 23)}/frames.mkv`,
+          encodedCodec: 'ffv1',
+          rawBytes: admission.frameCount * 64,
+          encodedBytes: admission.frameCount * 64,
+          frameHashes: admission.frameHashes,
+          fallbacks: [],
+          codecValidation: {},
+        };
+      }
+      case 'motion_template_bake': {
+        const expected = envelope.expectedSessionId;
+        if (typeof expected !== 'string' || !expected) return reject('VALIDATION_FAILED', 'expectedSessionId is required', { path: '/expectedSessionId' });
+        if (expected !== sessionId) return reject('SESSION_CONFLICT', 'expected session id is not the active session', { expectedSessionId: expected });
+        const view = project();
+        if (input.expectedRevision !== view.revision) return reject('REVISION_CONFLICT', 'stale template bake', { expectedRevision: input.expectedRevision, actualRevision: view.revision });
+        const svgFrames = input.svgFrames;
+        if (!Array.isArray(svgFrames) || !svgFrames.every((frame) => typeof frame === 'string')) {
+          return reject('VALIDATION_FAILED', 'svgFrames must be an array of SVG strings', { path: '/svgFrames' });
+        }
+        const clip = view.tracks.flatMap((t) => t.clips).find((c) => c.id === input.clipId && c.type === 'mg');
+        if (!clip || clip.type !== 'mg') return reject('NOT_FOUND', 'MG clip missing', { clipId: input.clipId });
+        if (clip.shotId === 'web-scene' || clip.webScene) return reject('WEB_SCENE_REQUIRES_RENDER', 'Web Scene clips render through motion.webscene.render, not template bake', { path: '/clipId' });
+        const canvas = view.canvases.find((c) => c.id === input.canvasId);
+        if (!canvas) return reject('NOT_FOUND', 'canvas missing', { canvasId: input.canvasId });
+        const fps = view.timebase.fps;
+        const span = BigInt(clip.durationMicros);
+        const denomMicros = 1_000_000n * BigInt(fps.denominator);
+        const frameCount = Math.max(1, Number((span * BigInt(fps.numerator) + denomMicros - 1n) / denomMicros));
+        if (frameCount < 1 || frameCount > 600) return reject('VALIDATION_FAILED', `template clip requires ${frameCount} frames; the bake budget is 1..=600`, { path: '/svgFrames' });
+        if (svgFrames.length !== frameCount) return reject('VALIDATION_FAILED', `svgFrames has ${svgFrames.length} frames but the clip duration requires ${frameCount}`, { path: '/svgFrames' });
+        const scripted = bakeQueue.shift() ?? options.templateBake;
+        if (scripted?.fail) return reject(scripted.fail.code, scripted.fail.message, scripted.fail.data ?? {});
+        if (scripted?.receipt !== undefined) return scripted.receipt;
+        const cacheSeed = `${clip.id}:${canvas.id}:${view.revision}:${svgFrames.length}`;
+        const cache = sha(cacheSeed);
+        return {
+          key: cache,
+          determinants: {
+            shotId: clip.shotId,
+            sourceHash: sha(`${cacheSeed}:svgs`),
+            props: clip.props,
+            viewport: canvas,
+            seed: clip.seed,
+            handoffIn: clip.handoff,
+            handoffOut: clip.handoff,
+            codec: 'ffv1',
+            fps,
+            durationMicros: clip.durationMicros,
+            ...(clip.overrides ? { overrides: clip.overrides } : {}),
+          },
+          frameCount,
+          relativePath: `.analysis/providers/${cache.slice(7)}.rgba`,
+          encodedRelativePath: `.mg-cache/${cache.slice(7, 23)}/frames.mkv`,
+          encodedCodec: 'ffv1',
+          rawBytes: frameCount * 64,
+          encodedBytes: frameCount * 64,
+          frameHashes: svgFrames.map((svg, index) => sha(`${cacheSeed}:${index}:${svg.length}`)),
+          fallbacks: [],
+          codecValidation: {},
+        };
       }
       case 'motion_composite_compile': {
         const expected = envelope.expectedSessionId;

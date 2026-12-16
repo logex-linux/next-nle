@@ -398,6 +398,12 @@ pub fn bake_frames(
             "same determinants produced different RGBA frames",
         ));
     }
+    // Outer cumulative disk budget: account this sequence before any encode or
+    // publish. Stale unprotected cache units are evicted oldest-first; when the
+    // budget is still unreachable the bake fails closed here, and the staging
+    // directory is removed by `BakeStaging` on the way out. The unit this bake
+    // is about to publish stays protected, as does its staged copy (hidden).
+    cache::enforce_cache_quota(root, raw_bytes, &[format!(".mg-cache/{hash}")])?;
     let encoders = ffmpeg.encoders()?;
     let mut choices = Vec::new();
     if ["preferred", "hevc-alpha", "prores4444"].contains(&key.codec.as_str()) {

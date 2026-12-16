@@ -74,7 +74,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const MAX_HTML_BYTES: u64 = 8 * 1024 * 1024;
@@ -86,6 +86,12 @@ const HELPER_TIMEOUT: Duration = Duration::from_secs(120);
 const HELPER_STDOUT_LIMIT: usize = 2 * 1024 * 1024;
 const HELPER_STDERR_LIMIT: usize = 256 * 1024;
 const MAX_SAMPLES: usize = 6;
+/// In-process Web Scene render concurrency slots (outer bound on helper processes).
+const DEFAULT_RENDER_CONCURRENCY: usize = 2;
+const MIN_RENDER_CONCURRENCY: usize = 1;
+const MAX_RENDER_CONCURRENCY: usize = 8;
+/// Runtime override for the slot count: `1..=8`; any other value falls back.
+pub const RENDER_CONCURRENCY_ENV: &str = "NLE_WEB_SCENE_MAX_CONCURRENCY";
 /// Fixed placeholder the bridge replaces with its one-time opaque admission id.
 const ADMISSION_PLACEHOLDER: &str = "00000000-0000-4000-8000-000000000000";
 const HELPER_CODES: [&str; 12] = [
@@ -125,6 +131,56 @@ pub struct WebSceneRenderOutcome {
 
 fn fail(code: &str, message: impl Into<String>) -> MediaError {
     MediaError::new(code, message)
+}
+
+static ACTIVE_RENDER_SLOTS: Mutex<usize> = Mutex::new(0);
+
+/// Slot count for this process: `NLE_WEB_SCENE_MAX_CONCURRENCY` when it parses
+/// to `1..=8`, otherwise the default of 2.
+fn render_concurrency_limit() -> usize {
+    match std::env::var(RENDER_CONCURRENCY_ENV) {
+        Ok(raw) => raw
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|limit| (MIN_RENDER_CONCURRENCY..=MAX_RENDER_CONCURRENCY).contains(limit))
+            .unwrap_or(DEFAULT_RENDER_CONCURRENCY),
+        Err(_) => DEFAULT_RENDER_CONCURRENCY,
+    }
+}
+
+/// One held Web Scene render slot. Dropping it releases the slot, so every exit
+/// path of `render_web_scene` — success, error return or panic unwind — frees it.
+#[derive(Debug)]
+pub struct RenderSlot {
+    _private: (),
+}
+
+impl Drop for RenderSlot {
+    fn drop(&mut self) {
+        let mut active = ACTIVE_RENDER_SLOTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *active = active.saturating_sub(1);
+    }
+}
+
+/// Claim one in-process render slot or fail closed immediately (never blocks).
+/// `render_web_scene` takes a slot before it stages or spawns a helper, and tests
+/// use the same handle to hold the limit open deterministically.
+pub fn acquire_render_slot() -> Result<RenderSlot> {
+    let limit = render_concurrency_limit();
+    let mut active = ACTIVE_RENDER_SLOTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *active >= limit {
+        return Err(MediaError::new(
+            "RESOURCE_LIMIT",
+            "Web Scene render concurrency limit reached",
+        ));
+    }
+    *active += 1;
+    Ok(RenderSlot { _private: () })
 }
 
 /// One approved, sourced semantic subject anchor bound to the pinned snapshot.
@@ -1150,6 +1206,9 @@ pub fn render_web_scene(
         "revision": revision,
     });
     let key_digest = digest(&canonical_json(&digest_key)?);
+    // Outer concurrency limit: fail closed before a helper process or a staging
+    // directory exists. The slot is released on every exit path by `RenderSlot`.
+    let _slot = acquire_render_slot()?;
     let staging_locator = format!(".web-scene/.staging-{key_digest}");
     let staging = StagingDir::create(&engine.root, &staging_locator)?;
     let staging_frames = staging.frames();
@@ -1416,6 +1475,19 @@ pub fn render_web_scene(
                 format!("admission document invalid: {}", error.message),
             )
         })?;
+
+    // Outer cumulative disk budget: evict stale unprotected cache units or fail
+    // closed before this sequence is published. On failure the staged frames are
+    // removed by `StagingDir`'s drop. Both the staging directory and the target
+    // unit stay protected.
+    let frame_total_bytes = frame_count
+        .checked_mul(frame_bytes as u64)
+        .ok_or_else(|| fail("RESOURCE_LIMIT", "Web Scene frame budget overflow"))?;
+    crate::cache::enforce_cache_quota(
+        &engine.root,
+        frame_total_bytes,
+        &[staging_locator.clone(), format!(".web-scene/{key_digest}")],
+    )?;
 
     // Publish the staged sequence atomically under its content determinant.
     let target_locator = format!(".web-scene/{key_digest}/frames.rgba");

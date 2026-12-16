@@ -286,6 +286,139 @@ fn tracked_props(
     Ok(samples)
 }
 
+/// Per-canvas layout entry for one clip window: the approved anchor bbox of one canvas plus
+/// the deterministic clip-local tracking samples of that canvas' own run. Anchors are only
+/// accepted when they are approved, sourced subject evidence of a run bound to `canvas_id`
+/// and the project, and only those intersecting the clip window produce samples.
+fn canvas_tracking_props(
+    project: &Value,
+    run_id: &str,
+    canvas_id: &str,
+    clip_start: i64,
+    clip_duration: i64,
+    anchor_bbox: &Value,
+) -> Result<Value> {
+    let entry_without_tracking = || json!({ "target": anchor_bbox });
+    let clip_end = clip_start
+        .checked_add(clip_duration)
+        .ok_or_else(|| bad("clip window overflow", "/recipe/startMicros"))?;
+    let runs = project["perceptionRuns"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let Some(run) = runs.iter().find(|run| run["id"] == json!(run_id)) else {
+        return Ok(entry_without_tracking());
+    };
+    if run["projectId"] != project["id"] || run["canvasId"].as_str() != Some(canvas_id) {
+        return Ok(entry_without_tracking());
+    }
+    let mut samples = Vec::new();
+    let mut previous_end: Option<i64> = None;
+    let mut previous_micros: Option<i64> = None;
+    let anchors = project["semanticAnchors"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut ordered = anchors.to_vec();
+    ordered.sort_by_key(|anchor| {
+        (
+            micros(&anchor["startMicros"]).unwrap_or(i64::MAX),
+            micros(&anchor["endMicros"]).unwrap_or(i64::MAX),
+        )
+    });
+    for anchor in ordered {
+        if anchor["kind"] != "subject"
+            || anchor["review"]["status"] != "approved"
+            || !anchor["review"]["actor"]
+                .as_str()
+                .is_some_and(|actor| !actor.trim().is_empty())
+        {
+            continue;
+        }
+        // Only sourced anchors of this canvas' approved run may drive the layout.
+        if anchor["source"]["runId"].as_str() != Some(run_id)
+            || anchor["source"]["observationId"].as_str().is_none()
+        {
+            continue;
+        }
+        let (Ok(start), Ok(end)) = (micros(&anchor["startMicros"]), micros(&anchor["endMicros"]))
+        else {
+            continue;
+        };
+        if end <= start || end <= clip_start || start >= clip_end || !positive_rect(&anchor["bbox"])
+        {
+            continue;
+        }
+        let Some(confidence) = anchor["confidence"]
+            .as_f64()
+            .filter(|value| (0.0..=1.0).contains(value))
+        else {
+            continue;
+        };
+        let local = start.max(clip_start) - clip_start;
+        if local > clip_duration || previous_micros.is_some_and(|previous| previous >= local) {
+            continue;
+        }
+        let mut sample = json!({
+            "micros": local.to_string(),
+            "bbox": anchor["bbox"],
+            "confidence": confidence,
+        });
+        if previous_end.is_some_and(|previous| start > previous) {
+            sample["breakBefore"] = json!(true);
+        }
+        previous_micros = Some(local);
+        previous_end = Some(end);
+        samples.push(sample);
+    }
+    if samples.is_empty() {
+        return Ok(entry_without_tracking());
+    }
+    Ok(json!({
+        "target": anchor_bbox,
+        "tracking": {
+            "clipStartMicros": clip_start.to_string(),
+            "samples": samples,
+            "fallback": "static"
+        }
+    }))
+}
+
+/// `canvasLayout` JSON for one clip window: one entry per hybrid canvas, keyed by aspect ratio
+/// so the 16:9 and 9:16 variants never share a subject box or tracking sequence.
+fn canvas_layout(
+    project: &Value,
+    evidence: &[(String, Value)],
+    horizontal_id: &str,
+    vertical_id: &str,
+    clip_start: i64,
+    clip_duration: i64,
+) -> Result<Value> {
+    let mut layout = serde_json::Map::new();
+    for (canvas_id, anchor) in evidence {
+        let ratio = if canvas_id == horizontal_id {
+            "16:9"
+        } else if canvas_id == vertical_id {
+            "9:16"
+        } else {
+            continue;
+        };
+        let run_id = anchor["source"]["runId"].as_str().unwrap_or_default();
+        layout.insert(
+            ratio.to_owned(),
+            canvas_tracking_props(
+                project,
+                run_id,
+                canvas_id,
+                clip_start,
+                clip_duration,
+                &anchor["bbox"],
+            )?,
+        );
+    }
+    Ok(Value::Object(layout))
+}
+
 fn approved_evidence(
     project: &Value,
     anchor_id: &str,
@@ -681,6 +814,21 @@ fn hybrid_aroll(
         "depthLayer",
         json!("behind_subject"),
     );
+    // Per-canvas layout: the 16:9 and 9:16 canvases each carry their own anchor box and
+    // clip-local tracking samples for this clip window.
+    set_prop(
+        &mut title_props,
+        &title_shot["propsSchema"],
+        "canvasLayout",
+        canvas_layout(
+            project,
+            &evidence,
+            horizontal_id,
+            vertical_id,
+            start,
+            title_end - start,
+        )?,
+    );
     Validator::new(title_shot["propsSchema"].clone())?.validate(&title_props)?;
     let title_handoff = title_shot["defaultHandoff"].clone();
     Validator::new(title_shot["handoffSchema"].clone())?.validate(&title_handoff)?;
@@ -767,6 +915,19 @@ fn hybrid_aroll(
             "fallback":"static"
         });
     }
+    set_prop(
+        &mut callout_props,
+        &callout_shot["propsSchema"],
+        "canvasLayout",
+        canvas_layout(
+            project,
+            &evidence,
+            horizontal_id,
+            vertical_id,
+            title_end,
+            callout_duration,
+        )?,
+    );
     Validator::new(callout_shot["propsSchema"].clone())?.validate(&callout_props)?;
     let callout_handoff = callout_shot["defaultHandoff"].clone();
     Validator::new(callout_shot["handoffSchema"].clone())?.validate(&callout_handoff)?;
@@ -809,6 +970,19 @@ fn hybrid_aroll(
         &transition_shot["propsSchema"],
         "depthLayer",
         json!("above_subject"),
+    );
+    set_prop(
+        &mut transition_props,
+        &transition_shot["propsSchema"],
+        "canvasLayout",
+        canvas_layout(
+            project,
+            &evidence,
+            horizontal_id,
+            vertical_id,
+            callout_end,
+            end - callout_end,
+        )?,
     );
     Validator::new(transition_shot["propsSchema"].clone())?.validate(&transition_props)?;
     let transition_handoff = transition_shot["defaultHandoff"].clone();
@@ -926,6 +1100,19 @@ fn hybrid_aroll(
             &speaker_shot["propsSchema"],
             "depthLayer",
             json!("above_subject"),
+        );
+        set_prop(
+            &mut props,
+            &speaker_shot["propsSchema"],
+            "canvasLayout",
+            canvas_layout(
+                project,
+                &evidence,
+                horizontal_id,
+                vertical_id,
+                start,
+                duration,
+            )?,
         );
         Validator::new(speaker_shot["propsSchema"].clone())?.validate(&props)?;
         let handoff = speaker_shot["defaultHandoff"].clone();

@@ -114,10 +114,18 @@ export interface MgKeyInputs {
   /** `sha256:<64 hex>` of the baked MG source (`.rgba` or transparent provider video). */
   sourceHash: string;
   codec?: CodecProfile;
+  /**
+   * v1.3 structured clip overrides (`clip.overrides`), forwarded verbatim. Rust
+   * `MgKey::overrides` is `skip_serializing_if` empty, so an empty/absent array
+   * is omitted and every legacy key keeps its exact bytes.
+   */
+  overrides?: readonly unknown[];
+  /** v1.3 Web Scene identity (`path` + scene/context/overrides digests). */
+  webScene?: Record<string, unknown>;
 }
 
 /** The `MgKey` object `media.cache.ingest` expects (`deny_unknown_fields`). */
-export function mgKeyOf({ determinant, sourceHash, codec = 'ffv1' }: MgKeyInputs) {
+export function mgKeyOf({ determinant, sourceHash, codec = 'ffv1', overrides, webScene }: MgKeyInputs) {
   return {
     shotId: determinant.shotId,
     sourceHash,
@@ -129,6 +137,11 @@ export function mgKeyOf({ determinant, sourceHash, codec = 'ffv1' }: MgKeyInputs
     codec,
     fps: determinant.fps,
     durationMicros: determinant.durationMicros,
+    // Mirrors `MgKey` in crates/nle-media/src/mg.rs: `overrides` is omitted when
+    // empty and `webScene` when absent, so keys without v1.3 members are
+    // byte-identical to their pre-v1.3 form.
+    ...(overrides && overrides.length > 0 ? { overrides: [...overrides] } : {}),
+    ...(webScene !== undefined ? { webScene } : {}),
   };
 }
 

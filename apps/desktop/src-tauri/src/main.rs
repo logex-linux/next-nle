@@ -39,6 +39,7 @@ fn main() {
             commands::media_cache_ingest,
             commands::media_cache_ingest_v13,
             commands::motion_webscene_render,
+            commands::motion_template_bake,
             commands::motion_composite_compile,
             commands::perception_capabilities_get,
             commands::perception_runs_analyze,

@@ -37,6 +37,50 @@ const WEB_SCENE_TRACK = '99999999-9999-4999-8999-999999999902';
 const CANVAS_169 = '22222222-2222-4222-8222-222222222222';
 const CANVAS_916 = '22222222-2222-4222-8222-222222222223';
 
+/** A complete `motion.webscene.render` receipt: every v1.3 evidence member is present. */
+function fullRenderReceipt(): Record<string, unknown> {
+  const scene = { path: 'scenes/intro.html', sha256: `sha256:${'b'.repeat(64)}` };
+  const frameHashes = [`sha256:${'e'.repeat(64)}`];
+  return {
+    clipId: WEB_SCENE_CLIP,
+    canvasId: CANVAS_169,
+    revision: 5,
+    scene,
+    contextHash: `sha256:${'c'.repeat(64)}`,
+    overridesHash: `sha256:${'d'.repeat(64)}`,
+    admissionId: 'admission-1',
+    locator: '.motion/webscene/a.rgba',
+    sourceHash: `sha256:${'a'.repeat(64)}`,
+    frameCount: 1,
+    frameHashes,
+    key: {
+      shotId: 'web-scene',
+      sourceHash: `sha256:${'a'.repeat(64)}`,
+      props: { palette: 'ink' },
+      viewport: { id: CANVAS_169, aspectRatio: '16:9', width: 1920, height: 1080, safeArea: { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 } },
+      seed: 7,
+      handoffIn: {},
+      handoffOut: {},
+      codec: 'preferred',
+      fps: { numerator: 30000, denominator: 1001 },
+      webScene: { path: scene.path, sha256: scene.sha256, contextHash: `sha256:${'c'.repeat(64)}`, overridesHash: `sha256:${'d'.repeat(64)}` },
+    },
+    admission: {
+      status: 'pass',
+      algorithm: 'web-scene-admission-v1',
+      sampledTimesMicros: ['0'],
+      orderA: [0],
+      orderB: [0],
+      samples: [{ timeMicros: '0', frameIndex: 0, sha256A: frameHashes[0], sha256B: frameHashes[0], equal: true }],
+      forbiddenApis: [],
+      blockedRequests: [],
+      consoleErrors: [],
+      fontErrors: [],
+      textOverflows: [],
+    },
+  };
+}
+
 const SCENE_OVERRIDE: MgOverride = { target: 'scene', key: 'headline', property: 'text', value: 'Hello' };
 const TEMPLATE_OVERRIDE: MgOverride = { target: 'template', key: 'title', property: 'value', value: 'Hybrid' };
 
@@ -142,7 +186,7 @@ describe('Web Scene · SSR mounting', () => {
     assert.match(result.error ?? '', /WEB_SCENE_REQUIRES_NATIVE_ADMISSION/);
   });
 
-  it('Director QC and Native QC report blocked for a web-scene clip and never fabricate a pass', () => {
+  it('Director QC blocks a web-scene clip and Native QC renders the native lane instead of the template block', () => {
     const { project, clip } = webSceneProject();
     assert.throws(
       () => runDirectorAudit(project, clip, '16:9'),
@@ -153,9 +197,15 @@ describe('Web Scene · SSR mounting', () => {
     assert.match(director, /data-qc-status="blocked"/);
     assert.ok(director.includes('Web Scene 需原生准入与渲染证据（不能走模板 QC）'));
     assert.ok(!director.includes('通过'));
+    // Sprint 2B P1-05: the Web Scene clip is audited through the native pinned
+    // lane like every other MG clip (unbound/stale fails closed with a native
+    // error); it is never reported as a template-QC block.
     const native = renderToStaticMarkup(React.createElement(NativeQc, { project, clip }));
+    assert.match(native, /data-qc-mode="native"/);
     assert.match(native, /data-qc-status="blocked"/);
-    assert.ok(native.includes('Web Scene 需原生准入与渲染证据（不能走模板 QC）'));
+    assert.ok(native.includes('原生质检'));
+    assert.ok(!native.includes('Web Scene 需原生准入与渲染证据（不能走模板 QC）'));
+    assert.ok(!native.includes('通过'));
   });
 });
 
@@ -256,17 +306,7 @@ function nativeBridgeStub(overrides: { render?: unknown; compile?: unknown; fail
       case 'dispatch_v13':
         return { commandResult: { event: { commandId: 'x', revision: 5, commandType: 'timeline.update_clip' }, revision: 5 }, revisionEventEmitted: true };
       case 'motion_webscene_render':
-        return overrides.render ?? {
-          clipId: WEB_SCENE_CLIP,
-          canvasId: CANVAS_169,
-          revision: 5,
-          admissionId: 'admission-1',
-          locator: '.motion/webscene/a.rgba',
-          sourceHash: `sha256:${'a'.repeat(64)}`,
-          key: { shotId: 'web-scene' },
-          frameHashes: [`sha256:${'b'.repeat(64)}`],
-          admission: { status: 'pass' },
-        };
+        return overrides.render ?? fullRenderReceipt();
       case 'media_cache_ingest_v13':
         return { clipId: WEB_SCENE_CLIP, cached: true };
       case 'motion_composite_compile':
@@ -317,7 +357,7 @@ describe('v1.3 bridge surface', () => {
     assert.deepEqual(receipt, { clipId: WEB_SCENE_CLIP, cached: true });
     const ingestCall = calls.find((c) => c.command === 'media_cache_ingest_v13');
     assert.deepEqual(ingestCall!.args, {
-      input: { clipId: WEB_SCENE_CLIP, key: { shotId: 'web-scene' }, locator: '.motion/webscene/a.rgba', expectedRevision: 5, admissionId: 'admission-1' },
+      input: { clipId: WEB_SCENE_CLIP, key: rendered.key, locator: '.motion/webscene/a.rgba', expectedRevision: 5, admissionId: 'admission-1' },
       expectedSessionId: 'session-1',
     });
 
@@ -346,6 +386,7 @@ describe('v1.3 bridge surface', () => {
     await assert.rejects(() => mock.motionWebsceneRender(), (e: { code: string }) => e.code === 'UNSUPPORTED');
     await assert.rejects(() => mock.mediaCacheIngestV13(), (e: { code: string }) => e.code === 'UNSUPPORTED');
     await assert.rejects(() => mock.motionCompositeCompile(), (e: { code: string }) => e.code === 'UNSUPPORTED');
+    await assert.rejects(() => mock.motionTemplateBake({ clipId: 'clip', canvasId: CANVAS_169, expectedRevision: 1, svgFrames: ['<svg/>'] }), (e: { code: string }) => e.code === 'UNSUPPORTED');
     const applied = await mock.dispatchV13({
       commandId: 'aaaaaaaa-0000-4000-8000-000000000011',
       expectedRevision: project.revision,
@@ -366,7 +407,7 @@ describe('v1.3 bridge surface', () => {
     assert.equal(rendered.clipId, WEB_SCENE_CLIP);
     assert.equal(rendered.canvasId, CANVAS_169);
     const ingest = await bridge.mediaCacheIngestV13({ clipId: WEB_SCENE_CLIP, key: rendered.key, locator: rendered.locator, expectedRevision: revision, admissionId: rendered.admissionId });
-    assert.equal((ingest as { cached?: boolean }).cached, true);
+    assert.equal((ingest as { frameCount?: number }).frameCount, rendered.frameCount, 'the native lane answers with a complete MgCache receipt');
 
     const compiled = await bridge.motionCompositeCompile({ commandId: 'aaaaaaaa-0000-4000-8000-000000000012', expectedRevision: revision, recipe: { type: 'hybrid_aroll_package' } });
     assert.equal(compiled.commandId, 'aaaaaaaa-0000-4000-8000-000000000012');

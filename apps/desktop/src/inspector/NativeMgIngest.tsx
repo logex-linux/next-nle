@@ -43,7 +43,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /** Shape check only: the native side remains the authority on every determinant. */
-function checkKey(v: unknown): string | null {
+export function checkKey(v: unknown): string | null {
   if (!isRecord(v)) return 'key 必须是 JSON 对象';
   if (typeof v.shotId !== 'string' || !v.shotId) return 'key.shotId 缺失';
   if (typeof v.sourceHash !== 'string' || !v.sourceHash) return 'key.sourceHash 缺失（来自 provider manifest）';
@@ -53,7 +53,47 @@ function checkKey(v: unknown): string | null {
     if (!isRecord(v[k])) return `key.${k} 必须是对象`;
   }
   if (v.durationMicros !== undefined && typeof v.durationMicros !== 'string') return 'key.durationMicros 必须是十进制微秒字符串';
+  // v1.3 members: optional, but when present they must already be the shape
+  // Rust `MgKey` accepts (`deny_unknown_fields`, `overrides <= 64`).
+  if (v.overrides !== undefined) {
+    if (!Array.isArray(v.overrides)) return 'key.overrides 必须是数组';
+    if (v.overrides.length > 64) return 'key.overrides 最多 64 条';
+    if (!v.overrides.every(isRecord)) return 'key.overrides 的每一项必须是对象';
+  }
+  if (v.webScene !== undefined) {
+    if (!isRecord(v.webScene)) return 'key.webScene 必须是对象';
+    if (typeof v.webScene.path !== 'string' || !v.webScene.path) return 'key.webScene.path 缺失';
+    for (const field of ['sha256', 'contextHash', 'overridesHash'] as const) {
+      if (typeof v.webScene[field] !== 'string' || !v.webScene[field]) return `key.webScene.${field} 缺失（来自 motion.webscene.render 回执）`;
+    }
+  }
   return null;
+}
+
+/**
+ * The `MgKey` prefilled from the manifest (clip + canvas + timebase) for the
+ * native cache ingest. `props` stays the clip's raw props and the template
+ * overrides travel in their own `overrides` field — the effective (merged)
+ * props belong to the provider render, never to the key identity, because the
+ * backend compares `key` field by field against the clip.
+ */
+export function mgKeyPrefill(project: Project, clip: MgClip, canvas: Project['canvases'][number]): MediaCacheKey {
+  const fps = project.timebase.fps;
+  const handoff = clip.handoff ?? {};
+  const overrides = clip.overrides;
+  return {
+    shotId: clip.shotId,
+    sourceHash: '',
+    props: { ...clip.props },
+    viewport: { ...canvas },
+    seed: clip.seed,
+    handoffIn: (handoff.handoffIn ?? {}) as Record<string, unknown>,
+    handoffOut: (handoff.handoffOut ?? {}) as Record<string, unknown>,
+    codec: 'preferred',
+    fps: { numerator: fps.numerator, denominator: fps.denominator },
+    durationMicros: String(clip.durationMicros),
+    ...(overrides && overrides.length > 0 ? { overrides: overrides.map((o) => ({ ...o })) } : {}),
+  };
 }
 
 function errorText(e: unknown): string {
@@ -75,24 +115,10 @@ export function NativeMgIngest({ project, clip }: { project: Project; clip: MgCl
   const [message, setMessage] = useState('');
 
   const canvas = useMemo(() => canvasFor(project, aspect), [project, aspect]);
-  const handoff = clip.handoff;
 
   // Prepopulate from the manifest when the clip identity changes; edits are never overwritten.
   useEffect(() => {
-    const fps = project.timebase.fps;
-    const key: MediaCacheKey = {
-      shotId: clip.shotId,
-      sourceHash: '',
-      props: { ...clip.props },
-      viewport: { ...canvas },
-      seed: clip.seed,
-      handoffIn: (handoff.handoffIn ?? {}) as Record<string, unknown>,
-      handoffOut: (handoff.handoffOut ?? {}) as Record<string, unknown>,
-      codec: 'preferred',
-      fps: { numerator: fps.numerator, denominator: fps.denominator },
-      durationMicros: String(clip.durationMicros),
-    };
-    setKeyText(JSON.stringify(key, null, 2));
+    setKeyText(JSON.stringify(mgKeyPrefill(project, clip, canvas), null, 2));
     setLocator('');
     setVideo(false);
     setPhase('idle');

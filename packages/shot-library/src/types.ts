@@ -1,5 +1,5 @@
 import type { ShotDefinition } from '@next-nle/contracts';
-import type { Orientation, SchemaNode, ShotModule } from '@next-nle/motion-engine';
+import type { Orientation, SchemaNode, ShotModule, TrackingSample } from '@next-nle/motion-engine';
 
 export type ObjectSchema = SchemaNode & { type: 'object'; properties: Record<string, SchemaNode> };
 
@@ -110,6 +110,53 @@ export const TRACKING_SCHEMA: SchemaNode = {
       },
     },
     fallback: { enum: ['static', 'hold'] },
+  },
+};
+
+/** Clip-local tracking payload for one canvas (same shape as the shared tracking prop). */
+export interface CanvasTracking {
+  clipStartMicros: string;
+  samples: TrackingSample[];
+  fallback?: 'static' | 'hold';
+}
+
+/** One orientation's derived layout override: the subject box and/or its tracking samples. */
+export interface CanvasLayoutEntry {
+  target?: { x: number; y: number; width: number; height: number };
+  tracking?: CanvasTracking;
+}
+
+/** Layout overrides keyed by canvas aspect ratio. Absent keeps the legacy single layout. */
+export type PerCanvasLayout = Partial<Record<Orientation, CanvasLayoutEntry>>;
+
+/**
+ * One CanvasLayoutEntry: optional subject box and/or tracking samples. Declared without a
+ * `default` so a shot that receives no per-canvas layout keeps its own props byte for byte.
+ */
+export const CANVAS_LAYOUT_ENTRY_SCHEMA: SchemaNode = {
+  type: 'object',
+  title: 'Per-canvas layout entry (derived, read-only)',
+  additionalProperties: false,
+  properties: {
+    target: { ...RECT_SCHEMA, title: 'Subject box for this canvas (normalized)' },
+    tracking: { ...TRACKING_SCHEMA },
+  },
+};
+
+/**
+ * Optional per-canvas layout map (M4 Sprint 2B). 16:9 and 9:16 (and 1:1) carry their own
+ * derived subject box / tracking samples so the two canvases never share one layout.
+ * Deliberately declared without a `default`: absent keys stay absent after `applyDefaults`.
+ */
+export const PER_CANVAS_LAYOUT_SCHEMA: SchemaNode = {
+  type: 'object',
+  title: 'Per-canvas layout (derived, read-only)',
+  description: 'Layout overrides keyed by canvas aspect ratio; templates prefer this over the flat target/tracking props',
+  additionalProperties: false,
+  properties: {
+    '16:9': CANVAS_LAYOUT_ENTRY_SCHEMA,
+    '9:16': CANVAS_LAYOUT_ENTRY_SCHEMA,
+    '1:1': CANVAS_LAYOUT_ENTRY_SCHEMA,
   },
 };
 

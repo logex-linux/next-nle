@@ -31,7 +31,7 @@ import {
   type TrackingSample,
 } from '@next-nle/motion-engine';
 import { caps, kineticText, revealLines, shadowDef, typeRamp } from '../design/kit';
-import { ALL_ORIENTATIONS, DEFAULT_HANDOFF, DEPTH_LAYER_SCHEMA, PLATE_COLORS_SCHEMA, RECT_SCHEMA, STANDARD_QUALITY, TRACKING_SCHEMA, type LibraryShot } from '../types';
+import { ALL_ORIENTATIONS, DEFAULT_HANDOFF, DEPTH_LAYER_SCHEMA, PER_CANVAS_LAYOUT_SCHEMA, PLATE_COLORS_SCHEMA, RECT_SCHEMA, STANDARD_QUALITY, TRACKING_SCHEMA, type LibraryShot, type PerCanvasLayout } from '../types';
 
 export interface SpeakerTracking {
   clipStartMicros: string;
@@ -51,6 +51,8 @@ export interface SpeakerLowerThirdProps {
   palette: string;
   depthLayer?: 'above_subject' | 'behind_subject';
   tracking?: SpeakerTracking;
+  /** Per-canvas layout (M4 Sprint 2B); prefers this over `subject`/`tracking` for the active canvas. */
+  canvasLayout?: PerCanvasLayout;
 }
 
 const STRAP_BG = '#0D1016';
@@ -117,9 +119,14 @@ function render(ctx: ShotContext<SpeakerLowerThirdProps>) {
   const capsuleH = R.label * 2.1;
   const gap = 14 * u;
   const total = capsuleH + gap + strapH;
+  // Per-canvas layout first: the active canvas' own subject box and tracking replace the flat
+  // props, so the two canvases may place the strap and pick a side independently.
+  const canvasLayout = p.canvasLayout?.[ctx.orientation];
+  const layoutTracking = canvasLayout?.tracking ?? p.tracking;
+  const baseSubject = canvasLayout?.target ?? p.subject;
   let right = p.side === 'right';
-  if (p.tracking) {
-    const resolved = resolveTracking(p.tracking, localMicros(ctx), p.subject);
+  if (layoutTracking) {
+    const resolved = resolveTracking(layoutTracking, localMicros(ctx), baseSubject);
     if (resolved.source !== 'static') {
       const centerX = resolved.bbox.x + resolved.bbox.width / 2;
       right = centerX < 0.5;
@@ -168,7 +175,7 @@ function render(ctx: ShotContext<SpeakerLowerThirdProps>) {
   const nameY = strap.y + padY;
   nodes.push(...kineticText({ block: nameBlock, x: nameX, y: nameY, fill: INK, backdrop, id: 'name', frame: ctx.frame, fps: ctx.fps, start: ctx.at(0.2), stagger: 1, config: { mass: 1, stiffness: 230, damping: 22 }, settleFrame: ctx.settleFrame }).nodes);
   if (roleBlock) nodes.push(...revealLines({ block: roleBlock, x: nameX, y: nameY + nameBlock.height + 4 * u, fill: MUTED, backdrop, id: 'role', progress: () => ctx.beat(0.32, 0.52), container: strap }).nodes);
-  const subject: Rect = { x: p.subject.x * ctx.width, y: p.subject.y * ctx.height, width: p.subject.width * ctx.width, height: p.subject.height * ctx.height };
+  const subject: Rect = { x: baseSubject.x * ctx.width, y: baseSubject.y * ctx.height, width: baseSubject.width * ctx.width, height: baseSubject.height * ctx.height };
   nodes.push(rectNode(subject, { fill: 'none', qc: { id: 'subject', role: 'subject', critical: false, box: subject } }));
 
   const barX = right ? strap.x + strap.width - padX + 16 * u - barW : strap.x + 16 * u;
@@ -222,6 +229,7 @@ export const speakerLowerThird: LibraryShot<SpeakerLowerThirdProps> = {
         subject: { ...RECT_SCHEMA, title: 'Subject box (normalized)', default: { x: 0.42, y: 0.1, width: 0.3, height: 0.62 } },
         depthLayer: DEPTH_LAYER_SCHEMA,
         tracking: TRACKING_SCHEMA,
+        canvasLayout: PER_CANVAS_LAYOUT_SCHEMA,
         plateColors: { ...PLATE_COLORS_SCHEMA, default: [] },
         palette: { ...PALETTE_SCHEMA, default: 'ink' },
       },

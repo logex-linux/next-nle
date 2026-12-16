@@ -34,7 +34,7 @@ import {
   type TrackingSample,
 } from '@next-nle/motion-engine';
 import { revealLines, shadowDef, typeRamp, eyebrow } from '../design/kit';
-import { ADAPTIVE_SCHEMA, ALL_ORIENTATIONS, DEFAULT_HANDOFF, DEPTH_LAYER_SCHEMA, PLATE_COLORS_SCHEMA, RECT_SCHEMA, STANDARD_QUALITY, TRACKING_SCHEMA, type LibraryShot } from '../types';
+import { ADAPTIVE_SCHEMA, ALL_ORIENTATIONS, DEFAULT_HANDOFF, DEPTH_LAYER_SCHEMA, PER_CANVAS_LAYOUT_SCHEMA, PLATE_COLORS_SCHEMA, RECT_SCHEMA, STANDARD_QUALITY, TRACKING_SCHEMA, type LibraryShot, type PerCanvasLayout } from '../types';
 
 type Placement = 'auto' | 'left' | 'right' | 'top' | 'bottom';
 
@@ -64,6 +64,8 @@ export interface ArollSmartCalloutProps {
   adaptive?: AdaptiveCalloutProps;
   depthLayer?: 'above_subject' | 'behind_subject';
   tracking?: CalloutTracking;
+  /** Per-canvas layout (M4 Sprint 2B); prefers this over `target`/`tracking` for the active canvas. */
+  canvasLayout?: PerCanvasLayout;
 }
 
 const CARD_BG = '#0E1117';
@@ -199,10 +201,14 @@ function render(ctx: ShotContext<ArollSmartCalloutProps>) {
   const accent = ensureContrast(accentRaw, avgPlate, 3);
   const behind = p.depthLayer === 'behind_subject';
   const cardBg = behind ? CARD_BG_BEHIND : CARD_BG;
-  const baseTarget = p.target;
+  // Per-canvas layout first: the active canvas' own subject box and tracking win over the
+  // flat props, so 16:9 and 9:16 variants never share one layout. Absent keeps legacy bytes.
+  const canvasLayout = p.canvasLayout?.[ctx.orientation];
+  const layoutTracking = canvasLayout?.tracking ?? p.tracking;
+  const baseTarget = canvasLayout?.target ?? p.target;
   let targetBox: Rect = baseTarget;
-  if (p.tracking) {
-    const resolved = resolveTracking(p.tracking, localMicros(ctx), baseTarget);
+  if (layoutTracking) {
+    const resolved = resolveTracking(layoutTracking, localMicros(ctx), baseTarget);
     if (resolved.source !== 'static') targetBox = resolved.bbox;
   }
   const target: Rect = { x: targetBox.x * ctx.width, y: targetBox.y * ctx.height, width: targetBox.width * ctx.width, height: targetBox.height * ctx.height };
@@ -351,6 +357,7 @@ export const arollSmartCallout: LibraryShot<ArollSmartCalloutProps> = {
         adaptive: { ...ADAPTIVE_SCHEMA },
         depthLayer: DEPTH_LAYER_SCHEMA,
         tracking: TRACKING_SCHEMA,
+        canvasLayout: PER_CANVAS_LAYOUT_SCHEMA,
         shape: { type: 'string', enum: ['spotlight', 'ring', 'bracket'], default: 'spotlight', title: 'Shape' },
         plateColors: { ...PLATE_COLORS_SCHEMA, default: [] },
         placement: { type: 'string', enum: ['auto', 'left', 'right', 'top', 'bottom'], default: 'auto', title: 'Placement' },

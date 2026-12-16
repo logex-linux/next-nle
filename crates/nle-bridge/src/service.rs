@@ -10,7 +10,7 @@ use nle_core::{
 };
 use nle_media::{MediaConfig, ProjectRoot, RenderEngine, RenderSnapshot, INGEST_MAX_BYTES};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -43,8 +43,9 @@ pub struct Service {
     activation: Mutex<Option<String>>,
     /// Bounded process-local admitted-run receipts.
     admissions: Mutex<Admissions>,
-    /// One-time Web Scene render admissions bound to this service instance.
-    web_scene_admissions: Mutex<BTreeMap<String, Value>>,
+    /// One-time Web Scene render admissions bound to this service instance, bounded to
+    /// `WEB_SCENE_ADMISSION_LIMIT` entries in deterministic insertion order.
+    web_scene_admissions: Mutex<WebSceneAdmissions>,
     /// Monotonic per-service sequence that keeps every admission token unique.
     web_scene_seq: AtomicU64,
 }
@@ -78,6 +79,44 @@ fn inline_perception_truth(project: &Value) -> Option<&'static str> {
         return Some("cueToSfx");
     }
     None
+}
+
+/// Bounded one-time Web Scene render admissions.
+///
+/// A Web Scene render admission is a server-side memory receipt consumed by exactly one
+/// `media.cache.ingest`. The store keeps at most `WEB_SCENE_ADMISSION_LIMIT` pending
+/// receipts: the oldest one is evicted first, so a long-lived session can never accumulate
+/// unbounded render admissions and eviction order stays deterministic (no clock, no random
+/// source).
+const WEB_SCENE_ADMISSION_LIMIT: usize = 32;
+
+struct WebSceneAdmissions {
+    entries: VecDeque<(String, Value)>,
+}
+
+impl WebSceneAdmissions {
+    fn new() -> Self {
+        Self {
+            entries: VecDeque::new(),
+        }
+    }
+    fn insert(&mut self, admission_id: String, record: Value) {
+        if let Some(index) = self.entries.iter().position(|(id, _)| *id == admission_id) {
+            self.entries.remove(index);
+        }
+        while self.entries.len() >= WEB_SCENE_ADMISSION_LIMIT {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((admission_id, record));
+    }
+    /// Claim one admission atomically; an evicted or already consumed token is unknown.
+    fn take(&mut self, admission_id: &str) -> Option<Value> {
+        let index = self.entries.iter().position(|(id, _)| id == admission_id)?;
+        self.entries.remove(index).map(|(_, record)| record)
+    }
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
 }
 
 pub fn read_json(root: &ProjectRoot, locator: &str) -> nle_core::Result<Value> {
@@ -128,18 +167,54 @@ fn matrix_scope(selection: &Value) -> String {
     format!("matrix:{}", &digest["sha256:".len()..])
 }
 
-/// Whether a project carries any v1.3-only MgClip member.
-fn has_v13_mg_clip(project: &Value) -> bool {
-    project["tracks"].as_array().is_some_and(|tracks| {
-        tracks.iter().any(|track| {
-            track["clips"].as_array().is_some_and(|clips| {
-                clips.iter().any(|clip| {
-                    clip["type"] == "mg"
-                        && (clip.get("webScene").is_some() || clip.get("overrides").is_some())
-                })
-            })
-        })
-    })
+/// A JSON Pointer segment list, ignoring the leading and empty separators.
+fn pointer_segments(path: &str) -> Vec<&str> {
+    path.split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect()
+}
+
+/// The first v1.3-only member of a project document, with its JSON pointer.
+///
+/// v1.3 is an additive surface: a document that declares `schemaVersion: "1.3.0"`, carries
+/// a v1.3-only MgClip member (`webScene`/`overrides`) or a v1.3 `evidenceDomain` run must
+/// never be opened or read through an older catalog (no silent downgrade).
+fn v13_document_member(project: &Value) -> Option<(&'static str, &'static str)> {
+    if project.get("schemaVersion").and_then(Value::as_str) == Some("1.3.0") {
+        return Some(("schemaVersion", "/project/schemaVersion"));
+    }
+    let clips = project["tracks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|track| {
+            track["clips"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|clip| clip["type"] == "mg")
+        });
+    for clip in clips {
+        if clip.get("webScene").is_some() {
+            return Some(("webScene", "/project/tracks"));
+        }
+        if clip.get("overrides").is_some() {
+            return Some(("overrides", "/project/tracks"));
+        }
+    }
+    let domain_run = project["perceptionRuns"]
+        .as_array()
+        .is_some_and(|runs| runs.iter().any(|run| run.get("evidenceDomain").is_some()));
+    if domain_run {
+        return Some(("evidenceDomain", "/project/perceptionRuns"));
+    }
+    None
+}
+
+/// Whether a JSON Patch path addresses the legacy variant-override collection itself
+/// (`/variants/<index>/overrides...`) rather than a clip's v1.3 `overrides` member.
+fn is_variant_override_path(segments: &[&str]) -> bool {
+    segments.first() == Some(&"variants") && segments.get(2) == Some(&"overrides")
 }
 
 /// The first v1.3-only field or clip member in a command body, if any.
@@ -156,10 +231,25 @@ fn first_v13_command(value: &Value) -> Option<&'static str> {
             }
             if map.contains_key("op") {
                 if let Some(path) = map.get("path").and_then(Value::as_str) {
-                    if path.contains("/webScene") {
+                    let segments = pointer_segments(path);
+                    // There is no legacy field named `webScene`, so any path writing it is
+                    // a v1.3 clip member even when it is reached through a variant override.
+                    if segments.contains(&"webScene") {
                         return Some("webScene");
                     }
-                    if path.contains("/overrides") && !path.contains("/variants/") {
+                    // `/variants/<index>/overrides...` is the legacy variant-override
+                    // collection and stays available; every other `/overrides` path writes
+                    // a v1.3 MgClip member.
+                    if segments.contains(&"overrides") && !is_variant_override_path(&segments) {
+                        return Some("overrides");
+                    }
+                }
+                if let Some(from) = map.get("from").and_then(Value::as_str) {
+                    let segments = pointer_segments(from);
+                    if segments.contains(&"webScene") {
+                        return Some("webScene");
+                    }
+                    if segments.contains(&"overrides") && !is_variant_override_path(&segments) {
                         return Some("overrides");
                     }
                 }
@@ -292,7 +382,7 @@ impl Service {
             instance,
             activation: Mutex::new(None),
             admissions: Mutex::new(Admissions::new()),
-            web_scene_admissions: Mutex::new(BTreeMap::new()),
+            web_scene_admissions: Mutex::new(WebSceneAdmissions::new()),
             web_scene_seq: AtomicU64::new(0),
         }
     }
@@ -604,12 +694,14 @@ impl Service {
                     }
                     inline
                 };
-                if !surface.v13() && has_v13_mg_clip(&p) {
-                    return Err(EditError::new(
-                        "UNSUPPORTED",
-                        "project carries v1.3-only MgClip members",
-                        "/project/tracks",
-                    ));
+                if !surface.v13() {
+                    if let Some((member, path)) = v13_document_member(&p) {
+                        return Err(EditError::new(
+                            "UNSUPPORTED",
+                            format!("project carries the v1.3-only member {member}"),
+                            path,
+                        ));
+                    }
                 }
                 let editor = Editor::new(p)?;
                 let mut state = self.editor.write().unwrap();
@@ -628,12 +720,14 @@ impl Service {
             }
             "core.project.get" => {
                 let project = self.project_snapshot(None)?;
-                if !surface.v13() && has_v13_mg_clip(project.as_ref()) {
-                    return Err(EditError::new(
-                        "UNSUPPORTED",
-                        "project carries v1.3-only MgClip members",
-                        "/project/tracks",
-                    ));
+                if !surface.v13() {
+                    if let Some((member, path)) = v13_document_member(project.as_ref()) {
+                        return Err(EditError::new(
+                            "UNSUPPORTED",
+                            format!("project carries the v1.3-only member {member}"),
+                            path,
+                        ));
+                    }
                 }
                 Ok(json!({"project":project.as_ref()}))
             }
@@ -664,6 +758,12 @@ impl Service {
                 let p =
                     self.revision_snapshot(params["expectedRevision"].as_u64().unwrap(), None)?;
                 let command = crate::composite::compile(p.as_ref(), &params, surface.version)?;
+                // The compiled plan is only released after every approved anchor's recorded
+                // run is re-verified against the live plate; a stale run never yields a
+                // command.
+                if params["recipe"]["type"] == "hybrid_aroll_package" {
+                    self.verify_hybrid_anchor_fingerprints(&p, &params["recipe"])?;
+                }
                 Ok(json!({"command":command,"revision":p["revision"],"executed":false}))
             }
             "media.probe" => {
@@ -839,7 +939,17 @@ impl Service {
                 Ok(json!({"anchors":self.project_snapshot(None)?["semanticAnchors"]}))
             }
             "perception.variants.evaluate" => {
-                Ok(json!({"project":self.project_snapshot(params["variantId"].as_str())?.as_ref()}))
+                let project = self.project_snapshot(params["variantId"].as_str())?;
+                if !surface.v13() {
+                    if let Some((member, path)) = v13_document_member(project.as_ref()) {
+                        return Err(EditError::new(
+                            "UNSUPPORTED",
+                            format!("project carries the v1.3-only member {member}"),
+                            path,
+                        ));
+                    }
+                }
+                Ok(json!({"project":project.as_ref()}))
             }
             "perception.capabilities.get" => {
                 let capabilities = nle_media::perception::perception_capabilities();
@@ -1112,9 +1222,14 @@ impl Service {
         let engine = self
             .engine()
             .map_err(|e| EditError::new(&e.code, e.message, "/media"))?;
-        let snapshot = engine
-            .snapshot_variant(project, Some(&receipt.canvas_id), selector.as_deref())
-            .map_err(|e| EditError::new(&e.code, e.message, "/runHandle"))?;
+        // A plate-domain run is admitted against the plate snapshot identity, so recording
+        // it never depends on MG bindings either; every other run keeps the picture pin.
+        let snapshot = if receipt.run["evidenceDomain"].as_str() == Some("plate") {
+            engine.plate_snapshot_for(project, Some(&receipt.canvas_id), selector.as_deref())
+        } else {
+            engine.snapshot_variant(project, Some(&receipt.canvas_id), selector.as_deref())
+        }
+        .map_err(|e| EditError::new(&e.code, e.message, "/runHandle"))?;
         if snapshot.determinant != receipt.snapshot {
             return Err(EditError::new(
                 "RUN_STALE_SOURCE",
@@ -1201,9 +1316,15 @@ impl Service {
         let (project, selector) =
             self.selection_snapshot(&selection, &params["selection"], expected)?;
         let engine = self.engine().map_err(media_error)?;
-        let snapshot = engine
-            .snapshot_variant(project, canvas_id, selector.as_deref())
-            .map_err(media_error)?;
+        // Plate-domain evidence is measured, fingerprinted and admitted on the non-MG
+        // live-action plate snapshot only, so stale or missing MG bindings can neither
+        // block nor pollute it. Picture-domain analysis keeps the full picture snapshot.
+        let snapshot = if evidence_domain == Some(PerceptionEvidenceDomain::Plate) {
+            engine.plate_snapshot_for(project, canvas_id, selector.as_deref())
+        } else {
+            engine.snapshot_variant(project, canvas_id, selector.as_deref())
+        }
+        .map_err(media_error)?;
         let analysis = match &window_times {
             Some(times) => engine
                 .analyze_perception_window_in_domain(
@@ -1783,6 +1904,99 @@ impl Service {
         }
     }
 
+    /// Re-verify every approved anchor of a `hybrid_aroll_package` against the live plate.
+    ///
+    /// `composite::compile` checks the anchor/run/domain structure, but an approved subject
+    /// is only evidence while its recorded run still measures the plate it claims to have
+    /// measured. Each anchor's plate-domain run fingerprint is recomputed here from the
+    /// non-MG plate snapshot (never from MG layers or MG bindings), so a tampered run, a
+    /// changed plate asset/transform/canvas/variant or an unrenderable plate fails closed
+    /// (`ANCHOR_NOT_APPROVED`) and no command is returned.
+    fn verify_hybrid_anchor_fingerprints(
+        &self,
+        project: &nle_core::Snapshot,
+        recipe: &Value,
+    ) -> nle_core::Result<()> {
+        let entries = recipe["approvedAnchors"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let stale = |cause: Option<&str>| {
+            let mut error = EditError::new(
+                "ANCHOR_NOT_APPROVED",
+                "approved anchor run fingerprint is stale against the current plate",
+                "/recipe/approvedAnchors",
+            );
+            if let Some(cause) = cause {
+                error.data["cause"] = json!(cause);
+            }
+            error
+        };
+        let engine = self
+            .engine()
+            .map_err(|e| EditError::new(&e.code, e.message, "/media"))?;
+        // One plate snapshot per canvas: MG tracks, MG clips and every MG binding are
+        // stripped before the snapshot is derived, so stale MG bindings cannot fail here.
+        let mut plates: BTreeMap<String, RenderSnapshot> = BTreeMap::new();
+        for entry in entries {
+            let (Some(canvas_id), Some(anchor_id)) =
+                (entry["canvasId"].as_str(), entry["anchorId"].as_str())
+            else {
+                // Missing members are reported by the composite compiler with its own code.
+                continue;
+            };
+            let canvas_known = project["canvases"]
+                .as_array()
+                .is_some_and(|canvases| canvases.iter().any(|canvas| canvas["id"] == canvas_id));
+            if !canvas_known {
+                continue;
+            }
+            let Some(anchor) = project["semanticAnchors"]
+                .as_array()
+                .and_then(|anchors| anchors.iter().find(|anchor| anchor["id"] == anchor_id))
+            else {
+                continue;
+            };
+            let run_id = anchor["source"]["runId"].as_str().unwrap_or_default();
+            let Some(run) = project["perceptionRuns"]
+                .as_array()
+                .and_then(|runs| runs.iter().find(|run| run["id"] == run_id))
+            else {
+                continue;
+            };
+            // Only plate-domain runs measured on this project and canvas under the base
+            // selection carry a plate fingerprint; anything else is rejected by the
+            // composite compiler (`ANCHOR_EVIDENCE_NOT_PLATE` / `ANCHOR_NOT_APPROVED`).
+            if run["evidenceDomain"].as_str() != Some("plate")
+                || run["projectId"] != project["id"]
+                || run["canvasId"].as_str() != Some(canvas_id)
+                || run["selection"]["kind"] != "base"
+            {
+                continue;
+            }
+            if !plates.contains_key(canvas_id) {
+                let plate = engine
+                    .plate_snapshot_for(project.clone(), Some(canvas_id), None)
+                    .map_err(|e| stale(Some(&e.message)))?;
+                plates.insert(canvas_id.to_owned(), plate);
+            }
+            let plate = plates
+                .get(canvas_id)
+                .ok_or_else(|| stale(Some("plate snapshot missing")))?;
+            let expected = nle_media::perception::recorded_run_plate_input_fingerprint_with_engine(
+                &engine, plate, run,
+            )
+            .map_err(|e| stale(Some(&e.message)))?;
+            if run["inputFingerprint"].as_str() != Some(expected.as_str()) {
+                return Err(stale(None));
+            }
+        }
+        Ok(())
+    }
+
     /// Validate and consume one Web Scene render admission, then bake and bind its cache.
     fn ingest_web_scene(
         &self,
@@ -1803,7 +2017,7 @@ impl Service {
             .web_scene_admissions
             .lock()
             .unwrap()
-            .remove(admission_id)
+            .take(admission_id)
             .ok_or_else(|| stale("Web Scene admission is unknown or already consumed"))?;
         let clip_id = params["clipId"].as_str().unwrap();
         let expected = params["expectedRevision"].as_u64().unwrap();
@@ -2235,5 +2449,127 @@ mod json_number_tests {
             &receipt,
             &json!({"observation": {"bbox": {"x": 0.0, "y": 1.0, "width": 2.5}}})
         ));
+    }
+}
+
+#[cfg(test)]
+mod old_surface_gate_tests {
+    use super::{
+        first_v13_command, v13_document_member, WebSceneAdmissions, WEB_SCENE_ADMISSION_LIMIT,
+    };
+    use serde_json::{json, Value};
+
+    #[test]
+    fn variant_override_patches_stay_available_on_the_old_surface() {
+        // `/variants/<index>/overrides...` is the legacy variant-override collection.
+        for path in [
+            "/variants/0/overrides",
+            "/variants/0/overrides/3/value",
+            "/variants/-/overrides",
+        ] {
+            let patch = json!({"op":"replace","path":path,"value":[]});
+            assert_eq!(first_v13_command(&patch), None, "{path}");
+        }
+        let upsert = json!({
+            "type":"variants.upsert",
+            "variant":{"id":"aaaaaaaa-0000-4000-8000-000000000001","name":"Variant",
+                "baseRevision":1,"enabled":true,
+                "overrides":[{"op":"replace","path":"/canvases/0/safeArea/bottom","value":0.2}]}
+        });
+        assert_eq!(first_v13_command(&upsert), None);
+    }
+
+    #[test]
+    fn clip_members_and_nested_transactions_are_rejected_on_the_old_surface() {
+        let clip_patch = json!({
+            "type":"timeline.update_clip","clipId":"55555555-5555-4555-8555-555555555551",
+            "patch":{"op":"add","path":"/overrides","value":[]}
+        });
+        assert_eq!(first_v13_command(&clip_patch), Some("overrides"));
+        let scene_patch = json!({
+            "type":"project.patch",
+            "patch":{"operations":[{"op":"add","path":"/tracks/0/clips/0/webScene/path","value":"a.html"}]}
+        });
+        assert_eq!(first_v13_command(&scene_patch), Some("webScene"));
+        let copy = json!({
+            "type":"project.patch",
+            "patch":{"operations":[{"op":"copy","from":"/tracks/0/clips/0/overrides","path":"/name"}]}
+        });
+        assert_eq!(first_v13_command(&copy), Some("overrides"));
+        let nested = json!({
+            "type":"transaction.apply","mode":"all_or_nothing",
+            "commands":[{"type":"timeline.update_clip","clipId":"x",
+                "patch":{"op":"replace","path":"/webScene","value":{"path":"a.html"}}}]
+        });
+        assert_eq!(first_v13_command(&nested), Some("webScene"));
+        // A variant override may never write a clip member through the old surface.
+        let variant_writes_clip = json!({
+            "type":"variants.upsert",
+            "variant":{"id":"aaaaaaaa-0000-4000-8000-000000000001","name":"Variant",
+                "baseRevision":1,"enabled":true,
+                "overrides":[{"op":"add","path":"/tracks/0/clips/0/overrides","value":[]}]}
+        });
+        assert_eq!(first_v13_command(&variant_writes_clip), Some("overrides"));
+    }
+
+    #[test]
+    fn v13_document_members_are_named_with_their_pointer() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../packages/contracts/fixtures/project.valid.json"
+        ))
+        .unwrap();
+        assert_eq!(fixture["tracks"][1]["kind"], "mg");
+        assert_eq!(v13_document_member(&fixture), None);
+
+        let mut upgraded = fixture.clone();
+        upgraded["schemaVersion"] = json!("1.3.0");
+        assert_eq!(
+            v13_document_member(&upgraded),
+            Some(("schemaVersion", "/project/schemaVersion"))
+        );
+
+        let mut clip = fixture.clone();
+        clip["tracks"][1]["clips"][0]["webScene"] = json!({"path":"scenes/a.html"});
+        assert_eq!(
+            v13_document_member(&clip),
+            Some(("webScene", "/project/tracks"))
+        );
+
+        let mut overridden = fixture.clone();
+        overridden["tracks"][1]["clips"][0]["overrides"] = json!([]);
+        assert_eq!(
+            v13_document_member(&overridden),
+            Some(("overrides", "/project/tracks"))
+        );
+
+        let mut domain = fixture.clone();
+        domain["perceptionRuns"] =
+            json!([{"id":"44444444-4444-4444-8444-444444444444","evidenceDomain":"plate"}]);
+        assert_eq!(
+            v13_document_member(&domain),
+            Some(("evidenceDomain", "/project/perceptionRuns"))
+        );
+    }
+
+    #[test]
+    fn web_scene_admission_store_is_bounded_and_evicts_oldest_first() {
+        let mut store = WebSceneAdmissions::new();
+        for index in 0..(WEB_SCENE_ADMISSION_LIMIT as u64 + 4) {
+            store.insert(format!("id-{index}"), json!({"seq": index}));
+            assert!(store.entries.len() <= WEB_SCENE_ADMISSION_LIMIT);
+        }
+        assert_eq!(store.entries.len(), WEB_SCENE_ADMISSION_LIMIT);
+        // The four oldest tokens were evicted; the newest ones are still claimable once.
+        for index in 0..4 {
+            assert!(store.take(&format!("id-{index}")).is_none());
+        }
+        assert_eq!(store.take("id-4"), Some(json!({"seq": 4})));
+        assert!(store.take("id-4").is_none());
+        assert_eq!(
+            store.take(&format!("id-{}", WEB_SCENE_ADMISSION_LIMIT + 3)),
+            Some(json!({"seq": 35}))
+        );
+        store.clear();
+        assert_eq!(store.entries.len(), 0);
     }
 }

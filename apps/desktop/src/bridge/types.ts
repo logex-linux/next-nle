@@ -5,7 +5,7 @@
  * `apply(EditorCommand)`; the optional methods below are read-only media/render
  * services or native project-file operations.
  */
-import type { CommandError, EditorCommand, Project } from '@next-nle/contracts';
+import type { CommandError, EditorCommand, Project, WebSceneRenderResult as ContractWebSceneRenderResult } from '@next-nle/contracts';
 import type { PerceptionClient } from '../perception/native-perception';
 import type { RenderPin } from './native-render';
 
@@ -61,26 +61,20 @@ export interface RevisionEventReceipt {
 export type ApplyResult = { ok: true; revision: number; project: Project } | { ok: false; error: CommandError };
 
 /**
- * Structural `motion.webscene.render` receipt (contracts rpc-mcp
- * `WebSceneRenderResult`): the opaque admission id, the rendered locator and
- * the exact MgKey the cache ingest must forward. The bridge never fabricates
- * one: only the native v1.3 surface issues it.
+ * `motion.webscene.render` receipt, exactly as the contract schema defines it
+ * (`contracts` rpc-mcp `WebSceneRenderResult`): every field the native v1.3
+ * surface must return, including the full `admission` block. The bridge never
+ * fabricates one — only the native v1.3 surface issues it — and
+ * `checkWebSceneReceipt` is the single gate that lets one through.
  */
-export interface WebSceneRenderResult {
-  clipId: string;
-  canvasId: string;
-  revision: number;
-  admissionId: string;
-  locator: string;
-  sourceHash: string;
-  key: Record<string, unknown>;
-  contextHash?: string;
-  overridesHash?: string;
-  frameCount?: number;
-  frameHashes?: string[];
-  scene?: { path: string; sha256: string };
-  admission?: Record<string, unknown>;
-}
+export type WebSceneRenderReceipt = ContractWebSceneRenderResult;
+
+/**
+ * The receipt type consumed by the UI seam (`CanvasPrepIo.render`). It is the
+ * authoritative contract receipt verbatim: no optional v1.3 evidence members
+ * remain, so a partial answer cannot typecheck its way into a ready state.
+ */
+export type WebSceneRenderResult = WebSceneRenderReceipt;
 
 /** `motion_webscene_render` input: one clip on one canvas at one revision. */
 export interface MotionWebsceneRenderInput {
@@ -88,6 +82,43 @@ export interface MotionWebsceneRenderInput {
   canvasId: string;
   expectedRevision: number;
   variantId?: string;
+}
+
+/** `motion_template_bake` input: one template MG clip, its canvas and every frame SVG. */
+export interface MotionTemplateBakeInput {
+  clipId: string;
+  canvasId: string;
+  expectedRevision: number;
+  variantId?: string;
+  /** One SVG document per clip frame, in frame order (`svgFrames.length === frameCount`). */
+  svgFrames: string[];
+}
+
+/**
+ * `MgCache` receipt as `motion_template_bake` and `media_cache_ingest_v13`
+ * return it (`nle-media` `MgCache` serialized camelCase): the cache key, the
+ * re-verified `MgKey` determinants, the frame budget and every baked frame
+ * digest. Binding a cache receipt is not a project mutation.
+ */
+export interface TemplateBakeReceipt {
+  key: string;
+  determinants: { shotId: string; sourceHash?: string } & Record<string, unknown>;
+  frameCount: number;
+  relativePath: string;
+  encodedRelativePath: string;
+  encodedCodec: string;
+  rawBytes: number;
+  encodedBytes: number;
+  frameHashes: string[];
+  fallbacks: unknown[];
+  codecValidation?: unknown;
+}
+
+/** What a cache receipt must prove before the UI may report a clip as bound. */
+export interface TemplateBakeExpectation {
+  shotId?: string;
+  frameCount?: number;
+  frameHashes?: readonly string[];
 }
 
 /** `media_cache_ingest_v13` input: the additive v1.3 ingest lane (carries `admissionId`). */
@@ -243,9 +274,11 @@ export interface EditorBridge {
    */
   dispatchV13?(command: EditorCommand): Promise<ApplyResult>;
   /** `motion.webscene.render` — admitted Web Scene frames + one-time admission id. */
-  motionWebsceneRender?(input: MotionWebsceneRenderInput): Promise<WebSceneRenderResult>;
+  motionWebsceneRender?(input: MotionWebsceneRenderInput): Promise<WebSceneRenderReceipt>;
   /** `media_cache_ingest_v13` — binds an admitted Web Scene render (requires `admissionId`). */
   mediaCacheIngestV13?(input: MediaCacheIngestV13Input): Promise<unknown>;
+  /** `motion_template_bake` — rasterizes template SVG frames natively and binds the MG cache. */
+  motionTemplateBake?(input: MotionTemplateBakeInput): Promise<TemplateBakeReceipt>;
   /** `motion.composite.compile` — compiles a v1.3 recipe into one atomic EditorCommand (never applies it). */
   motionCompositeCompile?(input: MotionCompositeCompileInput): Promise<EditorCommand>;
 
@@ -311,4 +344,207 @@ export function checkProxyReceipt(raw: unknown, source: string): { ok: true; rec
   if (typeof r.encoder !== 'string' || !r.encoder) return { ok: false, reason: '代理回执缺少 encoder' };
   if (!Array.isArray(r.fallbacks)) return { ok: false, reason: '代理回执缺少 fallbacks' };
   return { ok: true, receipt: { relativePath: r.relativePath, contentHash: r.contentHash, encoder: r.encoder, fallbacks: r.fallbacks } };
+}
+
+// ── `motion.webscene.render` receipt gate (v1.3) ─────────────────────────────
+
+/** Canonical i64 microseconds as the contract serializes them. */
+const MICROS_TEXT = /^(0|[1-9][0-9]*)$/;
+/** Admission samples per clip (contract: 1..6). */
+const MIN_ADMISSION_SAMPLES = 1;
+const MAX_ADMISSION_SAMPLES = 6;
+/** Hard frame cap for one Web Scene clip / template bake (600 frames). */
+const MAX_WEB_SCENE_FRAMES = 600;
+/** Admission evidence arrays: every entry is a recorded violation, so a `pass`
+ * admission must carry them empty. */
+const ADMISSION_EMPTY_ARRAYS = ['forbiddenApis', 'blockedRequests', 'consoleErrors', 'fontErrors', 'textOverflows'] as const;
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function nonEmptyString(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0;
+}
+
+function isSha256(v: unknown): v is string {
+  return typeof v === 'string' && SHA256_HASH.test(v);
+}
+
+/** `{ path, sha256, contextHash, overridesHash }` — the MgKey `webScene` identity. */
+function webSceneIdentityProblem(v: unknown, label: string): string | null {
+  if (!isPlainRecord(v)) return `${label} 必须是对象`;
+  if (!nonEmptyString(v.path)) return `${label}.path 缺失`;
+  for (const field of ['sha256', 'contextHash', 'overridesHash'] as const) {
+    if (!isSha256(v[field])) return `${label}.${field} 不是 sha256`;
+  }
+  return null;
+}
+
+function admissionSampleProblem(v: unknown, index: number, times: readonly string[]): string | null {
+  if (!isPlainRecord(v)) return `admission.samples[${index}] 必须是对象`;
+  if (typeof v.timeMicros !== 'string' || !MICROS_TEXT.test(v.timeMicros)) return `admission.samples[${index}].timeMicros 不是 canonical 微秒字符串`;
+  if (v.timeMicros !== times[index]) return `admission.samples[${index}].timeMicros 与 sampledTimesMicros 不一致`;
+  if (typeof v.frameIndex !== 'number' || !Number.isInteger(v.frameIndex) || v.frameIndex < 0) return `admission.samples[${index}].frameIndex 必须是非负整数`;
+  if (!isSha256(v.sha256A) || !isSha256(v.sha256B)) return `admission.samples[${index}] 缺少 sha256A/sha256B`;
+  if (v.sha256A !== v.sha256B) return `admission.samples[${index}] 两次渲染的帧哈希不同`;
+  if (v.equal !== true) return `admission.samples[${index}].equal 必须为 true`;
+  return null;
+}
+
+/** `orderA`/`orderB`: a permutation of `0..n-1` covering exactly the sampled set. */
+function admissionOrderProblem(v: unknown, label: string, count: number): string | null {
+  if (!Array.isArray(v)) return `${label} 缺失或不是数组`;
+  if (v.length !== count) return `${label} 长度 ${v.length} 与采样数 ${count} 不一致`;
+  const seen = new Set<number>();
+  for (const entry of v) {
+    if (typeof entry !== 'number' || !Number.isInteger(entry) || entry < 0 || entry >= count) return `${label} 含越界索引 ${String(entry)}`;
+    if (seen.has(entry)) return `${label} 重复覆盖样本 ${entry}`;
+    seen.add(entry);
+  }
+  return null;
+}
+
+function admissionProblem(v: unknown): string | null {
+  if (!isPlainRecord(v)) return 'admission 缺失';
+  if (v.status !== 'pass') return `admission.status 必须为 pass，实际为 ${JSON.stringify(v.status)}`;
+  if (v.algorithm !== 'web-scene-admission-v1') return `admission.algorithm 必须为 web-scene-admission-v1，实际为 ${JSON.stringify(v.algorithm)}`;
+  const times = v.sampledTimesMicros;
+  if (!Array.isArray(times) || times.length < MIN_ADMISSION_SAMPLES || times.length > MAX_ADMISSION_SAMPLES) {
+    return `admission.sampledTimesMicros 必须是 ${MIN_ADMISSION_SAMPLES}..${MAX_ADMISSION_SAMPLES} 项数组`;
+  }
+  for (const time of times) {
+    if (typeof time !== 'string' || !MICROS_TEXT.test(time)) return `admission.sampledTimesMicros 含非法微秒值 ${String(time)}`;
+  }
+  const values = times as string[];
+  for (const label of ['orderA', 'orderB'] as const) {
+    const problem = admissionOrderProblem(v[label], `admission.${label}`, values.length);
+    if (problem) return problem;
+  }
+  if (values.length > 1 && (v.orderA as number[]).join(',') === (v.orderB as number[]).join(',')) {
+    return 'admission.orderA 与 orderB 在多帧场景下必须不同';
+  }
+  if (!Array.isArray(v.samples)) return 'admission.samples 缺失或不是数组';
+  if (v.samples.length !== values.length) return `admission.samples 长度 ${v.samples.length} 与采样数 ${values.length} 不一致`;
+  for (let index = 0; index < v.samples.length; index += 1) {
+    const problem = admissionSampleProblem(v.samples[index], index, values);
+    if (problem) return problem;
+  }
+  for (const field of ADMISSION_EMPTY_ARRAYS) {
+    const value = v[field];
+    if (!Array.isArray(value)) return `admission.${field} 必须是数组`;
+    if (value.length > 0) return `admission.status=pass 但 admission.${field} 记录了 ${value.length} 条违规`;
+  }
+  return null;
+}
+
+/**
+ * The one gate a `motion.webscene.render` answer must pass before the bridge
+ * reports it as an admission receipt. The receipt must be the *complete*
+ * contract receipt (`contracts` rpc-mcp `WebSceneRenderResult`) and
+ * self-consistent — there is no loose minimal lane:
+ *
+ * - identity: `clipId`, `canvasId`, integer `revision`, `admissionId`, a
+ *   project-relative `locator`, `sourceHash`, the MgKey `key` with
+ *   `shotId: 'web-scene'` and `key.sourceHash` echoing `sourceHash`;
+ * - scene block: `scene {path, sha256}`, `contextHash`, `overridesHash` and
+ *   `key.webScene` carrying exactly those digests;
+ * - frames: `frameCount` in 1..600 with `frameHashes` of the same length, all
+ *   sha256;
+ * - admission: `status: 'pass'`, `algorithm: 'web-scene-admission-v1'`,
+ *   `orderA`/`orderB` permuting the sampled set (distinct for multi-frame
+ *   scenes), `samples` agreeing byte-for-byte across both render orders, and
+ *   every violation array present and empty.
+ */
+export function checkWebSceneReceipt(raw: unknown): { ok: true; receipt: WebSceneRenderReceipt } | { ok: false; reason: string } {
+  if (!isPlainRecord(raw)) return { ok: false, reason: 'motion_webscene_render 未返回对象' };
+  const r = raw;
+  // ── core identity ──
+  for (const field of ['clipId', 'canvasId', 'admissionId'] as const) {
+    if (!nonEmptyString(r[field])) return { ok: false, reason: `回执缺少 ${field}` };
+  }
+  if (typeof r.revision !== 'number' || !Number.isInteger(r.revision) || r.revision < 0) return { ok: false, reason: '回执 revision 必须是非负整数' };
+  if (typeof r.locator !== 'string' || !SAFE_LOCATOR.test(r.locator)) return { ok: false, reason: `回执 locator 不是工程内相对路径：${String(r.locator)}` };
+  if (!isSha256(r.sourceHash)) return { ok: false, reason: '回执 sourceHash 不是 sha256' };
+  if (!Array.isArray(r.frameHashes) || r.frameHashes.length === 0) return { ok: false, reason: '回执缺少 frameHashes' };
+  if (!r.frameHashes.every(isSha256)) return { ok: false, reason: '回执 frameHashes 含非 sha256 项' };
+  if (!isPlainRecord(r.key)) return { ok: false, reason: '回执缺少 key' };
+  if (r.key.shotId !== 'web-scene') return { ok: false, reason: `回执 key.shotId 必须为 web-scene，实际为 ${JSON.stringify(r.key.shotId)}` };
+  // ── scene identity block ──
+  if (!isPlainRecord(r.scene)) return { ok: false, reason: '回执缺少 scene' };
+  if (!nonEmptyString(r.scene.path)) return { ok: false, reason: '回执 scene.path 缺失' };
+  if (!isSha256(r.scene.sha256)) return { ok: false, reason: '回执 scene.sha256 不是 sha256' };
+  if (!isSha256(r.contextHash)) return { ok: false, reason: '回执 contextHash 不是 sha256' };
+  if (!isSha256(r.overridesHash)) return { ok: false, reason: '回执 overridesHash 不是 sha256' };
+  // ── frame budget ──
+  if (typeof r.frameCount !== 'number' || !Number.isInteger(r.frameCount) || r.frameCount < 1 || r.frameCount > MAX_WEB_SCENE_FRAMES) {
+    return { ok: false, reason: `回执 frameCount 必须是 1..${MAX_WEB_SCENE_FRAMES} 的整数` };
+  }
+  if (r.frameHashes.length !== r.frameCount) {
+    return { ok: false, reason: `回执 frameHashes 长度 ${r.frameHashes.length} 与 frameCount ${r.frameCount} 不一致` };
+  }
+  // ── MgKey identity ──
+  if (r.key.sourceHash !== r.sourceHash) return { ok: false, reason: '回执 key.sourceHash 与回执 sourceHash 不一致' };
+  const sceneProblem = webSceneIdentityProblem(r.key.webScene, 'key.webScene');
+  if (sceneProblem) return { ok: false, reason: sceneProblem };
+  const keyScene = r.key.webScene as Record<string, unknown>;
+  if (keyScene.path !== r.scene.path || keyScene.sha256 !== r.scene.sha256) return { ok: false, reason: '回执 key.webScene 与 scene 不一致' };
+  if (keyScene.contextHash !== r.contextHash || keyScene.overridesHash !== r.overridesHash) {
+    return { ok: false, reason: '回执 key.webScene 摘要与回执 contextHash/overridesHash 不一致' };
+  }
+  if (r.key.overrides !== undefined) {
+    if (!Array.isArray(r.key.overrides)) return { ok: false, reason: '回执 key.overrides 必须是数组' };
+    if (r.key.overrides.length > 64) return { ok: false, reason: '回执 key.overrides 最多 64 条' };
+  }
+  // ── admission evidence ──
+  const admissionIssue = admissionProblem(r.admission);
+  if (admissionIssue) return { ok: false, reason: admissionIssue };
+  return { ok: true, receipt: r as unknown as WebSceneRenderReceipt };
+}
+
+// ── template MG bake / Web Scene ingest cache receipt gate (v1.3) ────────────
+
+/**
+ * The one gate an `motion_template_bake` / `media_cache_ingest_v13` answer must
+ * pass before the UI reports a clip as bound: an `MgCache` receipt naming the
+ * cache key, the re-verified determinants (`shotId`), the frame budget and one
+ * sha256 digest per baked frame. `expected` cross-checks the receipt against
+ * the request (the clip's `shotId`, the frame count and — after a Web Scene
+ * ingest — the admitted frame hashes).
+ */
+export function checkTemplateBakeReceipt(
+  raw: unknown,
+  expected: TemplateBakeExpectation = {},
+): { ok: true; receipt: TemplateBakeReceipt } | { ok: false; reason: string } {
+  if (!isPlainRecord(raw)) return { ok: false, reason: '烘焙未返回对象回执' };
+  const r = raw;
+  if (!nonEmptyString(r.key)) return { ok: false, reason: '回执缺少缓存 key' };
+  if (!isPlainRecord(r.determinants)) return { ok: false, reason: '回执缺少 determinants' };
+  if (!nonEmptyString(r.determinants.shotId)) return { ok: false, reason: '回执 determinants.shotId 缺失' };
+  if (expected.shotId !== undefined && r.determinants.shotId !== expected.shotId) {
+    return { ok: false, reason: `回执 determinants.shotId=${JSON.stringify(r.determinants.shotId)} 与 clip 的 ${JSON.stringify(expected.shotId)} 不一致` };
+  }
+  if (typeof r.frameCount !== 'number' || !Number.isInteger(r.frameCount) || r.frameCount < 1 || r.frameCount > MAX_WEB_SCENE_FRAMES) {
+    return { ok: false, reason: `回执 frameCount 必须是 1..${MAX_WEB_SCENE_FRAMES} 的整数` };
+  }
+  if (expected.frameCount !== undefined && r.frameCount !== expected.frameCount) {
+    return { ok: false, reason: `回执 frameCount ${r.frameCount} 与请求的 ${expected.frameCount} 帧不一致` };
+  }
+  if (!Array.isArray(r.frameHashes) || r.frameHashes.length !== r.frameCount) {
+    return { ok: false, reason: `回执 frameHashes 长度 ${Array.isArray(r.frameHashes) ? r.frameHashes.length : '缺失'} 与 frameCount ${r.frameCount} 不一致` };
+  }
+  if (!r.frameHashes.every(isSha256)) return { ok: false, reason: '回执 frameHashes 含非 sha256 项' };
+  if (expected.frameHashes !== undefined) {
+    if (r.frameHashes.length !== expected.frameHashes.length || r.frameHashes.some((hash, index) => hash !== expected.frameHashes![index])) {
+      return { ok: false, reason: '回执 frameHashes 与准入帧哈希不一致' };
+    }
+  }
+  if (typeof r.relativePath !== 'string' || !SAFE_LOCATOR.test(r.relativePath)) {
+    return { ok: false, reason: `回执 relativePath 不是工程内相对路径：${String(r.relativePath)}` };
+  }
+  if (typeof r.encodedRelativePath !== 'string' || !SAFE_LOCATOR.test(r.encodedRelativePath)) {
+    return { ok: false, reason: `回执 encodedRelativePath 不是工程内相对路径：${String(r.encodedRelativePath)}` };
+  }
+  if (!Array.isArray(r.fallbacks)) return { ok: false, reason: '回执缺少 fallbacks' };
+  return { ok: true, receipt: r as unknown as TemplateBakeReceipt };
 }

@@ -88,6 +88,19 @@ export interface MediaCacheKey {
   codec: 'preferred' | 'ffv1' | 'lossless' | 'hevc-alpha' | 'prores4444';
   fps: Record<string, unknown>;
   durationMicros?: string;
+  /**
+   * v1.3 structured clip overrides (`clip.overrides`), forwarded verbatim.
+   * Optional and omitted when empty, exactly like Rust `MgKey::overrides`, so
+   * every legacy key keeps its previous bytes. `props` stays the raw
+   * `clip.props`: the backend compares the key field by field against the clip.
+   */
+  overrides?: unknown[];
+  /**
+   * v1.3 Web Scene identity (`path` + scene/context/overrides digests). The
+   * digests are produced by `motion.webscene.render`; the frontend never
+   * fabricates them.
+   */
+  webScene?: Record<string, unknown>;
 }
 
 /** `media_cache_ingest` request body; passed through 1:1 to `media.cache.ingest`. */

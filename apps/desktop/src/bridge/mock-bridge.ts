@@ -23,6 +23,7 @@ import type {
   ExportProfile,
   Job,
   MediaProbeReceipt,
+  MotionTemplateBakeInput,
   ProxyProgress,
   ProxyReceipt,
 } from './types';
@@ -790,6 +791,11 @@ export class MockBridge implements EditorBridge {
   /** No native composite compiler exists in mock mode. */
   async motionCompositeCompile(): Promise<never> {
     throw { code: 'UNSUPPORTED', message: 'mock 模式不编译原生编排', data: {} };
+  }
+
+  /** No native template rasterizer exists in mock mode: fail explicitly, never fake a bake. */
+  async motionTemplateBake(_input: MotionTemplateBakeInput): Promise<never> {
+    throw { code: 'UNSUPPORTED', message: 'mock 模式不执行原生模板烘焙（需原生 motion_template_bake）', data: {} };
   }
 
   canUndo(): boolean {

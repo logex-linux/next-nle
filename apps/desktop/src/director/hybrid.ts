@@ -20,7 +20,17 @@ import {
   type Project,
   type SemanticAnchor,
 } from '@next-nle/contracts';
-import type { MediaCacheIngestV13Input, MotionWebsceneRenderInput, WebSceneRenderResult } from '../bridge/types';
+import { durationInFramesFromMicros, type Handoff, type RenderRequest } from '@next-nle/motion-engine';
+import { renderShotFrameSvg } from '@next-nle/shot-library';
+import {
+  checkTemplateBakeReceipt,
+  checkWebSceneReceipt,
+  type MediaCacheIngestV13Input,
+  type MotionTemplateBakeInput,
+  type MotionWebsceneRenderInput,
+  type WebSceneRenderReceipt,
+} from '../bridge/types';
+import { templateEffectiveProps } from '../preview/composition';
 
 export type CanvasKey = 'canvas169' | 'canvas916';
 export const CANVAS_KEYS: readonly CanvasKey[] = ['canvas169', 'canvas916'];
@@ -267,6 +277,10 @@ export interface CanvasFrameStatus {
   phase: 'idle' | 'submitted' | 'ready' | 'failed';
   error?: string;
   admissionId?: string;
+  /** Web Scene sub-state of this canvas on the current revision (`none` when the package carries no scene). */
+  webScene?: 'none' | 'ready' | 'failed';
+  /** Number of template MG clips baked and bound on this canvas. */
+  templates?: number;
 }
 
 export interface HybridFrameStatus {
@@ -296,7 +310,7 @@ function failureText(e: unknown): string {
 }
 
 export interface CanvasPrepIo {
-  render: (input: MotionWebsceneRenderInput) => Promise<WebSceneRenderResult>;
+  render: (input: MotionWebsceneRenderInput) => Promise<unknown>;
   ingest: (input: MediaCacheIngestV13Input) => Promise<unknown>;
 }
 
@@ -308,36 +322,278 @@ export interface CanvasPrepResult {
 }
 
 /**
- * Per-canvas prepare state machine: `motion.webscene.render` → `media_cache_ingest_v13`.
- * Any failure on either call is a `failed` phase carrying the backend code and
- * message; a canvas is only `ready` after the ingest receipt came back.
+ * Per-canvas Web Scene prepare state machine: `motion.webscene.render` →
+ * `media_cache_ingest_v13`. The render answer must pass the complete
+ * `checkWebSceneReceipt` gate, and the ingest answer must be an `MgCache`
+ * receipt naming the same clip, frame count and admitted frame hashes. Any
+ * failure (including an incomplete receipt) is a `failed` phase carrying the
+ * backend code and message; a canvas is only `ready` after both receipts came
+ * back.
  */
 export async function prepareCanvasFrame(
   args: { clipId: string; canvasId: string; expectedRevision: number; variantId?: string },
   io: CanvasPrepIo,
 ): Promise<CanvasPrepResult> {
   try {
-    const rendered = await io.render({
+    const raw = await io.render({
       clipId: args.clipId,
       canvasId: args.canvasId,
       expectedRevision: args.expectedRevision,
       ...(args.variantId ? { variantId: args.variantId } : {}),
     });
-    if (!rendered || typeof rendered.admissionId !== 'string' || !rendered.admissionId || typeof rendered.locator !== 'string' || !rendered.locator) {
-      return { phase: 'failed', error: 'VALIDATION_FAILED · motion.webscene.render 未返回准入回执', clipId: args.clipId };
+    const checked = checkWebSceneReceipt(raw);
+    if (!checked.ok) {
+      return { phase: 'failed', error: `VALIDATION_FAILED · motion.webscene.render 未返回完整准入回执：${checked.reason}`, clipId: args.clipId };
     }
-    await io.ingest({
+    const rendered: WebSceneRenderReceipt = checked.receipt;
+    const ingested = await io.ingest({
       clipId: args.clipId,
-      key: rendered.key,
+      key: rendered.key as unknown as Record<string, unknown>,
       locator: rendered.locator,
       expectedRevision: args.expectedRevision,
       ...(args.variantId ? { variantId: args.variantId } : {}),
       admissionId: rendered.admissionId,
     });
+    const cache = checkTemplateBakeReceipt(ingested, {
+      shotId: rendered.key.shotId,
+      frameCount: rendered.frameCount,
+      frameHashes: rendered.frameHashes,
+    });
+    if (!cache.ok) {
+      return { phase: 'failed', error: `VALIDATION_FAILED · media_cache_ingest_v13 未返回完整绑定回执：${cache.reason}`, clipId: args.clipId };
+    }
     return { phase: 'ready', clipId: args.clipId, admissionId: rendered.admissionId };
   } catch (e) {
     return { phase: 'failed', error: failureText(e), clipId: args.clipId };
   }
+}
+
+/** Hard frame cap of one template bake (`motion_template_bake` budget: 1..=600). */
+const MAX_TEMPLATE_BAKE_FRAMES = 600;
+
+function mgClipById(project: Project, clipId: string): MgClip | null {
+  for (const track of project.tracks) {
+    for (const clip of track.clips) {
+      if (clip.id === clipId && clip.type === 'mg') return clip;
+    }
+  }
+  return null;
+}
+
+function templateClip(project: Project, clipId: string): MgClip | null {
+  const clip = mgClipById(project, clipId);
+  return clip && clip.shotId !== 'web-scene' ? clip : null;
+}
+
+/** Command bodies of a compiled command, unpacking one level of `transaction.apply`. */
+function commandBodies(command: EditorCommand): CommandBody[] {
+  const body: CommandBody = command.body;
+  return body.type === 'transaction.apply' ? [...body.commands] : [body];
+}
+
+/**
+ * The template MG clip ids a compiled command manages, in deterministic
+ * first-seen order without duplicates: every `insert_clip` whose clip is a
+ * template MG (`type: 'mg'`, `shotId !== 'web-scene'`) and every `update_clip`
+ * that addresses a template MG clip present in `projectAfter` (an updated
+ * managed clip emits one `update_clip` per field, hence the de-duplication).
+ */
+export function templateClipIdsFromCommand(command: EditorCommand, projectAfter: Project): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const add = (id: string) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    ids.push(id);
+  };
+  for (const sub of commandBodies(command)) {
+    if (sub.type === 'timeline.insert_clip') {
+      if (sub.clip.type === 'mg' && sub.clip.shotId !== 'web-scene') add(sub.clip.id);
+    } else if (sub.type === 'timeline.update_clip') {
+      if (templateClip(projectAfter, sub.clipId)) add(sub.clipId);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Every SVG frame of one template MG clip on one canvas: the exact
+ * `RenderRequest` the preview uses (`mgRequest` determinants: shot id, frame,
+ * fps, duration in frames, effective props, viewport, seed, handoff) rendered
+ * through the shared `renderShotFrameSvg` entry, so the natively rasterized
+ * frames and the preview bytes come from one serializer. The effective props
+ * are the raw `clip.props` with the clip's template overrides applied on top
+ * (`templateEffectiveProps`); the clip itself is never modified, and an invalid
+ * override fails the bake instead of silently falling back to raw props.
+ */
+export function templateSvgFrames(project: Project, clip: MgClip, canvas: Project['canvases'][number]): string[] {
+  const fps = project.timebase.fps;
+  const durationInFrames = durationInFramesFromMicros(clip.durationMicros, fps.numerator, fps.denominator);
+  if (durationInFrames < 1 || durationInFrames > MAX_TEMPLATE_BAKE_FRAMES) {
+    throw { code: 'VALIDATION_FAILED', message: `模板 clip 需要 ${durationInFrames} 帧，超出一键烘焙 1..=${MAX_TEMPLATE_BAKE_FRAMES} 帧预算` };
+  }
+  const props = templateEffectiveProps(clip, { ...clip.props });
+  const viewport = { width: canvas.width, height: canvas.height, orientation: canvas.aspectRatio, safeArea: canvas.safeArea };
+  const frames: string[] = [];
+  for (let frame = 0; frame < durationInFrames; frame += 1) {
+    const request: RenderRequest = {
+      shotId: clip.shotId,
+      frame,
+      fpsNumerator: fps.numerator,
+      fpsDenominator: fps.denominator,
+      durationInFrames,
+      props: { ...props },
+      viewport,
+      seed: clip.seed,
+      handoff: clip.handoff as Handoff,
+    };
+    frames.push(renderShotFrameSvg(request).svg);
+  }
+  return frames;
+}
+
+/** One successful native bind notification (the panel turns it into `next-nle:native-mg-bound`). */
+export interface NativeMgBound {
+  projectId: string;
+  revision: number;
+  clipId: string;
+  canvasId: string;
+  variantId: string | null;
+  /** `webscene` for the admitted Web Scene clip, `template` for a baked template MG clip. */
+  source: 'webscene' | 'template';
+}
+
+export interface CanvasPrepAllArgs {
+  project: Project;
+  canvasId: string;
+  expectedRevision: number;
+  variantId?: string;
+  /** The Web Scene clip of this package, or `null`/absent when the package has none. */
+  webSceneClipId?: string | null;
+  /** Every template MG clip the compiled command manages (never the Web Scene clip). */
+  templateClipIds: string[];
+}
+
+export interface CanvasPrepAllIo {
+  renderWebScene?: (input: MotionWebsceneRenderInput) => Promise<unknown>;
+  ingestWebScene?: (input: MediaCacheIngestV13Input) => Promise<unknown>;
+  templateBake?: (input: MotionTemplateBakeInput) => Promise<unknown>;
+  /** Called once per clip right after its ingest/bake receipt was verified. */
+  notifyBound?: (bound: NativeMgBound) => void;
+  /** Optional post-bind proof (e.g. a native pin re-check); must resolve when provided. */
+  verifyPin?: (pin: { projectId: string; revision: number; canvasId: string; variantId: string | null; clipIds: string[] }) => Promise<unknown>;
+}
+
+export interface CanvasPrepAllResult {
+  phase: 'ready' | 'failed';
+  error?: string;
+  clipId: string;
+  admissionId?: string;
+  webSceneBound: boolean;
+  templateCount: number;
+}
+
+/**
+ * Per-canvas one-click prepare: the Web Scene clip (when the package has one)
+ * is rendered + admitted + ingested, then every template MG clip is baked from
+ * its SVG frames through `motion_template_bake`. Every receipt is verified
+ * before anything is announced: a successful ingest/bake calls `notifyBound`
+ * with the exact identity, an incomplete receipt or any backend error fails the
+ * whole canvas (never a partial `ready`).
+ */
+export async function prepareCanvasAll(args: CanvasPrepAllArgs, io: CanvasPrepAllIo): Promise<CanvasPrepAllResult> {
+  const canvas = args.project.canvases.find((candidate) => candidate.id === args.canvasId);
+  const variantId = args.variantId ?? null;
+  const webSceneClipId = args.webSceneClipId ?? null;
+  if (!canvas) return { phase: 'failed', error: `NOT_FOUND · 工程中没有画布 ${args.canvasId}`, clipId: '', webSceneBound: false, templateCount: 0 };
+  if (!webSceneClipId && args.templateClipIds.length === 0) {
+    return { phase: 'failed', error: 'VALIDATION_FAILED · 没有可准备的模板或 Web Scene clip', clipId: '', webSceneBound: false, templateCount: 0 };
+  }
+  let admissionId: string | undefined;
+  let templateCount = 0;
+  if (webSceneClipId) {
+    if (!io.renderWebScene || !io.ingestWebScene) {
+      return { phase: 'failed', error: 'UNSUPPORTED · 当前后端未开放 Web Scene 准入渲染', clipId: webSceneClipId, webSceneBound: false, templateCount: 0 };
+    }
+    const outcome = await prepareCanvasFrame(
+      { clipId: webSceneClipId, canvasId: args.canvasId, expectedRevision: args.expectedRevision, ...(args.variantId ? { variantId: args.variantId } : {}) },
+      { render: io.renderWebScene, ingest: io.ingestWebScene },
+    );
+    if (outcome.phase === 'failed') {
+      return { phase: 'failed', error: outcome.error ?? '失败', clipId: webSceneClipId, webSceneBound: false, templateCount: 0 };
+    }
+    admissionId = outcome.admissionId;
+    io.notifyBound?.({ projectId: args.project.id, revision: args.expectedRevision, clipId: webSceneClipId, canvasId: args.canvasId, variantId, source: 'webscene' });
+  }
+  for (const clipId of args.templateClipIds) {
+    const clip = templateClip(args.project, clipId);
+    if (!clip) {
+      return { phase: 'failed', error: `NOT_FOUND · 模板 clip ${clipId} 不在工程中`, clipId, webSceneBound: Boolean(webSceneClipId), templateCount, ...(admissionId ? { admissionId } : {}) };
+    }
+    if (!io.templateBake) {
+      return { phase: 'failed', error: 'UNSUPPORTED · 当前后端未开放模板 MG 原生烘焙（motion_template_bake）', clipId, webSceneBound: Boolean(webSceneClipId), templateCount, ...(admissionId ? { admissionId } : {}) };
+    }
+    try {
+      const svgFrames = templateSvgFrames(args.project, clip, canvas);
+      const raw = await io.templateBake({
+        clipId,
+        canvasId: args.canvasId,
+        expectedRevision: args.expectedRevision,
+        ...(args.variantId ? { variantId: args.variantId } : {}),
+        svgFrames,
+      });
+      const checked = checkTemplateBakeReceipt(raw, { shotId: clip.shotId, frameCount: svgFrames.length });
+      if (!checked.ok) {
+        return { phase: 'failed', error: `VALIDATION_FAILED · motion_template_bake 回执不完整：${checked.reason}`, clipId, webSceneBound: Boolean(webSceneClipId), templateCount, ...(admissionId ? { admissionId } : {}) };
+      }
+      templateCount += 1;
+      io.notifyBound?.({ projectId: args.project.id, revision: args.expectedRevision, clipId, canvasId: args.canvasId, variantId, source: 'template' });
+    } catch (e) {
+      return { phase: 'failed', error: failureText(e), clipId, webSceneBound: Boolean(webSceneClipId), templateCount, ...(admissionId ? { admissionId } : {}) };
+    }
+  }
+  if (io.verifyPin) {
+    try {
+      await io.verifyPin({ projectId: args.project.id, revision: args.expectedRevision, canvasId: args.canvasId, variantId, clipIds: [...(webSceneClipId ? [webSceneClipId] : []), ...args.templateClipIds] });
+    } catch (e) {
+      return { phase: 'failed', error: failureText(e), clipId: webSceneClipId ?? args.templateClipIds[0] ?? '', webSceneBound: Boolean(webSceneClipId), templateCount, ...(admissionId ? { admissionId } : {}) };
+    }
+  }
+  return {
+    phase: 'ready',
+    clipId: webSceneClipId ?? args.templateClipIds[0] ?? '',
+    ...(admissionId ? { admissionId } : {}),
+    webSceneBound: Boolean(webSceneClipId),
+    templateCount,
+  };
+}
+
+/** The revision a one-click edit committed, bound to the project it committed in. */
+export interface EditCommitMark {
+  projectId: string;
+  revision: number;
+}
+
+export interface FrameReconcileState {
+  frameStatus: HybridFrameStatus;
+  flowStatus: string | null;
+  mark: EditCommitMark | null;
+}
+
+/** Text shown once the project moved past the committed revision. */
+export const REVISION_MOVED_STATUS = '修订已变化：画幅需重新准备';
+
+/**
+ * Per-revision reconciliation: a committed one-click edit only describes the
+ * exact revision it committed (`mark.revision` of `mark.projectId`). As soon as
+ * the project's revision (or project) moves — a later edit, Undo/Redo, an
+ * external writer — the per-canvas status is reset and the reason is shown.
+ * Returns the input state unchanged while the mark is current.
+ */
+export function reconcileFrameState(state: FrameReconcileState, project: { id: string; revision: number }): FrameReconcileState {
+  if (!state.mark) return state;
+  if (project.id === state.mark.projectId && project.revision === state.mark.revision) return state;
+  return { frameStatus: initialFrameStatus(), flowStatus: REVISION_MOVED_STATUS, mark: null };
 }
 
 /**
@@ -353,8 +609,7 @@ export function webSceneClipIdFromCommand(command: EditorCommand, project: Proje
       if (clip.type === 'mg' && clip.shotId === 'web-scene') existing.add(clip.id);
     }
   }
-  const body: CommandBody = command.body;
-  const bodies: CommandBody[] = body.type === 'transaction.apply' ? [...body.commands] : [body];
+  const bodies = commandBodies(command);
   for (const sub of bodies) {
     if (sub.type === 'timeline.insert_clip' && sub.clip.type === 'mg' && sub.clip.shotId === 'web-scene') return sub.clip.id;
   }

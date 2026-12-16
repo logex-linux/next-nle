@@ -5,11 +5,15 @@
  * Explicit clicks only: nothing here approves an anchor, records a run or
  * submits an edit by itself. The one-click flow is two phases — one atomic
  * `motion.composite.compile` → `dispatch_v13` edit commit, then per-canvas
- * `motion.webscene.render` → `media_cache_ingest_v13` preparation — and every
- * phase is shown separately (`编辑已提交` / `画幅就绪` / `失败`). A canvas is
- * never reported ready without an ingest receipt; no native evidence is faked.
+ * native preparation: the Web Scene clip is rendered + admitted + ingested
+ * (`motion.webscene.render` → `media_cache_ingest_v13`) and every template MG
+ * clip is baked from its SVG frames (`motion_template_bake`, Sprint 2B P1-05).
+ * Each phase is shown separately (`编辑已提交` / `画幅就绪` / `失败`). A canvas is
+ * never reported ready without complete native receipts, and no native evidence
+ * is faked. A canvas status only describes the revision it was prepared on: as
+ * soon as the project revision moves, it is reset.
  */
-import { useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import type { CommandBody, EditorCommand, Project } from '@next-nle/contracts';
 import type { ApplyResult, EditorBridge } from '../bridge/types';
 import { Icon } from '../design-system/Icon';
@@ -27,13 +31,17 @@ import {
   initialFrameStatus,
   markSubmitted,
   plateSubjectObservations,
-  prepareCanvasFrame,
+  prepareCanvasAll,
   proposedSourcedAnchors,
+  reconcileFrameState,
+  templateClipIdsFromCommand,
   webSceneClipIdFromCommand,
   windowTimesForClip,
   withCanvasStatus,
   type CanvasKey,
+  type EditCommitMark,
   type HybridFrameStatus,
+  type NativeMgBound,
 } from './hybrid';
 
 export interface HybridDirectorServices {
@@ -54,10 +62,18 @@ function failureText(e: unknown): string {
 
 const PHASE_LABEL: Record<HybridFrameStatus['canvas169']['phase'], string> = {
   idle: '未准备',
-  submitted: '已提交（待原生渲染）',
-  ready: 'Web Scene 已就绪（模板 MG 待烘焙）',
+  submitted: '已提交（待原生渲染与烘焙）',
+  ready: '已就绪（模板 MG 与 Web Scene 同一 revision 原生绑定）',
   failed: '失败',
 };
+
+/** Window event the Program viewer listens to; emitted after each verified native bind. */
+const NATIVE_MG_BOUND_EVENT = 'next-nle:native-mg-bound';
+
+function notifyNativeMgBound(bound: NativeMgBound): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent<NativeMgBound>(NATIVE_MG_BOUND_EVENT, { detail: bound }));
+}
 
 export function HybridDirectorPanel({ project, services }: { project: Project; services?: HybridDirectorServices }): ReactElement {
   const native = useStore(app, (s) => s.native);
@@ -88,8 +104,20 @@ export function HybridDirectorPanel({ project, services }: { project: Project; s
   const [reviewStatus, setReviewStatus] = useState<string | null>(null);
   const [flowStatus, setFlowStatus] = useState<string | null>(null);
   const [flowError, setFlowError] = useState<string | null>(null);
-  const [editCommittedRevision, setEditCommittedRevision] = useState<number | null>(null);
+  const [editCommitted, setEditCommitted] = useState<EditCommitMark | null>(null);
   const [frameStatus, setFrameStatus] = useState<HybridFrameStatus>(initialFrameStatus);
+
+  // Per-revision convergence: a prepared status only describes the revision it
+  // was prepared on. Any later revision (edit, Undo/Redo, external writer) or
+  // another project invalidates it instead of leaving a stale `ready` behind.
+  useEffect(() => {
+    if (!editCommitted) return;
+    const next = reconcileFrameState({ frameStatus, flowStatus, mark: editCommitted }, { id: project.id, revision: project.revision });
+    if (next.mark === editCommitted) return;
+    setFrameStatus(next.frameStatus);
+    setFlowStatus(next.flowStatus);
+    setEditCommitted(null);
+  }, [project.id, project.revision, editCommitted, frameStatus, flowStatus]);
 
   const pair = useMemo(() => hybridCanvasPair(project), [project]);
   const window = useMemo(() => hybridWindow(startMicros, durationMicros), [startMicros, durationMicros]);
@@ -232,32 +260,61 @@ export function HybridDirectorPanel({ project, services }: { project: Project; s
         return;
       }
       const newRevision = submitted.revision;
-      setEditCommittedRevision(newRevision);
-      if (!built.recipe.webScenePath) {
-        setFlowStatus('编辑已提交，模板画幅待原生烘焙');
-        return;
-      }
-      const clipId = webSceneClipIdFromCommand(compiled, submitted.project);
-      if (!clipId) {
+      setEditCommitted({ projectId: submitted.project.id, revision: newRevision });
+      const projectAfter = submitted.project;
+      // Every template MG clip the compiled command manages is auto-baked on
+      // both canvases, with or without a Web Scene (Sprint 2B P1-05).
+      const templateClipIds = templateClipIdsFromCommand(compiled, projectAfter);
+      const clipId = built.recipe.webScenePath ? webSceneClipIdFromCommand(compiled, projectAfter) : null;
+      if (built.recipe.webScenePath && !clipId) {
         setFlowError('VALIDATION_FAILED · 编译结果中没有 web-scene clip');
         return;
       }
-      if (!bridge.motionWebsceneRender || !bridge.mediaCacheIngestV13) {
+      if (!clipId && templateClipIds.length === 0) {
+        setFlowError('VALIDATION_FAILED · 编译结果中没有可烘焙的模板 MG 片段');
+        return;
+      }
+      if (clipId && (!bridge.motionWebsceneRender || !bridge.mediaCacheIngestV13)) {
         throw { code: 'UNSUPPORTED', message: '当前后端未开放 Web Scene 准入渲染' };
       }
+      if (templateClipIds.length > 0 && !bridge.motionTemplateBake) {
+        throw { code: 'UNSUPPORTED', message: '当前后端未开放模板 MG 原生烘焙（motion_template_bake）' };
+      }
       setFrameStatus(markSubmitted());
-      const render = bridge.motionWebsceneRender.bind(bridge);
-      const ingest = bridge.mediaCacheIngestV13.bind(bridge);
+      const io = {
+        ...(clipId && bridge.motionWebsceneRender ? { renderWebScene: bridge.motionWebsceneRender.bind(bridge) } : {}),
+        ...(clipId && bridge.mediaCacheIngestV13 ? { ingestWebScene: bridge.mediaCacheIngestV13.bind(bridge) } : {}),
+        ...(bridge.motionTemplateBake ? { templateBake: bridge.motionTemplateBake.bind(bridge) } : {}),
+        notifyBound: notifyNativeMgBound,
+      };
+      let allReady = true;
       for (const key of CANVAS_KEYS) {
         const canvas = key === 'canvas169' ? pair.pair.canvas169 : pair.pair.canvas916;
-        const outcome = await prepareCanvasFrame(
-          { clipId, canvasId: canvas.id, expectedRevision: newRevision, ...(variantId ? { variantId } : {}) },
-          { render, ingest },
+        const outcome = await prepareCanvasAll(
+          {
+            project: projectAfter,
+            canvasId: canvas.id,
+            expectedRevision: newRevision,
+            ...(variantId ? { variantId } : {}),
+            webSceneClipId: clipId,
+            templateClipIds,
+          },
+          io,
         );
-        setFrameStatus((current) => withCanvasStatus(current, key, outcome));
-        if (outcome.phase === 'failed') setFlowError(`${canvas.aspectRatio}：${outcome.error ?? '失败'}`);
+        const row = {
+          phase: outcome.phase,
+          ...(outcome.error ? { error: outcome.error } : {}),
+          ...(outcome.admissionId ? { admissionId: outcome.admissionId } : {}),
+          webScene: clipId ? (outcome.webSceneBound ? ('ready' as const) : ('failed' as const)) : ('none' as const),
+          templates: outcome.templateCount,
+        };
+        setFrameStatus((current) => withCanvasStatus(current, key, row));
+        if (outcome.phase === 'failed') {
+          allReady = false;
+          setFlowError(`${canvas.aspectRatio}：${outcome.error ?? '失败'}`);
+        }
       }
-      setFlowStatus('Web Scene 画幅准备完成（模板 MG 需另行烘焙；就绪画幅才可预览/导出）');
+      if (allReady) setFlowStatus('两画幅模板与 Web Scene 已就绪（同一 revision 原生绑定；可预览/导出）');
     } catch (e) {
       setFlowError(failureText(e));
     } finally {
@@ -444,9 +501,9 @@ export function HybridDirectorPanel({ project, services }: { project: Project; s
             {flowStatus}
           </p>
         )}
-        {editCommittedRevision !== null && (
-          <p className="insp-note mono" data-hybrid-committed={editCommittedRevision}>
-            {`编辑已提交 · r${editCommittedRevision}（Undo 可回滚）`}
+        {editCommitted !== null && (
+          <p className="insp-note mono" data-hybrid-committed={editCommitted.revision}>
+            {`编辑已提交 · r${editCommitted.revision}（Undo 可回滚）`}
           </p>
         )}
 
@@ -456,7 +513,7 @@ export function HybridDirectorPanel({ project, services }: { project: Project; s
               const row = frameStatus[key];
               const label = pair.ok ? (key === 'canvas169' ? pair.pair.canvas169.aspectRatio : pair.pair.canvas916.aspectRatio) : key;
               return (
-                <tr key={key} data-hybrid-status-row={key} data-phase={row.phase}>
+                <tr key={key} data-hybrid-status-row={key} data-phase={row.phase} data-webscene={row.webScene ?? 'none'} data-templates={row.templates ?? 0}>
                   <td>{label}</td>
                   <td>{PHASE_LABEL[row.phase]}</td>
                   <td className="mono">{row.error ?? row.admissionId ?? ''}</td>
@@ -467,10 +524,10 @@ export function HybridDirectorPanel({ project, services }: { project: Project; s
         </table>
 
         <div role="group" aria-label="撤销重做">
-          <button type="button" className="btn btn-secondary btn-sm" data-hybrid-undo disabled={busy || Boolean(services)} onClick={() => { setFrameStatus(initialFrameStatus()); setFlowStatus('已撤销：画幅状态已重置，需重新准备'); void undo(); }}>
+          <button type="button" className="btn btn-secondary btn-sm" data-hybrid-undo disabled={busy || Boolean(services)} onClick={() => { setFrameStatus(initialFrameStatus()); setEditCommitted(null); setFlowStatus('已撤销：画幅状态已重置，需重新准备'); void undo(); }}>
             撤销（⌘Z）
           </button>{' '}
-          <button type="button" className="btn btn-secondary btn-sm" data-hybrid-redo disabled={busy || Boolean(services)} onClick={() => { setFrameStatus(initialFrameStatus()); setFlowStatus('已重做：画幅状态已重置，需重新准备'); void redo(); }}>
+          <button type="button" className="btn btn-secondary btn-sm" data-hybrid-redo disabled={busy || Boolean(services)} onClick={() => { setFrameStatus(initialFrameStatus()); setEditCommitted(null); setFlowStatus('已重做：画幅状态已重置，需重新准备'); void redo(); }}>
             重做（⇧⌘Z）
           </button>
         </div>

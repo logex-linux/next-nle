@@ -1357,6 +1357,293 @@ pub async fn motion_composite_compile(
     .await
 }
 
+/// Exact native input for `motion_template_bake` (Sprint 2B P1-05). The front
+/// end passes the template SVG frames; the native command rasterizes them
+/// offline into a transparent RGBA provider and binds it through the existing
+/// `Service::bake_motion` lane. Unknown keys are rejected here before any
+/// rasterization work and the optional key keeps the frozen absence semantics
+/// instead of accepting an explicit `null`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateBakeInput {
+    clip_id: String,
+    canvas_id: String,
+    expected_revision: u64,
+    #[serde(default, deserialize_with = "present")]
+    variant_id: Option<String>,
+    svg_frames: Vec<String>,
+}
+
+/// Staging directory that only survives a successful publish.
+struct TemplateStaging {
+    dir: std::path::PathBuf,
+    keep: bool,
+}
+impl Drop for TemplateStaging {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+fn template_uuid(value: &str, path: &str) -> Result<()> {
+    nle_core::schema::contract(nle_core::schema::Contract::Project)
+        .definition("Uuid", &json!(value))
+        .map_err(|error| NativeError {
+            code: error.code,
+            message: error.message,
+            data: json!({"path": path}),
+            retryable: false,
+        })
+}
+
+/// Window-free core of `motion_template_bake`.
+///
+/// The front end supplies the template SVG frames. This lane rasterizes them
+/// offline into a transparent RGBA provider under `.analysis/providers/` and
+/// binds it through `Service::bake_motion`, which re-snapshots the requested
+/// variant, re-checks the revision and re-verifies every `MgKey` determinant
+/// before publishing the `MgCache` receipt. Binding a cache artifact is not a
+/// project mutation, so no revision event is emitted.
+pub(crate) fn template_bake_response(session: &Session, input: TemplateBakeInput) -> Result<Value> {
+    template_uuid(&input.clip_id, "/clipId")?;
+    template_uuid(&input.canvas_id, "/canvasId")?;
+    session.check_revision(input.expected_revision)?;
+    let project = session
+        .service
+        .project_snapshot(input.variant_id.as_deref())?;
+    if project["revision"].as_u64() != Some(input.expected_revision) {
+        return Err(NativeError {
+            code: "REVISION_CONFLICT".into(),
+            message: "project revision changed before template bake".into(),
+            data: json!({
+                "expectedRevision": input.expected_revision,
+                "actualRevision": project["revision"],
+            }),
+            retryable: false,
+        });
+    }
+    let clip = project["tracks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|track| track["clips"].as_array().into_iter().flatten())
+        .find(|clip| clip["id"] == input.clip_id.as_str() && clip["type"] == "mg")
+        .ok_or_else(|| {
+            NativeError::new(
+                "NOT_FOUND",
+                "MG clip is missing from the project",
+                "/clipId",
+            )
+        })?;
+    if clip["shotId"] == "web-scene" || clip.get("webScene").is_some() {
+        return Err(NativeError::new(
+            "WEB_SCENE_REQUIRES_RENDER",
+            "Web Scene clips render through motion.webscene.render, not template bake",
+            "/clipId",
+        ));
+    }
+    let canvas = project["canvases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|canvas| canvas["id"] == input.canvas_id.as_str())
+        .ok_or_else(|| {
+            NativeError::new(
+                "NOT_FOUND",
+                "canvas is missing from the project",
+                "/canvasId",
+            )
+        })?;
+    let fps = &project["timebase"]["fps"];
+    let numerator = fps["numerator"]
+        .as_i64()
+        .filter(|value| *value > 0)
+        .ok_or_else(|| {
+            NativeError::new(
+                "VALIDATION_FAILED",
+                "project fps numerator must be a positive i64",
+                "/timebase/fps/numerator",
+            )
+        })?;
+    let denominator = fps["denominator"]
+        .as_i64()
+        .filter(|value| *value > 0)
+        .ok_or_else(|| {
+            NativeError::new(
+                "VALIDATION_FAILED",
+                "project fps denominator must be a positive i64",
+                "/timebase/fps/denominator",
+            )
+        })?;
+    let duration = nle_core::timeline::micros(&clip["durationMicros"])?;
+    if duration <= 0 {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            "template MG clip duration must be positive",
+            "/clipId",
+        ));
+    }
+    // Same rational ceiling the bridge re-checks: ceil(duration * fps / 1e6).
+    let denominator_micros = i128::from(denominator) * 1_000_000;
+    let required = (i128::from(duration) * i128::from(numerator) + denominator_micros - 1)
+        / denominator_micros;
+    let frame_count = u64::try_from(required).map_err(|_| {
+        NativeError::new(
+            "RESOURCE_LIMIT",
+            "template frame count overflow",
+            "/svgFrames",
+        )
+    })?;
+    if frame_count == 0 || frame_count > 600 {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            format!("template clip requires {frame_count} frames; the bake budget is 1..=600"),
+            "/svgFrames",
+        ));
+    }
+    if input.svg_frames.len() as u64 != frame_count {
+        return Err(NativeError::new(
+            "VALIDATION_FAILED",
+            format!(
+                "svgFrames has {} frames but the clip duration requires {frame_count}",
+                input.svg_frames.len()
+            ),
+            "/svgFrames",
+        ));
+    }
+    let (width, height) = nle_media::render::dimensions(canvas)?;
+    let engine = session.service.engine()?;
+    // Staging stays inside the confined `.analysis/providers/` namespace and
+    // carries a unique suffix so no two bakes share one staging directory.
+    let staging_key = nle_media::digest(
+        format!(
+            "{}-{}-{}-{}",
+            input.clip_id,
+            input.canvas_id,
+            input.expected_revision,
+            input.svg_frames.len()
+        )
+        .as_bytes(),
+    );
+    static TEMPLATE_STAGING_SEQ: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+    let staging_file = engine.root.output(&format!(
+        ".analysis/providers/.staging-{}-{}-{}-{}/frames.rgba",
+        input.clip_id,
+        &staging_key[..16],
+        std::process::id(),
+        TEMPLATE_STAGING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ))?;
+    let staging_dir = staging_file
+        .parent()
+        .ok_or_else(|| {
+            NativeError::new(
+                "TEMPLATE_RASTER_FAILED",
+                "staging path has no parent directory",
+                "/media",
+            )
+        })?
+        .to_path_buf();
+    let mut staging = TemplateStaging {
+        dir: staging_dir,
+        keep: false,
+    };
+    nle_media::template_bake::rasterize_svg_frames(
+        width,
+        height,
+        &input.svg_frames,
+        &staging_file,
+    )?;
+
+    // Content-addressed provider locator: identical raster bytes reuse one
+    // published file, and an existing file must hash to the same bytes.
+    let staged_hash = nle_media::hash_file(&staging_file)?;
+    let provider_hex = staged_hash
+        .strip_prefix("sha256:")
+        .unwrap_or(&staged_hash)
+        .to_owned();
+    let provider_locator = format!(".analysis/providers/{provider_hex}.rgba");
+    let provider_path = engine.root.output(&provider_locator)?;
+    let published_hash = match std::fs::hard_link(&staging_file, &provider_path) {
+        Ok(()) => staged_hash.clone(),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            nle_media::hash_file(&provider_path)?
+        }
+        Err(error) => {
+            return Err(NativeError::new(
+                "TEMPLATE_RASTER_FAILED",
+                format!("publish template provider failed: {error}"),
+                "/media",
+            ))
+        }
+    };
+    if published_hash != staged_hash {
+        return Err(NativeError::new(
+            "TEMPLATE_RASTER_FAILED",
+            "published template provider differs for identical raster bytes",
+            "/media",
+        ));
+    }
+    let _ = std::fs::remove_file(&staging_file);
+    let _ = std::fs::remove_dir_all(&staging.dir);
+    staging.keep = true;
+
+    // `MgKey` mirrors the exact determinants `Service::bake_motion` re-checks:
+    // raw clip props (not an effective merge), the base/canvas viewport, seed,
+    // handoff in/out and the clip's own overrides (omitted when empty).
+    let mut key_value = json!({
+        "shotId": clip["shotId"],
+        "sourceHash": staged_hash,
+        "props": clip["props"],
+        "viewport": canvas,
+        "seed": clip["seed"],
+        "handoffIn": clip.get("handoffIn").unwrap_or(&clip["handoff"]),
+        "handoffOut": clip.get("handoffOut").cloned().unwrap_or_else(|| json!({})),
+        "codec": "ffv1",
+        "fps": fps,
+        "durationMicros": clip["durationMicros"],
+    });
+    if let Some(overrides) = clip
+        .get("overrides")
+        .and_then(Value::as_array)
+        .filter(|items| !items.is_empty())
+    {
+        key_value["overrides"] = Value::Array(overrides.clone());
+    }
+    let key: nle_media::mg::MgKey = serde_json::from_value(key_value)?;
+    let receipt = session.service.bake_motion(
+        &input.clip_id,
+        key,
+        &provider_locator,
+        input.variant_id.as_deref(),
+        false,
+        input.expected_revision,
+    )?;
+    Ok(receipt)
+}
+
+/// `motion_template_bake` — rasterize template SVG frames offline, publish a
+/// transparent RGBA provider under `.analysis/providers/` and bind it through
+/// the existing `Service::bake_motion` lane. The strict native envelope is
+/// `{ input, expectedSessionId }`; binding a cache receipt is not a project
+/// mutation, so no revision event is emitted.
+#[tauri::command]
+pub async fn motion_template_bake(
+    request: Request<'_>,
+    state: State<'_, ManagedBackend>,
+) -> Result<Value> {
+    let envelope = session_envelope::<TemplateBakeInput>(invoke_body(&request)?)?;
+    let backend = state.inner().clone();
+    blocking(move || {
+        backend.with_active_session(&envelope.expected_session_id, |session| {
+            template_bake_response(session, envelope.input)
+        })
+    })
+    .await
+}
+
 /// Apply one admitted-run record through the bridge's admitted-run lane, then
 /// answer from the real native snapshot.
 ///

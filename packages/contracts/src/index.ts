@@ -50,6 +50,12 @@ export type {
   VariantMatrixConflict,
   VariantConflict,
   RunHandle,
+  WebSceneRenderParams,
+  WebSceneRenderResult,
+  WebSceneAdmission,
+  WebSceneAdmissionSample,
+  ProjectMgOverride,
+  ProjectWebSceneRef,
 } from './generated/rpc_mcp';
 export type { ProjectDocument as EvaluatedProjectDocument } from './generated/rpc_mcp';
 export type {

@@ -178,6 +178,383 @@
                 ]
               }
             }
+          },
+          "canvasLayout": {
+            "type": "object",
+            "title": "Per-canvas layout (derived, read-only)",
+            "description": "Layout overrides keyed by canvas aspect ratio; templates prefer this over the flat target/tracking props",
+            "additionalProperties": false,
+            "properties": {
+              "16:9": {
+                "type": "object",
+                "title": "Per-canvas layout entry (derived, read-only)",
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "width": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      },
+                      "height": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      }
+                    },
+                    "title": "Subject box for this canvas (normalized)"
+                  },
+                  "tracking": {
+                    "type": "object",
+                    "title": "Subject tracking (derived, read-only)",
+                    "additionalProperties": false,
+                    "required": [
+                      "clipStartMicros",
+                      "samples"
+                    ],
+                    "properties": {
+                      "clipStartMicros": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]*)$",
+                        "maxLength": 20
+                      },
+                      "samples": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 256,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "micros",
+                            "bbox",
+                            "confidence"
+                          ],
+                          "properties": {
+                            "micros": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9][0-9]*)$",
+                              "maxLength": 20
+                            },
+                            "bbox": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "x",
+                                "y",
+                                "width",
+                                "height"
+                              ],
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "width": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                },
+                                "height": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                }
+                              }
+                            },
+                            "confidence": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "breakBefore": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      },
+                      "fallback": {
+                        "enum": [
+                          "static",
+                          "hold"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "9:16": {
+                "type": "object",
+                "title": "Per-canvas layout entry (derived, read-only)",
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "width": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      },
+                      "height": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      }
+                    },
+                    "title": "Subject box for this canvas (normalized)"
+                  },
+                  "tracking": {
+                    "type": "object",
+                    "title": "Subject tracking (derived, read-only)",
+                    "additionalProperties": false,
+                    "required": [
+                      "clipStartMicros",
+                      "samples"
+                    ],
+                    "properties": {
+                      "clipStartMicros": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]*)$",
+                        "maxLength": 20
+                      },
+                      "samples": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 256,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "micros",
+                            "bbox",
+                            "confidence"
+                          ],
+                          "properties": {
+                            "micros": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9][0-9]*)$",
+                              "maxLength": 20
+                            },
+                            "bbox": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "x",
+                                "y",
+                                "width",
+                                "height"
+                              ],
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "width": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                },
+                                "height": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                }
+                              }
+                            },
+                            "confidence": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "breakBefore": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      },
+                      "fallback": {
+                        "enum": [
+                          "static",
+                          "hold"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "1:1": {
+                "type": "object",
+                "title": "Per-canvas layout entry (derived, read-only)",
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "width": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      },
+                      "height": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      }
+                    },
+                    "title": "Subject box for this canvas (normalized)"
+                  },
+                  "tracking": {
+                    "type": "object",
+                    "title": "Subject tracking (derived, read-only)",
+                    "additionalProperties": false,
+                    "required": [
+                      "clipStartMicros",
+                      "samples"
+                    ],
+                    "properties": {
+                      "clipStartMicros": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]*)$",
+                        "maxLength": 20
+                      },
+                      "samples": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 256,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "micros",
+                            "bbox",
+                            "confidence"
+                          ],
+                          "properties": {
+                            "micros": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9][0-9]*)$",
+                              "maxLength": 20
+                            },
+                            "bbox": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "x",
+                                "y",
+                                "width",
+                                "height"
+                              ],
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "width": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                },
+                                "height": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                }
+                              }
+                            },
+                            "confidence": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "breakBefore": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      },
+                      "fallback": {
+                        "enum": [
+                          "static",
+                          "hold"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -2901,6 +3278,383 @@
               }
             }
           },
+          "canvasLayout": {
+            "type": "object",
+            "title": "Per-canvas layout (derived, read-only)",
+            "description": "Layout overrides keyed by canvas aspect ratio; templates prefer this over the flat target/tracking props",
+            "additionalProperties": false,
+            "properties": {
+              "16:9": {
+                "type": "object",
+                "title": "Per-canvas layout entry (derived, read-only)",
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "width": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      },
+                      "height": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      }
+                    },
+                    "title": "Subject box for this canvas (normalized)"
+                  },
+                  "tracking": {
+                    "type": "object",
+                    "title": "Subject tracking (derived, read-only)",
+                    "additionalProperties": false,
+                    "required": [
+                      "clipStartMicros",
+                      "samples"
+                    ],
+                    "properties": {
+                      "clipStartMicros": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]*)$",
+                        "maxLength": 20
+                      },
+                      "samples": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 256,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "micros",
+                            "bbox",
+                            "confidence"
+                          ],
+                          "properties": {
+                            "micros": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9][0-9]*)$",
+                              "maxLength": 20
+                            },
+                            "bbox": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "x",
+                                "y",
+                                "width",
+                                "height"
+                              ],
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "width": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                },
+                                "height": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                }
+                              }
+                            },
+                            "confidence": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "breakBefore": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      },
+                      "fallback": {
+                        "enum": [
+                          "static",
+                          "hold"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "9:16": {
+                "type": "object",
+                "title": "Per-canvas layout entry (derived, read-only)",
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "width": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      },
+                      "height": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      }
+                    },
+                    "title": "Subject box for this canvas (normalized)"
+                  },
+                  "tracking": {
+                    "type": "object",
+                    "title": "Subject tracking (derived, read-only)",
+                    "additionalProperties": false,
+                    "required": [
+                      "clipStartMicros",
+                      "samples"
+                    ],
+                    "properties": {
+                      "clipStartMicros": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]*)$",
+                        "maxLength": 20
+                      },
+                      "samples": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 256,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "micros",
+                            "bbox",
+                            "confidence"
+                          ],
+                          "properties": {
+                            "micros": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9][0-9]*)$",
+                              "maxLength": 20
+                            },
+                            "bbox": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "x",
+                                "y",
+                                "width",
+                                "height"
+                              ],
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "width": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                },
+                                "height": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                }
+                              }
+                            },
+                            "confidence": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "breakBefore": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      },
+                      "fallback": {
+                        "enum": [
+                          "static",
+                          "hold"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "1:1": {
+                "type": "object",
+                "title": "Per-canvas layout entry (derived, read-only)",
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "width": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      },
+                      "height": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      }
+                    },
+                    "title": "Subject box for this canvas (normalized)"
+                  },
+                  "tracking": {
+                    "type": "object",
+                    "title": "Subject tracking (derived, read-only)",
+                    "additionalProperties": false,
+                    "required": [
+                      "clipStartMicros",
+                      "samples"
+                    ],
+                    "properties": {
+                      "clipStartMicros": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]*)$",
+                        "maxLength": 20
+                      },
+                      "samples": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 256,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "micros",
+                            "bbox",
+                            "confidence"
+                          ],
+                          "properties": {
+                            "micros": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9][0-9]*)$",
+                              "maxLength": 20
+                            },
+                            "bbox": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "x",
+                                "y",
+                                "width",
+                                "height"
+                              ],
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "width": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                },
+                                "height": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                }
+                              }
+                            },
+                            "confidence": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "breakBefore": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      },
+                      "fallback": {
+                        "enum": [
+                          "static",
+                          "hold"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
           "shape": {
             "type": "string",
             "enum": [
@@ -3360,6 +4114,383 @@
                   "static",
                   "hold"
                 ]
+              }
+            }
+          },
+          "canvasLayout": {
+            "type": "object",
+            "title": "Per-canvas layout (derived, read-only)",
+            "description": "Layout overrides keyed by canvas aspect ratio; templates prefer this over the flat target/tracking props",
+            "additionalProperties": false,
+            "properties": {
+              "16:9": {
+                "type": "object",
+                "title": "Per-canvas layout entry (derived, read-only)",
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "width": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      },
+                      "height": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      }
+                    },
+                    "title": "Subject box for this canvas (normalized)"
+                  },
+                  "tracking": {
+                    "type": "object",
+                    "title": "Subject tracking (derived, read-only)",
+                    "additionalProperties": false,
+                    "required": [
+                      "clipStartMicros",
+                      "samples"
+                    ],
+                    "properties": {
+                      "clipStartMicros": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]*)$",
+                        "maxLength": 20
+                      },
+                      "samples": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 256,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "micros",
+                            "bbox",
+                            "confidence"
+                          ],
+                          "properties": {
+                            "micros": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9][0-9]*)$",
+                              "maxLength": 20
+                            },
+                            "bbox": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "x",
+                                "y",
+                                "width",
+                                "height"
+                              ],
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "width": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                },
+                                "height": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                }
+                              }
+                            },
+                            "confidence": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "breakBefore": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      },
+                      "fallback": {
+                        "enum": [
+                          "static",
+                          "hold"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "9:16": {
+                "type": "object",
+                "title": "Per-canvas layout entry (derived, read-only)",
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "width": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      },
+                      "height": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      }
+                    },
+                    "title": "Subject box for this canvas (normalized)"
+                  },
+                  "tracking": {
+                    "type": "object",
+                    "title": "Subject tracking (derived, read-only)",
+                    "additionalProperties": false,
+                    "required": [
+                      "clipStartMicros",
+                      "samples"
+                    ],
+                    "properties": {
+                      "clipStartMicros": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]*)$",
+                        "maxLength": 20
+                      },
+                      "samples": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 256,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "micros",
+                            "bbox",
+                            "confidence"
+                          ],
+                          "properties": {
+                            "micros": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9][0-9]*)$",
+                              "maxLength": 20
+                            },
+                            "bbox": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "x",
+                                "y",
+                                "width",
+                                "height"
+                              ],
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "width": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                },
+                                "height": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                }
+                              }
+                            },
+                            "confidence": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "breakBefore": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      },
+                      "fallback": {
+                        "enum": [
+                          "static",
+                          "hold"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "1:1": {
+                "type": "object",
+                "title": "Per-canvas layout entry (derived, read-only)",
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "width": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      },
+                      "height": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1
+                      }
+                    },
+                    "title": "Subject box for this canvas (normalized)"
+                  },
+                  "tracking": {
+                    "type": "object",
+                    "title": "Subject tracking (derived, read-only)",
+                    "additionalProperties": false,
+                    "required": [
+                      "clipStartMicros",
+                      "samples"
+                    ],
+                    "properties": {
+                      "clipStartMicros": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]*)$",
+                        "maxLength": 20
+                      },
+                      "samples": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 256,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "micros",
+                            "bbox",
+                            "confidence"
+                          ],
+                          "properties": {
+                            "micros": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9][0-9]*)$",
+                              "maxLength": 20
+                            },
+                            "bbox": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "x",
+                                "y",
+                                "width",
+                                "height"
+                              ],
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "width": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                },
+                                "height": {
+                                  "type": "number",
+                                  "minimum": 0.01,
+                                  "maximum": 1
+                                }
+                              }
+                            },
+                            "confidence": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "breakBefore": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      },
+                      "fallback": {
+                        "enum": [
+                          "static",
+                          "hold"
+                        ]
+                      }
+                    }
+                  }
+                }
               }
             }
           },

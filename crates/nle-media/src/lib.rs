@@ -21,6 +21,7 @@ pub mod perception;
 pub mod quality;
 pub mod render;
 pub mod stream;
+pub mod template_bake;
 pub mod web_scene;
 pub use ffmpeg::{proxy_cache_key, Ffmpeg, MediaConfig};
 pub use render::{Frame, RenderEngine, RenderSnapshot};

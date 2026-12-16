@@ -1,8 +1,16 @@
 /** Pure preview composition: which clips are on screen at time t, and the exact MG render requests. */
 import type { FootageClip, MgClip, Project, SubtitleClip } from '@next-nle/contracts';
-import { durationInFramesFromMicros, type Handoff, type Orientation, type RenderRequest } from '@next-nle/motion-engine';
+import {
+  durationInFramesFromMicros,
+  resolveTemplateEffectiveProps,
+  type Handoff,
+  type Orientation,
+  type RenderRequest,
+} from '@next-nle/motion-engine';
+import { getLibraryShot } from '@next-nle/shot-library';
 import { applyPatch } from '../bridge/json-patch';
 import { frameAt } from '../timeline/geometry';
+import { isWebSceneClip } from '../webscene/model';
 
 export interface MgLayer {
   clip: MgClip;
@@ -23,6 +31,41 @@ export function canvasFor(project: Project, orientation: Orientation): Project['
   return project.canvases.find((c) => c.aspectRatio === orientation) ?? project.canvases[0];
 }
 
+/**
+ * Effective template props of one MG clip (Sprint 2B P1-07): `baseProps` with
+ * the clip's `target: 'template'` overrides applied, validated against the
+ * shot's `propsSchema` (motion-engine `resolveTemplateEffectiveProps`).
+ *
+ * - `target: 'scene'` overrides are ignored: they address the Web Scene DOM and
+ *   are applied by the admitted backend frame, never to template props.
+ * - A Web Scene clip keeps `baseProps` verbatim.
+ * - A clip without overrides — and an unknown shot, whose error belongs to the
+ *   render entry — returns `baseProps` unchanged (no schema validation, so the
+ *   legacy determinant/cache bytes cannot move).
+ * Throws `WebSceneError('OVERRIDE_INVALID')` for invalid overrides.
+ */
+export function templateEffectiveProps(clip: MgClip, baseProps: Record<string, unknown>): Record<string, unknown> {
+  if (isWebSceneClip(clip)) return baseProps;
+  const overrides: unknown = clip.overrides;
+  if (!Array.isArray(overrides) || overrides.length === 0) return baseProps;
+  const shot = getLibraryShot(clip.shotId);
+  if (!shot) return baseProps;
+  return resolveTemplateEffectiveProps(baseProps, overrides, shot.definition.propsSchema);
+}
+
+/**
+ * Preview/QC guard: an invalid override is rejected by the backend before it
+ * can reach a project, so a malformed one must never take down the preview
+ * render — it falls back to the raw base props for this frame.
+ */
+function previewEffectiveProps(clip: MgClip, baseProps: Record<string, unknown>): Record<string, unknown> {
+  try {
+    return templateEffectiveProps(clip, baseProps);
+  } catch {
+    return baseProps;
+  }
+}
+
 /** MG render request for a clip at a timeline time (frame mapping uses exact rational math). */
 export function mgRequest(project: Project, clip: MgClip, micros: number, orientation: Orientation, propsOverride?: Record<string, unknown>): RenderRequest {
   const fps = project.timebase.fps;
@@ -30,13 +73,16 @@ export function mgRequest(project: Project, clip: MgClip, micros: number, orient
   const local = Math.max(0, micros - Number(clip.startMicros));
   const frame = Math.min(durationInFrames - 1, frameAt(local, fps));
   const canvas = canvasFor(project, orientation);
+  // Drafts (`propsOverride`) are a live base edit; clip template overrides are
+  // applied on top of that base, exactly once, so preview and native bake agree.
+  const baseProps = { ...clip.props, ...(propsOverride ?? {}) };
   return {
     shotId: clip.shotId,
     frame,
     fpsNumerator: fps.numerator,
     fpsDenominator: fps.denominator,
     durationInFrames,
-    props: { ...clip.props, ...(propsOverride ?? {}) },
+    props: previewEffectiveProps(clip, baseProps),
     viewport: { width: canvas.width, height: canvas.height, orientation, safeArea: canvas.safeArea },
     seed: clip.seed,
     handoff: clip.handoff as Handoff,

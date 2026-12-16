@@ -13,8 +13,6 @@ import { runNativeQc, type NativeQcResult } from './native-audit';
 import { buildReceipt, RECEIPT_LABEL } from './receipt';
 import { freezeRevisionLog, type RevisionEntry } from './revision-log';
 import { SubjectEvidenceFields, type SubjectEvidenceSelection } from './SubjectEvidenceFields';
-import { WebSceneQcBlocked } from './WebSceneQcBlocked';
-import { isWebSceneClip } from '../webscene/model';
 
 type Phase = 'idle' | 'running' | 'done' | 'error';
 
@@ -25,9 +23,13 @@ interface VariantSource {
   error: string | null;
 }
 
-/** Native QC entry point: a Web Scene clip is blocked here too (never template-audited). */
+/**
+ * Native QC entry point: every MG clip — a Web Scene clip included — is
+ * proven against the native pinned Program paint and the bound native MG cache
+ * (Sprint 2B P1-05). An unbound or stale clip fails closed with the native
+ * error; it is never audited through the template registry.
+ */
 export function NativeQc({ project, clip }: { project: Project; clip: MgClip }) {
-  if (isWebSceneClip(clip)) return <WebSceneQcBlocked mode="native" />;
   return <NativeQcInner project={project} clip={clip} />;
 }
 
