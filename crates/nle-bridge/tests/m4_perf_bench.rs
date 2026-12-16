@@ -309,13 +309,12 @@ fn run_segment_probe(helper: &Path, frame: &Frame, quality: &str, work: &Path) -
 
 fn capability_matrix(
     ffmpeg: &nle_media::Ffmpeg,
-    helper: &Path,
+    (helper, small_frame): (&Path, &Frame),
     root: &ProjectRoot,
     service: &Service,
     work: &Path,
     canvas: &Value,
     fps: &Value,
-    small_frame: &Frame,
 ) -> Value {
     stage("capabilities: encoders, helper health/segment, perception, HEVC-alpha");
     let encoders = ffmpeg.encoders().unwrap_or_default();
@@ -564,13 +563,12 @@ fn m4_sprint2b_perf_bench() {
     std::fs::create_dir_all(&capability_work).unwrap();
     let capabilities = capability_matrix(
         &ffmpeg,
-        &helper,
+        (&helper, &small_frame),
         &root,
         &service,
         &capability_work,
         &canvas,
         &fps,
-        &small_frame,
     );
     checkpoint("capabilities");
 
