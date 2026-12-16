@@ -8,7 +8,8 @@
  *    `window.__NLE_PROJECT__`. If it cannot attach, the boot screen says why and
  *    offers open/create — it never substitutes the mock silently.
  *  - in a plain browser: the in-process mock (`?project=stress` for the 196-clip
- *    timeline). `?bridge=mock` forces it inside the shell for UI debugging.
+ *    timeline, `?project=stress220` for the 236-clip 200+ clip perf project).
+ *    `?bridge=mock` forces it inside the shell for UI debugging.
  */
 import { formatI64Micros, type CommandBody, type EditorCommand, type Project } from '@next-nle/contracts';
 import { getProgramPin } from '../bridge/native-render';
@@ -39,7 +40,11 @@ export function hasBridge(): boolean {
 const newId = () => crypto.randomUUID();
 
 function mockFor(params: URLSearchParams): MockBridge {
-  return new MockBridge(params.get('project') === 'stress' ? buildStressProject() : buildDemoProject());
+  const project = params.get('project');
+  // `stress220` is the same deterministic stress generator scaled to 50 clips per
+  // extra row (236 clips) — the 200+ clip workload the M4 UI perf receipts measure.
+  if (project === 'stress220') return new MockBridge(buildStressProject({ clipsPerTrack: 50, name: 'Stress · 236 clips' }));
+  return new MockBridge(project === 'stress' ? buildStressProject() : buildDemoProject());
 }
 
 function currentVariant(project: Project, variantId: string | null): string | null {

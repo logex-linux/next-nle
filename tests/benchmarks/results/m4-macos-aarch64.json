@@ -1,0 +1,1275 @@
+{
+  "arch": "aarch64",
+  "c05Comparator": {
+    "exitCode": 0,
+    "frames": "0,1,15,29",
+    "kind": "historical",
+    "productionC05": "UNVERIFIED",
+    "productionC05Reason": "production kind requires an independent full-frame reference hash sequence, a predeclared semantic ROI manifest and shared-clock audio inputs; those belong to the flagship 16:9+9:16 C05 receipt. This run is explicitly tagged historical/sampled and is not a production C05 acceptance.",
+    "resultPath": "/Users/linnx/Documents/开发/07-nle/target/m4-sprint2b/perf/c05-h264-sampled.json",
+    "status": "PASS",
+    "stderrTail": [],
+    "stdoutTail": [
+      "}",
+      "  }",
+      "    \"overallPass\": true",
+      "    \"errors\": 0,",
+      "    },"
+    ],
+    "summary": {
+      "controls": {
+        "confirmed": 1,
+        "total": 1,
+        "unexpected": 0
+      },
+      "errors": 0,
+      "historical": {
+        "failed": 2,
+        "passed": 9,
+        "total": 11
+      },
+      "overallPass": true,
+      "production": {
+        "failed": 0,
+        "passed": 0,
+        "total": 0
+      }
+    }
+  },
+  "capabilities": {
+    "coreml": {
+      "declaredInPerceptionCapabilities": {
+        "available": false,
+        "backend": "coreml",
+        "determinism": "unverified",
+        "fallback": {
+          "backend": "rgba-edge-saliency-v1",
+          "reason": "auto selection uses the deterministic local rgba-edge-saliency-v1 analyzer"
+        },
+        "platform": "macos-arm64",
+        "reason": "/System/Library/Frameworks/CoreML.framework is present, but no CoreML model or binding is shipped and model identity requires a content hash; SDK detection is not availability"
+      },
+      "frameworkPath": "/System/Library/Frameworks/CoreML.framework",
+      "frameworkPresent": false,
+      "reason": "CoreML.framework exists on this macOS host, but no CoreML model or binding is shipped in next-nle; model identity would require a content hash. Not fabricated as available.",
+      "status": "unavailable"
+    },
+    "encoders": {
+      "encoderCount": 111,
+      "ffv1": true,
+      "h264_videotoolbox": true,
+      "hevc_videotoolbox": true,
+      "libx264": true,
+      "libx265": true,
+      "prores_ks": true
+    },
+    "generatedAt": "2026-12-16T07:44:50Z",
+    "hevcAlphaPreferredBake": {
+      "codecValidation": {
+        "alphaMaeLimit": 1,
+        "blackAndWhiteCompositeMaeLimit": 2,
+        "cacheEpoch": 3,
+        "decode": "software-alpha-bt709-tv-to-full",
+        "encodedSha256": "sha256:111596f805af1eaf9c6ace708a7377bb78047aca984174579b3a8a4cb039d792",
+        "hardwarePolicy": "required-for-hevc-alpha",
+        "method": "first-middle-last-real-RGBA-roundtrip",
+        "rgbMaeLimit": 2,
+        "samples": [
+          {
+            "frame": 0,
+            "metrics": {
+              "alphaMae": 0.0,
+              "blackCompositeMae": 0.6963252314814815,
+              "maxAlphaError": 0,
+              "maxRgbError": 6,
+              "overToleranceRatio": 0.0,
+              "rgbMae": 1.7702546296296295,
+              "translucentPixels": 2304,
+              "transparentPixels": 0,
+              "transparentPixelsPreserved": 0,
+              "whiteCompositeMae": 0.6963252314814815
+            }
+          },
+          {
+            "frame": 15,
+            "metrics": {
+              "alphaMae": 0.0,
+              "blackCompositeMae": 0.7081886574074074,
+              "maxAlphaError": 0,
+              "maxRgbError": 6,
+              "overToleranceRatio": 0.0,
+              "rgbMae": 1.8462094907407407,
+              "translucentPixels": 2304,
+              "transparentPixels": 0,
+              "transparentPixelsPreserved": 0,
+              "whiteCompositeMae": 0.7081886574074074
+            }
+          },
+          {
+            "frame": 29,
+            "metrics": {
+              "alphaMae": 0.0,
+              "blackCompositeMae": 0.7112268518518519,
+              "maxAlphaError": 0,
+              "maxRgbError": 6,
+              "overToleranceRatio": 0.0,
+              "rgbMae": 1.8611111111111112,
+              "translucentPixels": 2304,
+              "transparentPixels": 0,
+              "transparentPixelsPreserved": 0,
+              "whiteCompositeMae": 0.7112268518518519
+            }
+          }
+        ],
+        "status": "pass"
+      },
+      "encodedBytes": 24177,
+      "encodedCodec": "hevc_videotoolbox",
+      "fallbacks": [],
+      "note": "preferred requests hardware HEVC-alpha; a fallback to ProRes/FFV1 is reported as DEGRADED, never hidden",
+      "rawBytes": 276480,
+      "requestedCodec": "preferred",
+      "status": "PASS"
+    },
+    "hevcVideotoolboxAlphaOption": true,
+    "host": {
+      "arch": "aarch64",
+      "chrome": {
+        "path": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "present": true
+      },
+      "cpu": "Apple M4",
+      "ffmpeg": "ffmpeg version 8.0.1 Copyright (c) 2000-2025 the FFmpeg developers",
+      "ffprobeConfigured": true,
+      "logicalCpus": "10",
+      "memoryBytes": "17179869184",
+      "node": "v24.18.0",
+      "os": "macos",
+      "osBuild": "24H241",
+      "osVersion": "15.8.3",
+      "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)"
+    },
+    "perceptionCapabilitiesRpc": {
+      "capabilities": [
+        {
+          "available": true,
+          "backend": "rgba-edge-saliency-v1",
+          "determinism": "deterministic",
+          "platform": "macos-arm64"
+        },
+        {
+          "available": true,
+          "backend": "apple-vision",
+          "determinism": "unverified",
+          "fallback": {
+            "backend": "rgba-edge-saliency-v1",
+            "reason": "auto selection keeps the deterministic local fallback; explicit apple-vision requests use the semantic helper"
+          },
+          "modelId": "VNDetectHumanRectangles",
+          "modelVersion": "24H241",
+          "platform": "macos-arm64"
+        },
+        {
+          "available": false,
+          "backend": "coreml",
+          "determinism": "unverified",
+          "fallback": {
+            "backend": "rgba-edge-saliency-v1",
+            "reason": "auto selection uses the deterministic local rgba-edge-saliency-v1 analyzer"
+          },
+          "platform": "macos-arm64",
+          "reason": "/System/Library/Frameworks/CoreML.framework is present, but no CoreML model or binding is shipped and model identity requires a content hash; SDK detection is not availability"
+        }
+      ],
+      "contractVersion": "1.2.0"
+    },
+    "perceptionCapabilitiesRpcError": null,
+    "visionHelper": {
+      "fingerprint": "sha256:5cffb6878e068e0f6e9605eda43680d2f141bbfcc070cc2d23c1c4d2f71c85d6",
+      "health": {
+        "model": "VNDetectHumanRectangles",
+        "ok": true,
+        "segmentation": true,
+        "segmentationModel": "VNGeneratePersonSegmentationRequest"
+      },
+      "path": "/Users/linnx/Documents/开发/07-nle/apps/desktop/src-tauri/resources/nle-vision-helper",
+      "segmentAccurate": {
+        "inputFrame": {
+          "height": 384,
+          "sha256": "sha256:ca1c306d4fe1138ecb8d942f090ff838d390960e0eac18f67ba6d6bc812a7607",
+          "width": 512
+        },
+        "maxMs": 108.331875,
+        "medianMs": 103.7705,
+        "minMs": 102.000333,
+        "note": "helper invoked through /usr/bin/time -l; RSS is that child process only",
+        "quality": "accurate",
+        "samples": [
+          {
+            "childMaxRssBytes": 61734912,
+            "exitOk": true,
+            "header": {
+              "format": "gray8",
+              "height": 1512,
+              "quality": "accurate",
+              "width": 2016
+            },
+            "milliseconds": 108.331875,
+            "payloadBytes": 3048192,
+            "payloadSha256": "sha256:d59ea1168b5fdbf9f3164d235c905c4b86d3aa6659f4d88eb4760951631465e6"
+          },
+          {
+            "childMaxRssBytes": 61587456,
+            "exitOk": true,
+            "header": {
+              "format": "gray8",
+              "height": 1512,
+              "quality": "accurate",
+              "width": 2016
+            },
+            "milliseconds": 103.7705,
+            "payloadBytes": 3048192,
+            "payloadSha256": "sha256:d59ea1168b5fdbf9f3164d235c905c4b86d3aa6659f4d88eb4760951631465e6"
+          },
+          {
+            "childMaxRssBytes": 61964288,
+            "exitOk": true,
+            "header": {
+              "format": "gray8",
+              "height": 1512,
+              "quality": "accurate",
+              "width": 2016
+            },
+            "milliseconds": 102.000333,
+            "payloadBytes": 3048192,
+            "payloadSha256": "sha256:d59ea1168b5fdbf9f3164d235c905c4b86d3aa6659f4d88eb4760951631465e6"
+          }
+        ],
+        "warmup": {
+          "childMaxRssBytes": 61833216,
+          "exitOk": true,
+          "header": {
+            "format": "gray8",
+            "height": 1512,
+            "quality": "accurate",
+            "width": 2016
+          },
+          "milliseconds": 112.110375,
+          "payloadBytes": 3048192,
+          "payloadSha256": "sha256:d59ea1168b5fdbf9f3164d235c905c4b86d3aa6659f4d88eb4760951631465e6"
+        }
+      },
+      "segmentBalanced": {
+        "inputFrame": {
+          "height": 384,
+          "sha256": "sha256:ca1c306d4fe1138ecb8d942f090ff838d390960e0eac18f67ba6d6bc812a7607",
+          "width": 512
+        },
+        "maxMs": 64.55666599999999,
+        "medianMs": 60.945042,
+        "minMs": 60.854291999999994,
+        "note": "helper invoked through /usr/bin/time -l; RSS is that child process only",
+        "quality": "balanced",
+        "samples": [
+          {
+            "childMaxRssBytes": 33488896,
+            "exitOk": true,
+            "header": {
+              "format": "gray8",
+              "height": 384,
+              "quality": "balanced",
+              "width": 512
+            },
+            "milliseconds": 64.55666599999999,
+            "payloadBytes": 196608,
+            "payloadSha256": "sha256:da2c109ed15223b2a3d0e51de36f090871687a9ce8b96c7df0f8d39f3aa32020"
+          },
+          {
+            "childMaxRssBytes": 33734656,
+            "exitOk": true,
+            "header": {
+              "format": "gray8",
+              "height": 384,
+              "quality": "balanced",
+              "width": 512
+            },
+            "milliseconds": 60.945042,
+            "payloadBytes": 196608,
+            "payloadSha256": "sha256:da2c109ed15223b2a3d0e51de36f090871687a9ce8b96c7df0f8d39f3aa32020"
+          },
+          {
+            "childMaxRssBytes": 33521664,
+            "exitOk": true,
+            "header": {
+              "format": "gray8",
+              "height": 384,
+              "quality": "balanced",
+              "width": 512
+            },
+            "milliseconds": 60.854291999999994,
+            "payloadBytes": 196608,
+            "payloadSha256": "sha256:da2c109ed15223b2a3d0e51de36f090871687a9ce8b96c7df0f8d39f3aa32020"
+          }
+        ],
+        "warmup": {
+          "childMaxRssBytes": 33701888,
+          "exitOk": true,
+          "header": {
+            "format": "gray8",
+            "height": 384,
+            "quality": "balanced",
+            "width": 512
+          },
+          "milliseconds": 144.72095900000002,
+          "payloadBytes": 196608,
+          "payloadSha256": "sha256:da2c109ed15223b2a3d0e51de36f090871687a9ce8b96c7df0f8d39f3aa32020"
+        }
+      }
+    }
+  },
+  "environment": {
+    "NLE_FFMPEG": "/opt/homebrew/bin/ffmpeg",
+    "NLE_FFPROBE": "/opt/homebrew/bin/ffprobe",
+    "NLE_VISION_HELPER": "/Users/linnx/Documents/开发/07-nle/apps/desktop/src-tauri/resources/nle-vision-helper",
+    "NLE_WEB_SCENE_RENDERER": "unset",
+    "mediaConfig": "MediaConfig::default() with ffmpeg/ffprobe from NLE_FFMPEG/NLE_FFPROBE (PATH also carries Homebrew FFmpeg)",
+    "webSceneRendererOverridePresentAtStart": false
+  },
+  "fixtures": {
+    "human16x9": {
+      "bytes": 786892,
+      "sha256": "sha256:fbfb6a28d8e143bd4184008290ccf05393a0b9f9e504a4aab48dc45df3c3214d",
+      "source": "target/m4-sprint1/e2e/media/human-16x9.mp4"
+    },
+    "project": {
+      "canvases": [
+        {
+          "aspectRatio": "16:9",
+          "height": 1080,
+          "id": "22222222-2222-4222-8222-222222222221",
+          "safeArea": {
+            "bottom": 0.05,
+            "left": 0.05,
+            "right": 0.05,
+            "top": 0.05
+          },
+          "width": 1920
+        },
+        {
+          "aspectRatio": "9:16",
+          "height": 1920,
+          "id": "22222222-2222-4222-8222-222222222222",
+          "safeArea": {
+            "bottom": 0.05,
+            "left": 0.05,
+            "right": 0.05,
+            "top": 0.05
+          },
+          "width": 1080
+        }
+      ],
+      "fileName": "project.json",
+      "fps": {
+        "denominator": 1,
+        "numerator": 30
+      },
+      "id": "11111111-1111-4111-8111-11111111112b",
+      "schemaVersion": "1.3.0"
+    },
+    "tone48k": {
+      "bytes": 1632044,
+      "sha256": "sha256:61fc888b277bd736ae28468ccf12cb3f19418c46287b66555038c4915792eb7b",
+      "source": "target/m4-sprint1/e2e/media/tone-48k.wav"
+    },
+    "visionHelper": {
+      "bytes": 105696,
+      "path": "/Users/linnx/Documents/开发/07-nle/apps/desktop/src-tauri/resources/nle-vision-helper",
+      "sha256": "sha256:5cffb6878e068e0f6e9605eda43680d2f141bbfcc070cc2d23c1c4d2f71c85d6"
+    }
+  },
+  "generatedAt": "2026-12-16T07:45:23Z",
+  "git": {
+    "branch": "feat/m4-hybrid-fusion",
+    "head": "9fd81eed18d10debb2d8a4d7b957047293c4129e",
+    "note": "the benchmark test file and receipts of this run are uncommitted working-tree additions",
+    "statusPorcelain": "M apps/desktop/src/design-system/tokens.ts\n M apps/desktop/src/mock/demo-project.ts\n M apps/desktop/src/state/session.ts\n?? apps/desktop/scripts/m4-ui-audit.ts\n?? apps/desktop/src/design-system/contrast.ts\n?? apps/desktop/tests/m4-accessibility-resilience.test.ts\n?? crates/nle-bridge/tests/m4_perf_bench.rs\n?? docs/RELEASE-SECURITY-ROLLBACK.md"
+  },
+  "honestStatus": {
+    "aggregateChildRss": "NOT MEASURED",
+    "c05Production": "UNVERIFIED (needs flagship reference hashes + ROI manifest + audio; sampled historical comparator result recorded separately)",
+    "c05SampledHistorical": "PASS",
+    "coreml": "unavailable",
+    "hevcAlphaEncodedCodec": "hevc_videotoolbox",
+    "hevcAlphaPreferredBake": "PASS",
+    "longHourSoak": "NOT RUN",
+    "rgbaEdgeSaliencyV1": {
+      "available": true,
+      "reason": null
+    },
+    "segmentationStatus": "unverified determinism status carried by the helper (see perception.capabilities.get); no new determinism claim is made here",
+    "whisperOrSemanticModels": "NOT RUN"
+  },
+  "methodology": {
+    "artifactPolicy": "benchmark media/analysis artifacts live under the fresh temp project roots; receipts and capability matrix are written under target/m4-sprint2b/perf",
+    "childProcesses": "FFmpeg, ffprobe, the Apple Vision helper and the Web Scene Node/Chrome helper run as child processes and are not included in parent RSS",
+    "clock": "std::time::Instant, wall clock milliseconds",
+    "projectRoot": "/var/folders/19/cs23cf1s5qq1yg7pp7jg39_80000gn/T/m4-sprint2b-perf-65441",
+    "quantile": "nearest-rank, identical to tests/benchmarks/bench_perf.rs",
+    "rss": "parent process getrusage(RUSAGE_SELF).ru_maxrss (macOS: bytes), process lifetime high-water mark; checkpoints below show when it grew; NOT an aggregate child-process peak",
+    "sampleCounts": {
+      "commandBatch100": 30,
+      "exportFfv1": 3,
+      "exportFfv1Hybrid": 1,
+      "exportH264": 3,
+      "playbackColdSeek": 30,
+      "playbackWarmDecode": 30,
+      "probe": 30,
+      "proxyCachedHit": 30,
+      "proxyColdPrepare": 10,
+      "renderHybridBehindSubjectCold": 1,
+      "renderHybridBehindSubjectWarm": 30,
+      "renderMgCacheHit": 30,
+      "renderWebSceneCacheHit": 30
+    },
+    "warmup": "explicit warm-up calls per metric, excluded from samples; no outlier removal",
+    "webSceneRoot": "/var/folders/19/cs23cf1s5qq1yg7pp7jg39_80000gn/T/m4-sprint2b-perf-web-65441"
+  },
+  "metrics": {
+    "commandBatch100": {
+      "definition": "nle_core::Editor::apply(all_or_nothing transaction of 100 project.patch commands replacing /tracks/0/name), core only, no IPC",
+      "input": {
+        "commands": 100,
+        "finalRevision": 40,
+        "projectId": "11111111-1111-4111-8111-11111111112b"
+      },
+      "max": 2.965583,
+      "mean": 1.7444958,
+      "min": 1.405042,
+      "outliers": "none removed; only explicit warm-up calls are excluded",
+      "p50": 1.6035000000000001,
+      "p95": 2.573834,
+      "p99": 2.965583,
+      "quantile": "nearest-rank",
+      "samples": 30,
+      "unit": "ms",
+      "warmupDiscarded": 10
+    },
+    "exportFfv1": {
+      "definition": "engine.export_lossless(&mg_only_snapshot, locator, 0, 1000000): 30 frames (1 s @30fps) 1920x1080 straight RGBA FFV1 + PCM, shared preview/export render path, distinct output locator per sample",
+      "input": {
+        "dimensions": [
+          1920,
+          1080
+        ],
+        "fps": {
+          "denominator": 1,
+          "numerator": 30
+        },
+        "frames": 30,
+        "framesPerSecondEachSample": [
+          72.79942498743246,
+          75.96403103130667,
+          53.32866013099524
+        ],
+        "framesPerSecondMean": 65.71433409881112,
+        "parity": [
+          {
+            "alphaPolicy": "straight-rgba",
+            "bytes": 29517485,
+            "codec": "ffv1",
+            "decodedFrames": 30,
+            "encoder": "ffv1",
+            "firstFrameHash": "sha256:116f94528b43376f5a946474d0b2a77d9f9dec9a77d4714910676042de8d4786",
+            "frameHashParity": true,
+            "frames": 30,
+            "lastFrameHash": "sha256:130c9f84f398f1155dac37388b5daab735b15d6fc8e38206d8376cdb2b4625a6",
+            "locator": "perf-ffv1-0.mkv",
+            "pipeline": "preview-frame-export-shared",
+            "profile": "ffv1"
+          },
+          {
+            "alphaPolicy": "straight-rgba",
+            "bytes": 29517485,
+            "codec": "ffv1",
+            "decodedFrames": 30,
+            "encoder": "ffv1",
+            "firstFrameHash": "sha256:116f94528b43376f5a946474d0b2a77d9f9dec9a77d4714910676042de8d4786",
+            "frameHashParity": true,
+            "frames": 30,
+            "lastFrameHash": "sha256:130c9f84f398f1155dac37388b5daab735b15d6fc8e38206d8376cdb2b4625a6",
+            "locator": "perf-ffv1-1.mkv",
+            "pipeline": "preview-frame-export-shared",
+            "profile": "ffv1"
+          },
+          {
+            "alphaPolicy": "straight-rgba",
+            "bytes": 29517485,
+            "codec": "ffv1",
+            "decodedFrames": 30,
+            "encoder": "ffv1",
+            "firstFrameHash": "sha256:116f94528b43376f5a946474d0b2a77d9f9dec9a77d4714910676042de8d4786",
+            "frameHashParity": true,
+            "frames": 30,
+            "lastFrameHash": "sha256:130c9f84f398f1155dac37388b5daab735b15d6fc8e38206d8376cdb2b4625a6",
+            "locator": "perf-ffv1-2.mkv",
+            "pipeline": "preview-frame-export-shared",
+            "profile": "ffv1"
+          }
+        ],
+        "samples": 3
+      },
+      "max": 562.549292,
+      "mean": 456.521403,
+      "min": 394.92375000000004,
+      "outliers": "none removed; only explicit warm-up calls are excluded",
+      "p50": 412.091167,
+      "p95": 562.549292,
+      "p99": 562.549292,
+      "quantile": "nearest-rank",
+      "samples": 3,
+      "unit": "ms",
+      "warmupDiscarded": 0
+    },
+    "exportFfv1Hybrid": {
+      "bytes": 9699479,
+      "codec": "ffv1",
+      "decodedFrames": 6,
+      "definition": "single-sample FFV1 export of a real-footage + behind_subject MG window; every frame runs Apple Vision segmentation inside the shared render_frame path",
+      "dimensions": [
+        1920,
+        1080
+      ],
+      "durationMicros": 200000,
+      "firstFrameHash": "sha256:7a82505e08cadede6e980198a50b7688da8ccdc9fcc5c378d8a0a7fa8eae74c8",
+      "frameHashParity": true,
+      "frames": 6,
+      "framesPerSecond": 5.729013595081984,
+      "lastFrameHash": "sha256:d4bcea279f953e389a45ced6c104b40b2290f8f68a472202f15a378274c59079",
+      "milliseconds": 1047.3007089999999,
+      "pipeline": "preview-frame-export-shared",
+      "samples": 1
+    },
+    "exportH264Delivery": {
+      "definition": "engine.export_profile(ExportProfile::H264, locator.mp4, 0, 1000000): 30 frames (1 s @30fps) 1920x1080 opaque-black libx264 -qp 1 with the frozen C05 BT.709 limited/left-chroma conversion, distinct output locator per sample",
+      "input": {
+        "dimensions": [
+          1920,
+          1080
+        ],
+        "fps": {
+          "denominator": 1,
+          "numerator": 30
+        },
+        "frames": 30,
+        "framesPerSecondEachSample": [
+          23.214463577149303,
+          26.017758695251167,
+          19.633806600787608
+        ],
+        "framesPerSecondMean": 22.65100789906711,
+        "note": "lossy 4:2:0 delivery; never comparable to lossless FFV1 throughput as a speedup",
+        "receipts": [
+          {
+            "acceleration": "software",
+            "alphaPolicy": "opaque-black",
+            "bytes": 14438517,
+            "codec": "libx264",
+            "conversion": "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:flags=accurate_rnd+full_chroma_int+bitexact",
+            "encoder": "libx264 -qp 1",
+            "fallbacks": [],
+            "frames": 30,
+            "locator": "perf-h264-0.mp4",
+            "probeContainer": "mov,mp4,m4a,3gp,3g2,mj2",
+            "probeStreams": [
+              {
+                "codec": "h264",
+                "height": 1080,
+                "index": 0,
+                "kind": "video",
+                "width": 1920
+              },
+              {
+                "channels": 2,
+                "codec": "aac",
+                "index": 1,
+                "kind": "audio",
+                "sampleRate": 48000
+              }
+            ],
+            "profile": "h264"
+          },
+          {
+            "acceleration": "software",
+            "alphaPolicy": "opaque-black",
+            "bytes": 14438517,
+            "codec": "libx264",
+            "conversion": "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:flags=accurate_rnd+full_chroma_int+bitexact",
+            "encoder": "libx264 -qp 1",
+            "fallbacks": [],
+            "frames": 30,
+            "locator": "perf-h264-1.mp4",
+            "probeContainer": "mov,mp4,m4a,3gp,3g2,mj2",
+            "probeStreams": [
+              {
+                "codec": "h264",
+                "height": 1080,
+                "index": 0,
+                "kind": "video",
+                "width": 1920
+              },
+              {
+                "channels": 2,
+                "codec": "aac",
+                "index": 1,
+                "kind": "audio",
+                "sampleRate": 48000
+              }
+            ],
+            "profile": "h264"
+          },
+          {
+            "acceleration": "software",
+            "alphaPolicy": "opaque-black",
+            "bytes": 14438517,
+            "codec": "libx264",
+            "conversion": "scale=out_color_matrix=bt709:out_range=tv:out_chroma_loc=left:flags=accurate_rnd+full_chroma_int+bitexact",
+            "encoder": "libx264 -qp 1",
+            "fallbacks": [],
+            "frames": 30,
+            "locator": "perf-h264-2.mp4",
+            "probeContainer": "mov,mp4,m4a,3gp,3g2,mj2",
+            "probeStreams": [
+              {
+                "codec": "h264",
+                "height": 1080,
+                "index": 0,
+                "kind": "video",
+                "width": 1920
+              },
+              {
+                "channels": 2,
+                "codec": "aac",
+                "index": 1,
+                "kind": "audio",
+                "sampleRate": 48000
+              }
+            ],
+            "profile": "h264"
+          }
+        ],
+        "samples": 3
+      },
+      "max": 1527.97675,
+      "mean": 1324.444375,
+      "min": 1153.058584,
+      "outliers": "none removed; only explicit warm-up calls are excluded",
+      "p50": 1292.297791,
+      "p95": 1527.97675,
+      "p99": 1527.97675,
+      "quantile": "nearest-rank",
+      "samples": 3,
+      "unit": "ms",
+      "warmupDiscarded": 0
+    },
+    "mgBake": {
+      "bakeMilliseconds": 1017.019916,
+      "cacheKey": "04311c4ea706fd4805f768b6b1ff4ef1eedbe2eeef5fe0f653da0d4cbddb6dd5",
+      "codecRequested": "lossless",
+      "codecValidationStatus": null,
+      "definition": "nle_media::mg::bake_rgba for 30 deterministic 1920x1080 RGBA frames (FFV1 encode + raw publish); single sample",
+      "dimensions": [
+        1920,
+        1080
+      ],
+      "encodedBytes": 29133216,
+      "encodedCodec": "ffv1",
+      "encodedLocator": ".mg-cache/04311c4ea706fd4805f768b6b1ff4ef1eedbe2eeef5fe0f653da0d4cbddb6dd5.mkv",
+      "fallbacks": [],
+      "fps": {
+        "denominator": 1,
+        "numerator": 30
+      },
+      "frameHashes": [
+        "sha256:116f94528b43376f5a946474d0b2a77d9f9dec9a77d4714910676042de8d4786",
+        "sha256:05f8686eb69f6cf8e81de1398339d850fa1c5e6a36d5cbf4ad1a5df04a5311da",
+        "sha256:38c9d4436c037b786e05fe6dc0e98baed5ed4e34cd0e57dd5f45ca5f3f827dac",
+        "sha256:0b59d8aba010de86c7336f98553d8f733a33414bd83ffe64d98041ba69c435d4",
+        "sha256:4831e24720b80ea08550e7f76b94bfbf787391b68798aad059ea6dc582251536",
+        "sha256:fd0168b491369a82fbd89892b044b52b6433bfdddc888b368f02e9d744de8479",
+        "sha256:773d2e64cd650847386f6fcb0d19a0d4a43c41e54371763e5f7eb704d902243d",
+        "sha256:600015429214d10d04db502ee06d35f3b8e8695baf601fa2383e34ce4535b216",
+        "sha256:ae38c324e9a39a8722fce1a548f746ef54d06406a66434dcc2274e0dbc66e4ae",
+        "sha256:93a5d323b143e0e800b64dbb5f5f84e7f7bc540573ea6fa82d6d19b1b90a7639",
+        "sha256:6e866e2929309edc85ab6f9bbd9f7969a2909d3e372dd404e4ff46be93b6a086",
+        "sha256:d1fa80945ca3ed624235f2a205e9f6319f6bb6347f0f21cf5957707eb132371c",
+        "sha256:6412e2b1297b7da1de6589572ce2326c23a3b4d817b64a1dd1c94986cdbefe19",
+        "sha256:5f70fe41b8cc094292fc432469ec01eafe795ff0b24036c9291abc39795f2e10",
+        "sha256:0e7b8e76fb53997f88a4de045c0a2eb1bab9fd4eb307ae154ea38731519e2033",
+        "sha256:cfea3f3624defc8bd9fd0f45f908eb8dc1ebb82af431eb4481fda88c5c229bc5",
+        "sha256:431ef99a45dd29657f1fdb1d2df256fc72d63e912641a99f60d65f39a7ad1495",
+        "sha256:9ae03d42dcce4b42a24d571558c5268db74bf841ec86981a6ee179975d88a27a",
+        "sha256:02008f202a448f24c292e26df8902fc323d768bc9cbd54b22a07b76d436f2351",
+        "sha256:58cdf4648ac6a757cfbfa1d5e03f03a645b2db4d833441a26a1db6ee13fb3b87",
+        "sha256:5e4700e13b6c8ff7e23bdae868ccbc7fa30e2cacc2438998cd5ca1b4875f04e8",
+        "sha256:7fe0c64c36910db87b43bba99791bf1a7f33043eb64d2a740e834622c49fa12b",
+        "sha256:9656c536c477f85e78be5184268f6d03398c8a01ea3a31fa86a2a01e7fb02bfe",
+        "sha256:bf3b80d519684b0e8e8525dc4a6ddfe7b8fa5c316bb3e00bdf5b949c70826295",
+        "sha256:45d4f38a815f8fc4c7090872949d336674344bbe04889abb57a0488f7c98c817",
+        "sha256:7f04c93666117738e180134abd9f88878e99070e703c1f1523a9b646d37bbb7c",
+        "sha256:055196b24e817b9b7a7ac3d82e536a2480a10f37eec39f4249ecefaea91448fd",
+        "sha256:1b4aeb4d9838e3e18b5c34234b6ac77fa0685dc1265eb48915167c20fab3e508",
+        "sha256:893e5da83e33cee392df756d7e6fb2b7ecab7fc849eebecee015deac9cbf8f28",
+        "sha256:130c9f84f398f1155dac37388b5daab735b15d6fc8e38206d8376cdb2b4625a6"
+      ],
+      "frames": 30,
+      "rawBytes": 248832000,
+      "rawLocator": ".mg-cache/04311c4ea706fd4805f768b6b1ff4ef1eedbe2eeef5fe0f653da0d4cbddb6dd5.rgba",
+      "rawToEncodedRatio": 8.541178564014354
+    },
+    "playback": {
+      "coldSeek": {
+        "definition": "engine.render_frame(&footage_snapshot, t) over 30 DISTINCT source frames (t = 500000 + i*250000 us, 0.5 s .. 7.75 s) so each sample decodes a frame the 128 MiB cache does not hold; OS file cache not flushed, decoder session may be reused, first sample includes session start",
+        "input": {
+          "cachePolicy": "engine FrameCache cold for each sample; OS page cache warm",
+          "canvas": [
+            1920,
+            1080
+          ],
+          "sourceHash": "sha256:fbfb6a28d8e143bd4184008290ccf05393a0b9f9e504a4aab48dc45df3c3214d",
+          "timePointsMicros": [
+            500000,
+            750000,
+            1000000,
+            1250000,
+            1500000,
+            1750000,
+            2000000,
+            2250000,
+            2500000,
+            2750000,
+            3000000,
+            3250000,
+            3500000,
+            3750000,
+            4000000,
+            4250000,
+            4500000,
+            4750000,
+            5000000,
+            5250000,
+            5500000,
+            5750000,
+            6000000,
+            6250000,
+            6500000,
+            6750000,
+            7000000,
+            7250000,
+            7500000,
+            7750000
+          ]
+        },
+        "max": 169.179875,
+        "mean": 38.2743987,
+        "min": 0.560167,
+        "outliers": "none removed; only explicit warm-up calls are excluded",
+        "p50": 39.539958999999996,
+        "p95": 61.283417,
+        "p99": 169.179875,
+        "quantile": "nearest-rank",
+        "samples": 30,
+        "unit": "ms",
+        "warmupDiscarded": 5
+      },
+      "engineResourceStatsAfterPlayback": {
+        "cache": {
+          "bytes": 132710400,
+          "entries": 16,
+          "evictions": 15,
+          "hits": 40,
+          "misses": 31
+        },
+        "decodedFrames": 206,
+        "decoderQueueFramesPerSession": 2,
+        "decoderRestarts": 4,
+        "decoderSessionLimit": 2,
+        "decoderSessionPeak": 2,
+        "decoderSessions": 2,
+        "jobProcessPeak": 1
+      },
+      "firstColdSeekMs": 0.954042,
+      "warmDecode": {
+        "definition": "engine.render_frame(&footage_snapshot, 2000000) at ONE time point; footage frame served from the engine 128 MiB FrameCache (MG tracks absent, no MG cache bound)",
+        "input": {
+          "cachePolicy": "engine FrameCache warm (same frame)",
+          "canvas": [
+            1920,
+            1080
+          ],
+          "frameHash": "sha256:f1c5ebb623c623286d1af72eeffa78bf104529dd44348c1a19bdc5ad141feae4",
+          "sourceHash": "sha256:fbfb6a28d8e143bd4184008290ccf05393a0b9f9e504a4aab48dc45df3c3214d",
+          "timelineMicros": 2000000
+        },
+        "max": 1.154167,
+        "mean": 0.6750653000000002,
+        "min": 0.549042,
+        "outliers": "none removed; only explicit warm-up calls are excluded",
+        "p50": 0.604875,
+        "p95": 0.983208,
+        "p99": 1.154167,
+        "quantile": "nearest-rank",
+        "samples": 30,
+        "unit": "ms",
+        "warmupDiscarded": 5
+      }
+    },
+    "probe": {
+      "definition": "ffmpeg.probe(&root, \"media/human-16x9.mp4\"); read-only metadata + exact PTS index",
+      "input": {
+        "contentHash": "sha256:fbfb6a28d8e143bd4184008290ccf05393a0b9f9e504a4aab48dc45df3c3214d",
+        "locator": "media/human-16x9.mp4",
+        "probeBackend": "ffprobe",
+        "processSpawnPerSample": true
+      },
+      "max": 82.474292,
+      "mean": 53.982211166666666,
+      "min": 50.159167,
+      "outliers": "none removed; only explicit warm-up calls are excluded",
+      "p50": 52.526666999999996,
+      "p95": 64.123417,
+      "p99": 82.474292,
+      "quantile": "nearest-rank",
+      "receipt": {
+        "container": "mov,mp4,m4a,3gp,3g2,mj2",
+        "durationMicros": "8500000",
+        "streams": [
+          {
+            "codec": "h264",
+            "height": 1080,
+            "index": 0,
+            "kind": "video",
+            "width": 1920
+          }
+        ]
+      },
+      "samples": 30,
+      "unit": "ms",
+      "warmupDiscarded": 5
+    },
+    "proxy": {
+      "cachedManifestHit": {
+        "definition": "ffmpeg.prepare(&root, \"media/human-16x9.mp4\", Some(640)) when the proxy manifest already exists (cache hit, no encode)",
+        "input": {
+          "maxWidth": 640,
+          "proxyRelativePath": ".proxies/930c71d5aca243f6ae2dc045c413be5274c9b474508c63351c68768fa422c66c.mp4",
+          "sourceHash": "sha256:fbfb6a28d8e143bd4184008290ccf05393a0b9f9e504a4aab48dc45df3c3214d"
+        },
+        "max": 0.639667,
+        "mean": 0.4107152333333333,
+        "min": 0.382167,
+        "outliers": "none removed; only explicit warm-up calls are excluded",
+        "p50": 0.38625,
+        "p95": 0.571083,
+        "p99": 0.639667,
+        "quantile": "nearest-rank",
+        "samples": 30,
+        "unit": "ms",
+        "warmupDiscarded": 5
+      },
+      "coldPrepare": {
+        "definition": "ffmpeg.prepare(&fresh_root, \"media/human-16x9.mp4\", Some(640)) on a NEW project root per sample (transcode + atomic publish); 10 fresh roots because a published proxy is reused",
+        "input": {
+          "freshRoots": 10,
+          "maxWidth": 640,
+          "proxyBytes": 1562433,
+          "proxyRelativePath": ".proxies/930c71d5aca243f6ae2dc045c413be5274c9b474508c63351c68768fa422c66c.mp4",
+          "sourceHash": "sha256:fbfb6a28d8e143bd4184008290ccf05393a0b9f9e504a4aab48dc45df3c3214d"
+        },
+        "max": 457.24954099999997,
+        "mean": 424.30238340000005,
+        "min": 410.584541,
+        "outliers": "none removed; only explicit warm-up calls are excluded",
+        "p50": 416.850459,
+        "p95": 457.24954099999997,
+        "p99": 457.24954099999997,
+        "quantile": "nearest-rank",
+        "samples": 10,
+        "unit": "ms",
+        "warmupDiscarded": 0
+      },
+      "receipt": {
+        "contentHash": "sha256:0fb978ef717639b3a9e95d89f0bc0a99c2b13456a89ee9782a587870457f2c6f",
+        "encoder": "h264_videotoolbox",
+        "fallbacks": [],
+        "relativePath": ".proxies/930c71d5aca243f6ae2dc045c413be5274c9b474508c63351c68768fa422c66c.mp4"
+      }
+    },
+    "renderHybridBehindSubject": {
+      "cold": {
+        "definition": "engine.render_frame(&hybrid_snapshot, 1000000) on a project with real 1920x1080 footage + behind_subject MG clip after clearing .analysis/masks; includes Apple Vision helper segmentation, mask publish + SHA-256 verify and bilinear matte compositing (single sample)",
+        "input": {
+          "canvas": [
+            1920,
+            1080
+          ],
+          "depthLayer": "behind_subject",
+          "frameHash": "sha256:7a82505e08cadede6e980198a50b7688da8ccdc9fcc5c378d8a0a7fa8eae74c8",
+          "maskCacheFilesAfterCold": 1,
+          "timelineMicros": 1000000
+        },
+        "max": 236.445708,
+        "mean": 236.445708,
+        "min": 236.445708,
+        "outliers": "none removed; only explicit warm-up calls are excluded",
+        "p50": 236.445708,
+        "p95": 236.445708,
+        "p99": 236.445708,
+        "quantile": "nearest-rank",
+        "samples": 1,
+        "unit": "ms",
+        "warmupDiscarded": 0
+      },
+      "fallbackWithoutHelper": {
+        "code": null,
+        "status": "UNEXPECTED_SUCCESS"
+      },
+      "helperFingerprint": "sha256:5cffb6878e068e0f6e9605eda43680d2f141bbfcc070cc2d23c1c4d2f71c85d6",
+      "masksAfterColdSample": 1,
+      "masksAfterWarmSamples": 4,
+      "masksAfterWarmup": 3,
+      "masksDir": ".analysis/masks",
+      "projectRevision": 1,
+      "sampleCount": 30,
+      "warm": {
+        "definition": "engine.render_frame(&hybrid_snapshot, t) over 6 time points inside 1.0..1.17 s with the person matte already published; matte.rs still runs the packaged helper per frame and re-hashes the cached mask, then bilinear scaling + alpha compositing (footage frames served from the 128 MiB frame cache after warm-up)",
+        "input": {
+          "cachePolicy": "matte cache hit verified per read; helper still invoked per frame (see matte.rs segment_person_mask)",
+          "canvas": [
+            1920,
+            1080
+          ],
+          "frameHashOfLastSample": "sha256:d4bcea279f953e389a45ced6c104b40b2290f8f68a472202f15a378274c59079",
+          "maskCacheFilesAfterSamples": 4,
+          "maskCacheFilesAfterWarmup": 3,
+          "segmentationIdentity": {
+            "algorithm": "VNGeneratePersonSegmentationRequest",
+            "algorithmVersion": "1.0.0",
+            "helperFingerprint": "sha256:5cffb6878e068e0f6e9605eda43680d2f141bbfcc070cc2d23c1c4d2f71c85d6",
+            "quality": "balanced"
+          },
+          "timePointsMicros": [
+            1000000,
+            1033334,
+            1066668,
+            1100002,
+            1133336,
+            1166670
+          ]
+        },
+        "max": 142.13370799999998,
+        "mean": 100.19566523333332,
+        "min": 95.33375,
+        "outliers": "none removed; only explicit warm-up calls are excluded",
+        "p50": 98.770791,
+        "p95": 103.999583,
+        "p99": 142.13370799999998,
+        "quantile": "nearest-rank",
+        "samples": 30,
+        "unit": "ms",
+        "warmupDiscarded": 3
+      }
+    },
+    "renderMgCacheHit": {
+      "definition": "engine.render_frame(&mg_only_snapshot, t) with the bound canonical MG cache hit (frame read from .mg-cache raw RGBA + row-major composite, no bake, no footage); 30 samples cycling the 30 baked frame times",
+      "input": {
+        "cacheKey": "04311c4ea706fd4805f768b6b1ff4ef1eedbe2eeef5fe0f653da0d4cbddb6dd5",
+        "cachePolicy": "MG binding resolved from MgKey; RGBA frames always read from the on-disk cache and digest-verified per read",
+        "canvas": [
+          1920,
+          1080
+        ],
+        "clipId": "55555555-5555-4555-8555-5555555555a1",
+        "encodedCodec": "ffv1",
+        "frameCount": 30,
+        "frameHashOfLastSample": "sha256:130c9f84f398f1155dac37388b5daab735b15d6fc8e38206d8376cdb2b4625a6"
+      },
+      "max": 5.396708,
+      "mean": 5.139927766666665,
+      "min": 4.859333,
+      "outliers": "none removed; only explicit warm-up calls are excluded",
+      "p50": 5.117958,
+      "p95": 5.378208,
+      "p99": 5.396708,
+      "quantile": "nearest-rank",
+      "samples": 30,
+      "unit": "ms",
+      "warmupDiscarded": 5
+    },
+    "renderWebScene": {
+      "admission": {
+        "algorithm": "web-scene-admission-v1",
+        "blockedRequests": [],
+        "consoleErrors": [],
+        "fontErrors": [],
+        "forbiddenApis": [],
+        "orderA": [
+          1,
+          2,
+          0
+        ],
+        "orderB": [
+          2,
+          1,
+          0
+        ],
+        "sampledTimesMicros": [
+          "0",
+          "33334",
+          "66667"
+        ],
+        "samples": [
+          {
+            "equal": true,
+            "frameIndex": 0,
+            "sha256A": "sha256:5d8048f382474da350d4766c41f764d7b1ef34910b22390da06e80bef9a8c73e",
+            "sha256B": "sha256:5d8048f382474da350d4766c41f764d7b1ef34910b22390da06e80bef9a8c73e",
+            "timeMicros": "0"
+          },
+          {
+            "equal": true,
+            "frameIndex": 1,
+            "sha256A": "sha256:e167bc6a29246d8691816d48ff4cf03c8a04e6e8cf276f9ad7de53b826f1e1ea",
+            "sha256B": "sha256:e167bc6a29246d8691816d48ff4cf03c8a04e6e8cf276f9ad7de53b826f1e1ea",
+            "timeMicros": "33334"
+          },
+          {
+            "equal": true,
+            "frameIndex": 2,
+            "sha256A": "sha256:af7e24e39db33e95686255f201925afaa7bfdfdeda1c32acc6fc7fe50246307e",
+            "sha256B": "sha256:af7e24e39db33e95686255f201925afaa7bfdfdeda1c32acc6fc7fe50246307e",
+            "timeMicros": "66667"
+          }
+        ],
+        "status": "pass",
+        "textOverflows": []
+      },
+      "admissionId": "37925a86-21b5-4cc3-8577-6dd3d0295e17",
+      "frameCount": 3,
+      "frameHashes": [
+        "sha256:5d8048f382474da350d4766c41f764d7b1ef34910b22390da06e80bef9a8c73e",
+        "sha256:e167bc6a29246d8691816d48ff4cf03c8a04e6e8cf276f9ad7de53b826f1e1ea",
+        "sha256:af7e24e39db33e95686255f201925afaa7bfdfdeda1c32acc6fc7fe50246307e"
+      ],
+      "ingest": {
+        "codecValidation": {
+          "cacheEpoch": 3,
+          "codec": "ffv1",
+          "encodedSha256": "sha256:b52b492ae3e7b7cd66018e3a7001847ea97b6d46eef2da821147484651aa11b4",
+          "method": "lossless-codec-reference",
+          "roundtrip": "covered-by-external-tools-regression"
+        },
+        "determinants": {
+          "codec": "ffv1",
+          "durationMicros": "100000",
+          "fps": {
+            "denominator": 1,
+            "numerator": 30
+          },
+          "handoffIn": {
+            "focusX": 0.5,
+            "focusY": 0.5,
+            "momentum": 0.5
+          },
+          "handoffOut": {},
+          "props": {
+            "palette": "ink"
+          },
+          "seed": 7,
+          "shotId": "web-scene",
+          "sourceHash": "sha256:e97feef47e5099ab2dba529040f94fc07b9c8c91bb129135f926d5d564bdfaad",
+          "viewport": {
+            "aspectRatio": "16:9",
+            "height": 1080,
+            "id": "22222222-2222-4222-8222-222222222221",
+            "safeArea": {
+              "bottom": 0.05,
+              "left": 0.05,
+              "right": 0.05,
+              "top": 0.05
+            },
+            "width": 1920
+          },
+          "webScene": {
+            "contextHash": "sha256:9663eafad71827c25861607ca7652c2a615d45d10732f9447fe452274a2b9752",
+            "overridesHash": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+            "path": "scenes/perf.html",
+            "sha256": "sha256:5ae68d24e17c4d432eaeec713a4df75748d72669a2161671a0a971af94586ba5"
+          }
+        },
+        "encodedBytes": 22665,
+        "encodedCodec": "ffv1",
+        "encodedRelativePath": ".mg-cache/1cb3fa34b8e84a97f2e814ebd2459becde889df0e1bdf5109e692e6379b07c6a.mkv",
+        "fallbacks": [],
+        "frameCount": 3,
+        "frameHashes": [
+          "sha256:5d8048f382474da350d4766c41f764d7b1ef34910b22390da06e80bef9a8c73e",
+          "sha256:e167bc6a29246d8691816d48ff4cf03c8a04e6e8cf276f9ad7de53b826f1e1ea",
+          "sha256:af7e24e39db33e95686255f201925afaa7bfdfdeda1c32acc6fc7fe50246307e"
+        ],
+        "key": "1cb3fa34b8e84a97f2e814ebd2459becde889df0e1bdf5109e692e6379b07c6a",
+        "rawBytes": 24883200,
+        "relativePath": ".mg-cache/1cb3fa34b8e84a97f2e814ebd2459becde889df0e1bdf5109e692e6379b07c6a.rgba"
+      },
+      "key": {
+        "codec": "ffv1",
+        "durationMicros": "100000",
+        "fps": {
+          "denominator": 1,
+          "numerator": 30
+        },
+        "handoffIn": {
+          "focusX": 0.5,
+          "focusY": 0.5,
+          "momentum": 0.5
+        },
+        "handoffOut": {},
+        "props": {
+          "palette": "ink"
+        },
+        "seed": 7,
+        "shotId": "web-scene",
+        "sourceHash": "sha256:e97feef47e5099ab2dba529040f94fc07b9c8c91bb129135f926d5d564bdfaad",
+        "viewport": {
+          "aspectRatio": "16:9",
+          "height": 1080,
+          "id": "22222222-2222-4222-8222-222222222221",
+          "safeArea": {
+            "bottom": 0.05,
+            "left": 0.05,
+            "right": 0.05,
+            "top": 0.05
+          },
+          "width": 1920
+        },
+        "webScene": {
+          "contextHash": "sha256:9663eafad71827c25861607ca7652c2a615d45d10732f9447fe452274a2b9752",
+          "overridesHash": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "path": "scenes/perf.html",
+          "sha256": "sha256:5ae68d24e17c4d432eaeec713a4df75748d72669a2161671a0a971af94586ba5"
+        }
+      },
+      "locator": ".web-scene/ab5bb45bf94c1661b7cd0b143f71bc758196022a9b408744d327455d4989f8e9/frames.rgba",
+      "renderCacheHit": {
+        "definition": "engine.render_frame(&web_scene_snapshot, t) on an MG-only project whose Web Scene admission cache was ingested through the v1.3 motion.webscene.render + media.cache.ingest lane; 3 baked frames cycled over 30 samples, no footage, no bake",
+        "input": {
+          "cachePolicy": "bound canonical Web Scene MG cache read per frame; MG_CACHE_STALE identity re-validated in snapshot",
+          "canvas": [
+            1920,
+            1080
+          ],
+          "clipId": "55555555-5555-4555-8555-5555555555b1",
+          "frameHashOfLastSample": "sha256:af7e24e39db33e95686255f201925afaa7bfdfdeda1c32acc6fc7fe50246307e",
+          "scenePath": "scenes/perf.html",
+          "timePointsMicros": [
+            1,
+            33334,
+            66667
+          ]
+        },
+        "max": 6.340916,
+        "mean": 5.306590366666666,
+        "min": 4.847792,
+        "outliers": "none removed; only explicit warm-up calls are excluded",
+        "p50": 5.1605,
+        "p95": 6.259875,
+        "p99": 6.340916,
+        "quantile": "nearest-rank",
+        "samples": 30,
+        "unit": "ms",
+        "warmupDiscarded": 5
+      },
+      "sandboxRenderFramesPerSecond": 1.477147633178977,
+      "sandboxRenderSeconds": 2.030941209,
+      "sourceHash": "sha256:e97feef47e5099ab2dba529040f94fc07b9c8c91bb129135f926d5d564bdfaad",
+      "status": "PASS"
+    }
+  },
+  "platform": "macos",
+  "profile": "release",
+  "receipt": "m4-sprint2b-perf",
+  "resources": {
+    "checkpoints": [
+      {
+        "parentPeakRssBytes": 24805376,
+        "stage": "capabilities"
+      },
+      {
+        "parentPeakRssBytes": 25296896,
+        "stage": "probe"
+      },
+      {
+        "parentPeakRssBytes": 25362432,
+        "stage": "proxy"
+      },
+      {
+        "parentPeakRssBytes": 341213184,
+        "stage": "playback"
+      },
+      {
+        "parentPeakRssBytes": 344653824,
+        "stage": "command-batch"
+      },
+      {
+        "parentPeakRssBytes": 344653824,
+        "stage": "mg-cache-hit"
+      },
+      {
+        "parentPeakRssBytes": 456949760,
+        "stage": "hybrid-behind-subject"
+      },
+      {
+        "parentPeakRssBytes": 456949760,
+        "stage": "web-scene"
+      },
+      {
+        "parentPeakRssBytes": 456949760,
+        "stage": "export-ffv1"
+      },
+      {
+        "parentPeakRssBytes": 456949760,
+        "stage": "export-h264"
+      },
+      {
+        "parentPeakRssBytes": 456949760,
+        "stage": "export-hybrid"
+      },
+      {
+        "parentPeakRssBytes": 544129024,
+        "stage": "c05-compare"
+      },
+      {
+        "parentPeakRssBytes": 544129024,
+        "stage": "final"
+      }
+    ],
+    "engineResourceStats": {
+      "cache": {
+        "bytes": 132710400,
+        "entries": 16,
+        "evictions": 21,
+        "hits": 75,
+        "misses": 37
+      },
+      "decodedFrames": 212,
+      "decoderQueueFramesPerSession": 2,
+      "decoderRestarts": 5,
+      "decoderSessionLimit": 2,
+      "decoderSessionPeak": 2,
+      "decoderSessions": 2,
+      "jobProcessPeak": 1
+    },
+    "parentPeakRssBytes": 544129024,
+    "parentPeakRssMiB": 518.921875,
+    "scope": "parent process only (nle_bridge test binary); ru_maxrss is the lifetime high-water mark in bytes on macOS; child processes (FFmpeg/ffprobe/Vision helper/Node+Chrome) are excluded; no FD sampling and no soak"
+  }
+}

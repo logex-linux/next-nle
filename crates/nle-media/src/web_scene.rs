@@ -70,6 +70,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -86,6 +87,8 @@ const HELPER_TIMEOUT: Duration = Duration::from_secs(120);
 const HELPER_STDOUT_LIMIT: usize = 2 * 1024 * 1024;
 const HELPER_STDERR_LIMIT: usize = 256 * 1024;
 const MAX_SAMPLES: usize = 6;
+/// Prefix of the embedded renderer's temp helper file (SEC-M-01 cleanup guard).
+const TEMP_HELPER_PREFIX: &str = "next-nle-webscene-";
 /// In-process Web Scene render concurrency slots (outer bound on helper processes).
 const DEFAULT_RENDER_CONCURRENCY: usize = 2;
 const MIN_RENDER_CONCURRENCY: usize = 1;
@@ -601,10 +604,34 @@ fn require_chrome() -> Result<()> {
     ))
 }
 
+/// A resolved renderer helper: the program to spawn, its arguments, and — only
+/// for the embedded temp helper — the path that must be removed on every exit
+/// path (success, helper error, timeout, early `?` return or panic unwind).
+struct ResolvedHelper {
+    program: PathBuf,
+    args: Vec<OsString>,
+    cleanup: Option<PathBuf>,
+}
+
+impl Drop for ResolvedHelper {
+    fn drop(&mut self) {
+        if let Some(path) = &self.cleanup {
+            let trusted = path.starts_with(std::env::temp_dir())
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(TEMP_HELPER_PREFIX));
+            if trusted {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
 /// Resolve the renderer executable: an explicit `NLE_WEB_SCENE_RENDERER`
 /// replacement, or the embedded helper written once to a fresh private temp file
 /// (never inside the untrusted project tree).
-fn resolve_helper() -> Result<(PathBuf, Vec<OsString>)> {
+fn resolve_helper() -> Result<ResolvedHelper> {
     if let Some(custom) = std::env::var_os("NLE_WEB_SCENE_RENDERER") {
         let path = PathBuf::from(custom);
         if path.to_str().is_some_and(|text| !text.is_empty()) {
@@ -620,9 +647,17 @@ fn resolve_helper() -> Result<(PathBuf, Vec<OsString>)> {
             );
             if node_script {
                 let node = node_executable()?;
-                return Ok((node, vec![path.into_os_string()]));
+                return Ok(ResolvedHelper {
+                    program: node,
+                    args: vec![path.into_os_string()],
+                    cleanup: None,
+                });
             }
-            return Ok((path, Vec::new()));
+            return Ok(ResolvedHelper {
+                program: path,
+                args: Vec::new(),
+                cleanup: None,
+            });
         }
     }
     require_chrome()?;
@@ -630,20 +665,25 @@ fn resolve_helper() -> Result<(PathBuf, Vec<OsString>)> {
     let script = include_str!("../../../scripts/web-scene-render.mjs");
     static SCRIPT_SEQ: AtomicU64 = AtomicU64::new(0);
     let path = std::env::temp_dir().join(format!(
-        "next-nle-webscene-{}-{}-{}.mjs",
+        "{TEMP_HELPER_PREFIX}{}-{}-{}.mjs",
         std::process::id(),
         SCRIPT_SEQ.fetch_add(1, Ordering::Relaxed),
         &digest(script.as_bytes())[..16]
     ));
+    // Owner-only mode (SEC-M-01): the embedded renderer is never world-readable.
     let mut file = std::fs::OpenOptions::new()
         .create_new(true)
         .write(true)
+        .mode(0o600)
         .open(&path)?;
-    use std::io::Write as _;
     file.write_all(script.as_bytes())?;
     file.sync_all()?;
     drop(file);
-    Ok((node, vec![path.into_os_string()]))
+    Ok(ResolvedHelper {
+        program: node,
+        args: vec![path.clone().into_os_string()],
+        cleanup: Some(path),
+    })
 }
 
 struct HelperChild(Child);
@@ -686,10 +726,10 @@ fn read_bounded(
 }
 
 /// Run the out-of-process helper with bounded output and a hard deadline.
-fn run_helper(program: &Path, args: &[OsString], request: &[u8]) -> Result<Value> {
-    let mut command = Command::new(program);
+fn run_helper(helper: &ResolvedHelper, request: &[u8]) -> Result<Value> {
+    let mut command = Command::new(&helper.program);
     command
-        .args(args)
+        .args(&helper.args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1235,19 +1275,11 @@ pub fn render_web_scene(
             .ok_or_else(|| fail("WEB_SCENE_FAILED", "staging path is not UTF-8"))?,
     });
     let request_bytes = serde_json::to_vec(&request)?;
-    let (program, args) = resolve_helper()?;
-    let helper = run_helper(&program, &args, &request_bytes)?;
-    if let Some(arg) = args.first() {
-        let path = PathBuf::from(arg);
-        if path.starts_with(std::env::temp_dir())
-            && path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("next-nle-webscene-"))
-        {
-            let _ = std::fs::remove_file(path);
-        }
-    }
+    // The temp helper file is removed by `ResolvedHelper::drop`, so the cleanup
+    // also runs when `run_helper` fails, times out, overflows or panics
+    // (SEC-M-01).
+    let resolved = resolve_helper()?;
+    let helper = run_helper(&resolved, &request_bytes)?;
 
     if helper["frameCount"].as_u64() != Some(frame_count) {
         return Err(fail(

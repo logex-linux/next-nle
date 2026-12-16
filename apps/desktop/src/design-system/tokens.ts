@@ -103,8 +103,10 @@ export const THEMES: Record<ThemeName, ThemeTokens> = {
     accentStrong: '#2F5FE0',
     accentText: '#FFFFFF',
     accentWash: 'rgba(47, 95, 224, 0.12)',
-    success: '#1E8A5C',
-    warning: '#A86B0C',
+    // WCAG 1.4.3: success/warning are also rendered as text (job state, notices)
+    // on surface-1/surface-2, so both are dark enough for ≥4.5:1 there.
+    success: '#177048',
+    warning: '#8E5808',
     danger: '#C93A31',
     viewerWell: '#1A1C21',
     track: {

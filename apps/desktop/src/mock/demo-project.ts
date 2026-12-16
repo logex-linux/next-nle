@@ -178,8 +178,14 @@ export function buildDemoProject(): Project {
   };
 }
 
-/** 180+ clips across 10 tracks for timeline performance checks (`?project=stress`). */
-export function buildStressProject(): Project {
+/**
+ * 180+ clips across 10 tracks for timeline performance checks (`?project=stress`).
+ * `clipsPerTrack` scales the four extra stress rows deterministically: the default
+ * 40 keeps the 196-clip `stress` project unchanged, 50 gives the 236-clip
+ * `?project=stress220` project used by the M4 UI perf receipts (200+ clips).
+ */
+export function buildStressProject(options: { clipsPerTrack?: number; name?: string } = {}): Project {
+  const clipsPerTrack = options.clipsPerTrack ?? 40;
   const p = buildDemoProject();
   const footageAsset = p.assets.find((a) => a.kind === 'footage')!.id;
   const audioAsset = p.assets.find((a) => a.kind === 'audio')!.id;
@@ -187,7 +193,7 @@ export function buildStressProject(): Project {
   for (let t = 0; t < 4; t += 1) {
     const video = t % 2 === 0;
     const track: Track = { id: uid(0x44444444), kind: video ? 'video' : 'audio', name: video ? `V${t + 3} Stress` : `A${t + 4} Stress`, muted: false, locked: false, clips: [] };
-    for (let i = 0; i < 40; i += 1) {
+    for (let i = 0; i < clipsPerTrack; i += 1) {
       const start = i * 1.05;
       track.clips.push(
         video
@@ -197,7 +203,7 @@ export function buildStressProject(): Project {
     }
     extra.push(track);
   }
-  return { ...p, name: 'Stress · 180+ clips', tracks: [...p.tracks, ...extra] };
+  return { ...p, name: options.name ?? 'Stress · 180+ clips', tracks: [...p.tracks, ...extra] };
 }
 
 /**

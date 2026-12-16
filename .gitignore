@@ -28,6 +28,8 @@ apps/desktop/src-tauri/resources/nle-vision-helper
 **/.analysis/
 .mg-cache/
 **/.mg-cache/
+.web-scene/
+**/.web-scene/
 .tmp/
 **/.tmp/
 
