@@ -392,13 +392,14 @@ function admissionSampleProblem(v: unknown, index: number, times: readonly strin
   return null;
 }
 
-/** `orderA`/`orderB`: a permutation of `0..n-1` covering exactly the sampled set. */
-function admissionOrderProblem(v: unknown, label: string, count: number): string | null {
+/** `orderA`/`orderB`: each is a permutation of the sampled frame indices (not sample slots). */
+function admissionOrderProblem(v: unknown, label: string, frames: readonly number[]): string | null {
   if (!Array.isArray(v)) return `${label} 缺失或不是数组`;
-  if (v.length !== count) return `${label} 长度 ${v.length} 与采样数 ${count} 不一致`;
+  if (v.length !== frames.length) return `${label} 长度 ${v.length} 与采样数 ${frames.length} 不一致`;
+  const allowed = new Set(frames);
   const seen = new Set<number>();
   for (const entry of v) {
-    if (typeof entry !== 'number' || !Number.isInteger(entry) || entry < 0 || entry >= count) return `${label} 含越界索引 ${String(entry)}`;
+    if (typeof entry !== 'number' || !Number.isInteger(entry) || !allowed.has(entry)) return `${label} 含不属于采样帧集合的索引 ${String(entry)}`;
     if (seen.has(entry)) return `${label} 重复覆盖样本 ${entry}`;
     seen.add(entry);
   }
@@ -417,18 +418,20 @@ function admissionProblem(v: unknown): string | null {
     if (typeof time !== 'string' || !MICROS_TEXT.test(time)) return `admission.sampledTimesMicros 含非法微秒值 ${String(time)}`;
   }
   const values = times as string[];
-  for (const label of ['orderA', 'orderB'] as const) {
-    const problem = admissionOrderProblem(v[label], `admission.${label}`, values.length);
-    if (problem) return problem;
-  }
-  if (values.length > 1 && (v.orderA as number[]).join(',') === (v.orderB as number[]).join(',')) {
-    return 'admission.orderA 与 orderB 在多帧场景下必须不同';
-  }
   if (!Array.isArray(v.samples)) return 'admission.samples 缺失或不是数组';
   if (v.samples.length !== values.length) return `admission.samples 长度 ${v.samples.length} 与采样数 ${values.length} 不一致`;
   for (let index = 0; index < v.samples.length; index += 1) {
     const problem = admissionSampleProblem(v.samples[index], index, values);
     if (problem) return problem;
+  }
+  const sampleFrames = (v.samples as Array<Record<string, unknown>>).map((sample) => sample.frameIndex as number);
+  if (new Set(sampleFrames).size !== sampleFrames.length) return 'admission.samples 的 frameIndex 必须互不重复';
+  for (const label of ['orderA', 'orderB'] as const) {
+    const problem = admissionOrderProblem(v[label], `admission.${label}`, sampleFrames);
+    if (problem) return problem;
+  }
+  if (values.length > 1 && (v.orderA as number[]).join(',') === (v.orderB as number[]).join(',')) {
+    return 'admission.orderA 与 orderB 在多帧场景下必须不同';
   }
   for (const field of ADMISSION_EMPTY_ARRAYS) {
     const value = v[field];

@@ -256,6 +256,33 @@ describe('P2-03 · motion.webscene.render receipt gate', () => {
     assert.equal(rendered.frameCount, 2);
   });
 
+  it('accepts global frame-index admission orders for sampled frames beyond the sample count', () => {
+    const r = structuredClone(valid) as Record<string, unknown> & {
+      admission: Record<string, unknown>;
+      frameHashes: string[];
+    };
+    const frameCount = 30;
+    const hashes = Array.from({ length: frameCount }, (_, index) => `sha256:${index.toString(16).padStart(64, '0')}`);
+    r.frameCount = frameCount;
+    r.frameHashes = hashes;
+    // Rust `sample_indices(30)` picks frames [0, 17]; orderA/orderB are the sampled
+    // frame indices in render order, never sample slots 0..n-1.
+    r.admission.sampledTimesMicros = ['0', '566667'];
+    r.admission.samples = [
+      { timeMicros: '0', frameIndex: 0, sha256A: hashes[0], sha256B: hashes[0], equal: true },
+      { timeMicros: '566667', frameIndex: 17, sha256A: hashes[17], sha256B: hashes[17], equal: true },
+    ];
+    r.admission.orderA = [17, 0];
+    r.admission.orderB = [0, 17];
+    assert.equal(checkWebSceneReceipt(r).ok, true, 'global frame indices must be accepted');
+    const duplicate = structuredClone(r) as typeof r;
+    duplicate.admission.orderA = [17, 17];
+    assert.equal(checkWebSceneReceipt(duplicate).ok, false, 'a duplicated frame index is rejected');
+    const outsideSet = structuredClone(r) as typeof r;
+    outsideSet.admission.orderA = [17, 2];
+    assert.equal(checkWebSceneReceipt(outsideSet).ok, false, 'a frame index outside the sampled set is rejected');
+  });
+
   it('rejects an incomplete or self-contradictory receipt as VALIDATION_FAILED', async () => {
     const clone = () => structuredClone(valid) as Record<string, unknown> & {
       admission: Record<string, unknown>;
