@@ -235,6 +235,67 @@ fn hybrid_params(expected_revision: u64, command_id: &str, title: &str) -> Value
     })
 }
 
+fn micros(value: &Value) -> i64 {
+    value.as_str().unwrap().parse().unwrap()
+}
+
+/// A 9:16 subject box that pokes outside the canvas safe area (left/top/bottom).
+fn bbox_9_16_outside_safe() -> Value {
+    json!({"x": 0.02, "y": 0.05, "width": 0.9, "height": 0.9})
+}
+
+fn hybrid_project_with_vertical_bbox(bbox: Value) -> Value {
+    let mut project = hybrid_project();
+    let run = project["perceptionRuns"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|run| run["id"] == json!(RUN_9_16))
+        .unwrap();
+    run["observations"][0]["bbox"] = bbox.clone();
+    for anchor in project["semanticAnchors"].as_array_mut().unwrap() {
+        if anchor["id"] == json!(ANCHOR_9_16) {
+            anchor["bbox"] = bbox.clone();
+        }
+    }
+    for event in project["perceptionReviewEvents"].as_array_mut().unwrap() {
+        if event["anchorId"] == json!(ANCHOR_9_16) {
+            event["before"]["bbox"] = bbox.clone();
+            event["after"]["bbox"] = bbox.clone();
+        }
+    }
+    project
+}
+
+fn canvas_safe_rect(project: &Value, canvas_id: &str) -> (f64, f64, f64, f64) {
+    let canvas = project["canvases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|canvas| canvas["id"] == json!(canvas_id))
+        .unwrap();
+    let inset = |key: &str| canvas["safeArea"][key].as_f64().unwrap();
+    let (left, right, top, bottom) = (inset("left"), inset("right"), inset("top"), inset("bottom"));
+    (left, top, 1.0 - left - right, 1.0 - top - bottom)
+}
+
+fn assert_box_inside_safe(bbox: &Value, safe: (f64, f64, f64, f64), label: &str) {
+    let (sx, sy, sw, sh) = safe;
+    let number = |key: &str| {
+        bbox[key]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{label}: box {bbox} must carry a numeric \"{key}\""))
+    };
+    let (x, y, width, height) = (number("x"), number("y"), number("width"), number("height"));
+    assert!(
+        x >= sx - 1e-9
+            && y >= sy - 1e-9
+            && x + width <= sx + sw + 1e-9
+            && y + height <= sy + sh + 1e-9,
+        "{label}: {bbox} must stay inside the canvas safe rect {safe:?}"
+    );
+}
+
 fn clip_with_shot<'a>(project: &'a Value, shot_id: &str) -> Option<&'a Value> {
     project["tracks"]
         .as_array()?
@@ -440,4 +501,94 @@ fn recompile_keeps_per_canvas_layout_and_preserves_overrides() {
     assert_eq!(canvas_entry(&titles[0], "16:9")["target"], bbox_16_9());
     assert_eq!(canvas_entry(&titles[0], "9:16")["target"], bbox_9_16());
     assert_template_schema(&titles[0]);
+}
+
+/// Regression (Phase 1 task 2a): a package with a Custom Web Scene must never stack two
+/// behind_subject text layers on the same time slice, and the 9:16 canvas layout must stay
+/// inside the 9:16 safe area so the foreground MG never lands on the subject face.
+#[test]
+fn web_scene_time_slices_behind_text_and_vertical_layout_stays_safe() {
+    let project = hybrid_project_with_vertical_bbox(bbox_9_16_outside_safe());
+    let mut params = hybrid_params(1, "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "Hybrid A-roll");
+    params["recipe"]["webScenePath"] = json!("scenes/hybrid.html");
+    let command = composite::compile(&project, &params, ContractVersion::V1_3_0).unwrap();
+    let mut editor = Editor::new(project.clone()).unwrap();
+    editor.apply(command).unwrap();
+    let compiled = editor.project().clone();
+
+    let title = clip_with_shot(&compiled, "hero-kinetic-title").expect("behind title clip");
+    let web = clip_with_shot(&compiled, "web-scene").expect("web scene clip");
+    let title_start = micros(&title["startMicros"]);
+    let title_end = title_start + micros(&title["durationMicros"]);
+    let web_start = micros(&web["startMicros"]);
+    let web_end = web_start + micros(&web["durationMicros"]);
+    assert!(
+        title_end <= web_start,
+        "web scene [{web_start}, {web_end}) must not stack on the behind title [{title_start}, {title_end})"
+    );
+    assert_eq!(
+        web_end,
+        micros(&params["recipe"]["startMicros"]) + micros(&params["recipe"]["durationMicros"]),
+        "the web scene keeps the tail of the hybrid window"
+    );
+
+    // No two behind_subject clips may ever run concurrently.
+    let mut behind: Vec<(String, i64, i64)> = compiled["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|track| track["clips"].as_array().unwrap())
+        .filter(|clip| clip["depthLayer"] == "behind_subject")
+        .map(|clip| {
+            let start = micros(&clip["startMicros"]);
+            (
+                clip["shotId"].as_str().unwrap().to_owned(),
+                start,
+                start + micros(&clip["durationMicros"]),
+            )
+        })
+        .collect();
+    behind.sort_by_key(|(_, start, end)| (*start, *end));
+    assert_eq!(behind.len(), 2, "behind title + web scene: {behind:?}");
+    assert!(
+        behind[0].2 <= behind[1].1,
+        "behind_subject clips overlap in time: {behind:?}"
+    );
+
+    // The 9:16 layout target and every tracking sample stay inside the 9:16 safe area.
+    // Only shots whose library schema exposes `canvasLayout` carry one: `focus-handoff-bridge`
+    // is a pure focus carrier (label/targetX/targetY) with no subject box, so the composite
+    // keeps its props untouched instead of inventing a per-canvas layout for it.
+    let safe = canvas_safe_rect(&compiled, CANVAS_9_16);
+    for shot_id in [
+        "hero-kinetic-title",
+        "aroll-smart-callout",
+        "speaker-lower-third",
+    ] {
+        let clip = clip_with_shot(&compiled, shot_id).unwrap_or_else(|| panic!("{shot_id} clip"));
+        let entry = canvas_entry(clip, "9:16");
+        assert_box_inside_safe(&entry["target"], safe, &format!("{shot_id} 9:16 target"));
+        if let Some(samples) = entry["tracking"]["samples"].as_array() {
+            for (index, sample) in samples.iter().enumerate() {
+                assert_box_inside_safe(
+                    &sample["bbox"],
+                    safe,
+                    &format!("{shot_id} 9:16 sample {index}"),
+                );
+            }
+        }
+    }
+    let bridge = clip_with_shot(&compiled, "focus-handoff-bridge").expect("transition clip");
+    assert!(
+        bridge["props"].get("canvasLayout").is_none(),
+        "focus-handoff-bridge stays out of the per-canvas loop: its schema has no canvasLayout"
+    );
+    let title_9_16 = canvas_entry(title, "9:16");
+    assert_ne!(
+        title_9_16["target"],
+        bbox_9_16_outside_safe(),
+        "an out-of-safe 9:16 anchor must be clamped into the safe area"
+    );
+    // The 16:9 layout still carries the raw 16:9 anchor (already inside its safe area).
+    assert_eq!(canvas_entry(title, "16:9")["target"], bbox_16_9());
 }

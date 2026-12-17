@@ -8,7 +8,8 @@
 #![cfg(target_os = "macos")]
 
 use nle_media::template_bake::{
-    rasterize_svg_frames, MAX_FRAMES, MAX_HEIGHT, MAX_SVG_BYTES, MAX_TOTAL_BYTES, MAX_WIDTH,
+    rasterize_svg_frames, rasterize_svg_frames_for_depth_layer, MAX_FRAMES, MAX_HEIGHT,
+    MAX_SVG_BYTES, MAX_TOTAL_BYTES, MAX_WIDTH,
 };
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -375,4 +376,79 @@ fn missing_override_helper_reports_unavailable() {
         error.message
     );
     assert!(!out.exists());
+}
+
+fn fake_frame_helper(scratch: &Scratch, name: &str, opaque_full: bool) -> String {
+    let fill = if opaque_full {
+        "for (let i = 3; i < pixels; i += 4) frame[i] = 255;"
+    } else {
+        "for (let y = 14; y < 22; y++) for (let x = 24; x < 40; x++) frame[(y * request.width + x) * 4 + 3] = 255;"
+    };
+    let body = format!(
+        "import {{ writeFileSync }} from 'node:fs';\n\
+         import {{ createHash }} from 'node:crypto';\n\
+         {READ_REQUEST}\
+         const pixels = request.width * request.height * 4;\n\
+         const frame = Buffer.alloc(pixels, 0);\n\
+         {fill}\n\
+         const hashes = request.svgs.map(() => createHash('sha256').update(frame).digest('hex'));\n\
+         writeFileSync(request.outputPath, Buffer.concat(request.svgs.map(() => frame)));\n\
+         process.stdout.write(JSON.stringify({{ ok: true, frameCount: request.svgs.length, frameHashes: hashes }}));\n"
+    );
+    let path = scratch.0.join(name);
+    fs::write(&path, body).unwrap();
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&path, permissions).unwrap();
+    path.to_str().unwrap().to_owned()
+}
+
+#[test]
+fn behind_subject_opaque_frames_are_rejected() {
+    let _guard = env_guard();
+    let scratch = Scratch::new();
+    let helper = fake_frame_helper(&scratch, "opaque.mjs", true);
+    std::env::set_var("NLE_TEMPLATE_RASTERIZER", helper);
+    let out = scratch.0.join("frames.rgba");
+    let error = rasterize_svg_frames_for_depth_layer(
+        64,
+        36,
+        &[svg_rect(64, 36, 0, 0, 8, 8, "#ff0000")],
+        &out,
+        "behind_subject",
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.code, "BEHIND_SUBJECT_OPAQUE_BACKGROUND",
+        "{}",
+        error.message
+    );
+    assert!(
+        error.message.contains("behind_subject"),
+        "{}",
+        error.message
+    );
+    assert!(!out.exists());
+}
+
+#[test]
+fn behind_subject_transparent_frames_with_text_pass() {
+    let _guard = env_guard();
+    let scratch = Scratch::new();
+    let helper = fake_frame_helper(&scratch, "transparent.mjs", false);
+    std::env::set_var("NLE_TEMPLATE_RASTERIZER", helper);
+    let out = scratch.0.join("frames.rgba");
+    let hashes = rasterize_svg_frames_for_depth_layer(
+        64,
+        36,
+        &[svg_rect(64, 36, 0, 0, 8, 8, "#ff0000")],
+        &out,
+        "behind_subject",
+    )
+    .unwrap();
+    assert_eq!(hashes.len(), 1);
+    assert!(out.exists());
+    let bytes = fs::read(&out).unwrap();
+    assert_eq!(bytes[3], 0);
+    assert!(bytes.chunks_exact(4).any(|pixel| pixel[3] >= 240));
 }

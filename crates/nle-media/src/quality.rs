@@ -8,6 +8,8 @@ use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
+use std::io::Read;
+
 fn jump() -> f64 {
     0.12
 }
@@ -466,6 +468,7 @@ impl RenderEngine {
                 ));
             }
         }
+        self.validate_behind_subject_opacity(snapshot)?;
         let capture = self.capture_window(snapshot, &options.capture)?;
         let export_hash = options
             .export_locator
@@ -895,6 +898,70 @@ impl RenderEngine {
             coverage = 1.0 - (1.0 - coverage) * (1.0 - ratio);
         }
         Ok(coverage.clamp(0.0, 1.0))
+    }
+    /// Fail-closed native QC guard: every frame of every active
+    /// `behind_subject` MG cache must stay within the high-opacity budget.
+    fn validate_behind_subject_opacity(&self, snapshot: &RenderSnapshot) -> Result<()> {
+        let tracks = snapshot.project["tracks"]
+            .as_array()
+            .ok_or_else(|| MediaError::new("QC_FAIL", "project tracks must be an array"))?;
+        let clips = tracks
+            .iter()
+            .filter(|track| track["muted"] != true)
+            .enumerate()
+            .map(|(index, track)| {
+                track["clips"].as_array().ok_or_else(|| {
+                    MediaError::new("QC_FAIL", format!("tracks[{index}] clips must be an array"))
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for clip in clips
+            .into_iter()
+            .flatten()
+            .filter(|clip| clip["type"] == "mg" && clip["depthLayer"] == "behind_subject")
+        {
+            let clip_id = clip["id"].as_str().unwrap_or_default();
+            let cache = snapshot.mg.get(clip_id).ok_or_else(|| {
+                MediaError::new(
+                    "QC_FAIL",
+                    format!("behind_subject MG clip {clip_id} has no bound MG cache"),
+                )
+            })?;
+            let (width, height) = crate::render::dimensions(&cache.determinants.viewport)?;
+            let frame_bytes = crate::render::frame_bytes(width, height)?;
+            let total = cache
+                .frame_count
+                .checked_mul(frame_bytes as u64)
+                .ok_or_else(|| {
+                    MediaError::new("QC_FAIL", "behind_subject frame budget overflow")
+                })?;
+            let path = self.root.resolve(&cache.relative_path)?;
+            if std::fs::metadata(&path)?.len() != total {
+                return Err(MediaError::new(
+                    "QC_FAIL",
+                    format!("behind_subject MG cache {clip_id} size mismatch"),
+                ));
+            }
+            let mut file = std::fs::File::open(&path)?;
+            let mut buffer = vec![0u8; frame_bytes];
+            for index in 0..cache.frame_count {
+                file.read_exact(&mut buffer)?;
+                let hash = format!("sha256:{}", crate::digest(&buffer));
+                if cache.frame_hashes.get(index as usize) != Some(&hash) {
+                    return Err(MediaError::new(
+                        "CACHE_CORRUPT",
+                        format!("behind_subject MG cache {clip_id} frame {index} digest mismatch"),
+                    ));
+                }
+                if let Err(error) = crate::render::validate_behind_subject_frame(&buffer, index) {
+                    return Err(MediaError::new(
+                        "QC_FAIL",
+                        format!("{}: {}", error.code, error.message),
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }
 

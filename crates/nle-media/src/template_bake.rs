@@ -561,6 +561,26 @@ fn verify_staged(
     Ok(())
 }
 
+/// `behind_subject` templates must keep a transparent background; reject any
+/// frame whose high-opacity pixels exceed the shared 45% budget.
+fn verify_behind_subject_transparency(
+    file: &Path,
+    frame_count: u64,
+    frame_bytes: usize,
+    depth_layer: &str,
+) -> Result<()> {
+    if depth_layer != "behind_subject" {
+        return Ok(());
+    }
+    let mut input = std::fs::File::open(file)?;
+    let mut buffer = vec![0u8; frame_bytes];
+    for index in 0..frame_count {
+        input.read_exact(&mut buffer)?;
+        crate::render::validate_behind_subject_frame(&buffer, index)?;
+    }
+    Ok(())
+}
+
 fn lowercase_hex64(text: &str) -> bool {
     text.len() == 64
         && text
@@ -578,6 +598,18 @@ pub fn rasterize_svg_frames(
     height: u32,
     svgs: &[String],
     output_path: &Path,
+) -> Result<Vec<String>> {
+    rasterize_svg_frames_for_depth_layer(width, height, svgs, output_path, "above_subject")
+}
+
+/// Rasterize template SVG frames and enforce the transparent-background guard
+/// when the target MG clip uses `depthLayer == "behind_subject"`.
+pub fn rasterize_svg_frames_for_depth_layer(
+    width: u32,
+    height: u32,
+    svgs: &[String],
+    output_path: &Path,
+    depth_layer: &str,
 ) -> Result<Vec<String>> {
     TemplateBakeRequest {
         width,
@@ -632,6 +664,7 @@ pub fn rasterize_svg_frames(
         expected.push(text.to_owned());
     }
     verify_staged(output_path, frame_count, frame_bytes, &expected)?;
+    verify_behind_subject_transparency(output_path, frame_count, frame_bytes, depth_layer)?;
     staging.keep = true;
     Ok(expected
         .into_iter()

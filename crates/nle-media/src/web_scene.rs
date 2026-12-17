@@ -892,6 +892,7 @@ fn verify_staged_frames(
     frame_count: u64,
     frame_bytes: usize,
     expected: &[String],
+    depth_layer: &str,
 ) -> Result<()> {
     let metadata = std::fs::metadata(file)?;
     let total = frame_count
@@ -916,6 +917,9 @@ fn verify_staged_frames(
                 "WEB_SCENE_FAILED",
                 format!("staged frame {index} digest differs from helper frameHashes"),
             ));
+        }
+        if depth_layer == "behind_subject" {
+            crate::render::validate_behind_subject_frame(&buffer, index as u64)?;
         }
     }
     Ok(())
@@ -1484,7 +1488,13 @@ pub fn render_web_scene(
         ));
     }
 
-    verify_staged_frames(&staging_frames, frame_count, frame_bytes, &frame_hashes)?;
+    verify_staged_frames(
+        &staging_frames,
+        frame_count,
+        frame_bytes,
+        &frame_hashes,
+        &depth_layer,
+    )?;
 
     let admission = json!({
         "status": "pass",
@@ -1528,7 +1538,14 @@ pub fn render_web_scene(
         .output(&target_locator)
         .map_err(|error| fail("WEB_SCENE_FAILED", error.message))?;
     let publish = if target_path.try_exists()? {
-        verify_staged_frames(&target_path, frame_count, frame_bytes, &frame_hashes).map_err(|_| {
+        verify_staged_frames(
+            &target_path,
+            frame_count,
+            frame_bytes,
+            &frame_hashes,
+            &depth_layer,
+        )
+        .map_err(|_| {
             fail(
                 "WEB_SCENE_NONDETERMINISTIC",
                 "published Web Scene frames differ for identical determinants",

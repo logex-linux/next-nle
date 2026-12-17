@@ -1550,11 +1550,12 @@ pub(crate) fn template_bake_response(session: &Session, input: TemplateBakeInput
         dir: staging_dir,
         keep: false,
     };
-    nle_media::template_bake::rasterize_svg_frames(
+    nle_media::template_bake::rasterize_svg_frames_for_depth_layer(
         width,
         height,
         &input.svg_frames,
         &staging_file,
+        clip["depthLayer"].as_str().unwrap_or("above_subject"),
     )?;
 
     // Content-addressed provider locator: identical raster bytes reuse one

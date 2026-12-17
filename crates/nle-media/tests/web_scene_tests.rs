@@ -761,3 +761,45 @@ fn oversized_helper_stdout_is_killed_and_rejected() {
     assert!(error.message.contains("budget"), "{}", error.message);
     assert_nothing_published(&root);
 }
+
+#[test]
+fn behind_subject_opaque_background_is_rejected() {
+    let _guard = env_guard();
+    use_real_tools();
+    let scene = r#"<!doctype html><html><head><style>
+html,body{margin:0;padding:0;width:100%;height:100%;background:#000000}
+</style></head><body><script>
+window.nleScene = { frame: function (t, ctx) {} };
+</script></body></html>"#;
+    let (code, message, _scratch) = expect_failure(scene, Value::Null, false);
+    assert_eq!(code, "BEHIND_SUBJECT_OPAQUE_BACKGROUND", "{message}");
+    assert!(message.contains("behind_subject"), "{message}");
+}
+
+#[test]
+fn behind_subject_transparent_background_with_text_is_admitted() {
+    let _guard = env_guard();
+    use_real_tools();
+    let scratch = Scratch::new();
+    let root = ProjectRoot::new(&scratch.0).unwrap();
+    let engine = engine_for(&root);
+    let scene = r#"<!doctype html><html><head><style>
+html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden}
+#title{position:absolute;left:8px;top:8px;color:#FFFFFF;font:12px monospace}
+</style></head><body>
+<div id="title">BEHIND TEXT</div>
+<script>window.nleScene = { frame: function (t, ctx) {} };</script>
+</body></html>"#;
+    write_scene(&root, "scenes/transparent.html", scene);
+    let clip = web_scene_clip("scenes/transparent.html", "100000", Value::Null);
+    let (outcome, frames) = render(&engine, &clip, false).unwrap();
+    assert_eq!(outcome.admission["status"], "pass");
+    assert_eq!(
+        frames[3], 0,
+        "transparent behind_subject background must keep alpha 0"
+    );
+    assert!(
+        frames.chunks_exact(4).any(|pixel| pixel[3] >= 240),
+        "transparent scene text must keep opaque foreground glyph pixels"
+    );
+}
