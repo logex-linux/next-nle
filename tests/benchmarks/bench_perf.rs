@@ -85,6 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             pts: &pts,
             width: 1920,
             height: 1080,
+            fit: nle_media::stream::Fit::Cover,
         })?;
         assert_eq!(export["frameHashes"][i], frame.hash());
     }

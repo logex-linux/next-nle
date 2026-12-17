@@ -44,6 +44,53 @@ them with `UNSUPPORTED` instead of silently ignoring or degrading them.
    `media.cache.ingest` with `admissionId`).
 10. Do not report a result you did not observe. If a gate was not run, say so.
 
+## Director Iron Rules & Mandatory 6-Step Workflow
+
+These sit on top of the non-negotiables above. They bind every hybrid live-action package and
+every Web Scene, and they are checked before export rather than after it.
+
+### Five iron rules
+
+1. **Serve the content, not the component.** Motion exists to visualise what the voice-over is
+   already saying: the moment a timestamp lands, the number it names, the instant a comparison
+   flips. A template that plays beautifully while the narration says something else is a
+   defect, not a flourish.
+2. **One visual language runs the whole film.** One typeface family, one palette, one motion
+   temperament, one layout system, held from the first beat to the last. Swapping look per beat
+   — a new card style, a new easing feel, a new accent colour — reads as a stitched-together
+   template kit and is rejected.
+3. **Depth layers serve the composition.** A `behind_subject` type layer is a full-bleed,
+   oversized line with breathing room, crossing the empty wall behind the speaker's head and
+   shoulders. Both ends stay completely readable: the head never eats the line into a fragment.
+4. **Word-level sync between picture and sound.** Every clip in and out lands on a complete
+   sentence — never half a character, never mid-word, never a hard cut inside a syllable. A
+   visual element appears on the exact frame its keyword is spoken, not a beat early and not
+   "around then".
+5. **Respect the live footage absolutely.** Never stretch or squash real picture
+   non-uniformly. When there is no actual referent object or gesture, never draw a frame around
+   empty wall or thin air. Never ship English dev jargon, internal scaffolding or template
+   placeholders as on-screen copy — `REAL-TIME`, `01/05`, `系统反应` are all defects.
+
+### Mandatory 6-step workflow
+
+Run these in order. Steps 1–3 produce the plan, steps 4–5 produce the surface, and step 6 is the
+only one allowed to emit the full deliverable.
+
+1. **Run ASR first.** Transcribe the take and keep the word-level timestamps. No timing is
+   guessed, remembered or eyeballed from a waveform.
+2. **Find the sentence boundaries.** Pick clip start and end on complete sentence heads and
+   tails from step 1, so nothing is cut mid-word or mid-phrase.
+3. **Write the Beat Sheet.** One row per beat: seconds / timecode ↔ spoken keyword ↔ on-screen
+   motion. Every beat names the word it is pinned to and the exact frame that word is spoken.
+4. **Design one unified `window.nleScene`.** Build the whole film in a single scene under the
+   single visual language of rule 2. Nothing requires you to use every built-in template —
+   compose the beats the narration needs and leave the rest unused.
+5. **Render 3–4 keyframe stills first.** Full-resolution composites, at the frames that matter
+   most, then review them yourself for composition, depth layering and contrast against the
+   plate before any export.
+6. **Export the full film only after that review is clean.** A keyframe pass that was not run,
+   or a defect found in it and left unfixed, blocks the export.
+
 ## Shot inventory (13 shots)
 
 Pick by narrative role first, then tags. Every shot supports `16:9`, `9:16` and `1:1`.

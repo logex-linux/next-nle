@@ -265,6 +265,7 @@ pub struct RenderEngine {
     cache: Mutex<FrameCache>,
     decoder: Mutex<crate::stream::DecoderPool>,
     indices: Mutex<BTreeMap<String, SourceIndex>>,
+    sizes: Mutex<BTreeMap<String, Option<(u32, u32)>>>,
     mg: Mutex<BTreeMap<MgBindingKey, crate::mg::MgCache>>,
 }
 impl RenderEngine {
@@ -278,6 +279,7 @@ impl RenderEngine {
                 std::time::Duration::from_secs(30),
             )),
             indices: Mutex::new(BTreeMap::new()),
+            sizes: Mutex::new(BTreeMap::new()),
             mg: Mutex::new(BTreeMap::new()),
         }
     }
@@ -735,7 +737,8 @@ impl RenderEngine {
             .ok_or_else(|| {
                 MediaError::new("SOURCE_GAP", "no displayed source frame at requested time")
             })?;
-        let key = format!("{source_hash}:{}:{width}:{height}", pts[index]);
+        let fit = self.fit_for(locator, source_hash, width, height);
+        let key = format!("{source_hash}:{}:{width}:{height}:{fit:?}", pts[index]);
         if let Some(frame) = self.cache.lock().unwrap().get(&key) {
             return Ok(frame);
         }
@@ -751,6 +754,7 @@ impl RenderEngine {
                 pts: &pts,
                 width,
                 height,
+                fit,
             })?;
         self.cache.lock().unwrap().insert(key, frame.clone());
         Ok(frame)
@@ -1049,6 +1053,54 @@ impl RenderEngine {
         }
     }
 
+    /// Cross-aspect-ratio footage (portrait source in a landscape canvas or the
+    /// reverse) is fitted with `ContainBlur` so the whole subject stays in frame
+    /// over a blurred fill of itself instead of a center crop that can cut off a
+    /// speaker's head. Same-orientation footage keeps the `Cover` fill.
+    fn fit_for(
+        &self,
+        locator: &str,
+        source_hash: &str,
+        width: u32,
+        height: u32,
+    ) -> crate::stream::Fit {
+        match self.source_size(locator, source_hash) {
+            Some((source_width, source_height))
+                if (source_width < source_height) != (width < height) =>
+            {
+                crate::stream::Fit::ContainBlur
+            }
+            _ => crate::stream::Fit::Cover,
+        }
+    }
+    /// Source pixel size of an immutable source, probed once and cached by content
+    /// hash. `None` when the probe cannot report video dimensions; callers then
+    /// keep `Fit::Cover`.
+    fn source_size(&self, locator: &str, source_hash: &str) -> Option<(u32, u32)> {
+        if let Some(size) = self.sizes.lock().unwrap().get(source_hash) {
+            return *size;
+        }
+        let size = self
+            .ffmpeg
+            .probe(&self.root, locator)
+            .ok()
+            .and_then(|probe| {
+                probe["streams"].as_array()?.iter().find_map(|stream| {
+                    if stream["kind"] != "video" {
+                        return None;
+                    }
+                    let width = u32::try_from(stream["width"].as_u64()?).ok()?;
+                    let height = u32::try_from(stream["height"].as_u64()?).ok()?;
+                    (width > 0 && height > 0).then_some((width, height))
+                })
+            });
+        let mut sizes = self.sizes.lock().unwrap();
+        if sizes.len() >= 256 {
+            sizes.clear();
+        }
+        sizes.insert(source_hash.to_owned(), size);
+        size
+    }
     fn decode_planned(&self, layer: &RenderLayer, time: i64, size: (u32, u32)) -> Result<Frame> {
         let asset = layer.asset.as_ref().unwrap();
         let source = layer.source.as_ref().unwrap();
@@ -1067,7 +1119,8 @@ impl RenderEngine {
             .ok_or_else(|| MediaError::new("SOURCE_GAP", "no displayed source frame"))?;
         let hash = asset["contentHash"].as_str().unwrap();
         let (width, height) = size;
-        let key = format!("{hash}:{}:{width}:{height}", source.pts[index]);
+        let fit = self.fit_for(asset["relativePath"].as_str().unwrap(), hash, width, height);
+        let key = format!("{hash}:{}:{width}:{height}:{fit:?}", source.pts[index]);
         if let Some(frame) = self.cache.lock().unwrap().get(&key) {
             return Ok(frame);
         }
@@ -1083,6 +1136,7 @@ impl RenderEngine {
                 pts: &source.pts,
                 width,
                 height,
+                fit,
             })?;
         self.cache.lock().unwrap().insert(key, frame.clone());
         Ok(frame)
