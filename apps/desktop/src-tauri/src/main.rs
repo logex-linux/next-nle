@@ -3,6 +3,10 @@ compile_error!("next-nle desktop supports macOS only");
 
 mod backend;
 mod commands;
+mod director_cli;
+mod director_commands;
+mod director_openai;
+mod director_secrets;
 mod startup;
 use tauri::Manager;
 #[cfg(test)]
@@ -45,7 +49,16 @@ fn main() {
             commands::perception_runs_analyze,
             commands::perception_cues_suggest,
             commands::perception_variants_evaluate_matrix,
-            commands::perception_runs_record
+            commands::perception_runs_record,
+            director_commands::director_get_config,
+            director_commands::director_set_config,
+            director_commands::director_test_connection,
+            director_commands::director_list_turns,
+            director_commands::director_start_turn,
+            director_commands::director_stop_turn,
+            director_commands::director_approve_turn,
+            director_commands::director_undo_turn,
+            director_commands::director_reject_turn
         ])
         .setup(|app| {
             let startup_error = |error: backend::NativeError| {
@@ -66,6 +79,9 @@ fn main() {
                 Some(commands::jobs(app.handle().clone())),
             )
             .map_err(startup_error)?;
+            app.manage(director_commands::DirectorState::new(
+                app.path().app_data_dir()?,
+            ));
             let dev_origin = if tauri::is_dev() {
                 app.config()
                     .build

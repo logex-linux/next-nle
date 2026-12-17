@@ -53,9 +53,18 @@ strategies from OpenFilm.
 | `skills/vibe-motion-director/SKILL.md`, `skills/vibe-motion-director/qc-checklist.md` | Motion direction, composition/spacing/momentum rules and QC items adapted from OpenFilm's film/cut/text skills for next-nle's depth/tracking hybrid workflow. |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json` | Agent plugin manifest structure adapted from OpenFilm's plugin declarations, with all names/descriptions/URLs replaced by next-nle. |
 
+### Adapted / derived files in next-nle (M5 Sprint 1)
+
+| File | Adaptation |
+|---|---|
+| `apps/desktop/src/director/PromptEditor.tsx`, `MentionMenuPlugin.tsx`, `PromptPill.tsx`, `mention-menu.ts`, `prompt-text.ts` | Dockable `@` mention prompt composer, `\u2063kind:id\u2063` pill serialization, keyboard typeahead navigation, and pill reveal/hover interaction adapted from OpenFilm's `chat/src/components/prompt-editor/` for next-nle's `@clip`/`@time`/`@anchor`/`@canvas` domain. |
+| `apps/desktop/src/director/esc-stop.ts` | Double-Esc (`1000ms`) turn interruption guard adapted from OpenFilm's `chat/src/lib/esc-stop.ts`. |
+| `apps/desktop/src/director/DirectorSidebar.tsx`, `TurnProposalCard.tsx`, `TurnLogDialog.tsx` | Turn event log, inline keyframe preview lightbox, two-stage approval gate card, and `TurnUndo` UI adapted from OpenFilm's `TurnLog.tsx`, `AttachmentPreview.tsx`, and `AgentPermissionCard.tsx`. |
+| `crates/nle-bridge/src/director.rs`, `director_store.rs`, `director_preview.rs`, `apps/desktop/src-tauri/src/director_secrets.rs`, `director_openai.rs`, `director_cli.rs`, `director_commands.rs` | Dual-channel `DirectorTransport`, process-group Esc-stop reaping, Keychain/0o600 secret isolation, two-stage gate, and atomic `TurnUndo` invariants inspired by OpenFilm's `pi-agent.mjs`, `studio-secrets.mjs`, and `turn-undo.test.mjs`. |
+
 ### Distribution note
 
 The complete OpenFilm MIT notice above is bundled with the macOS application resources
-(`Resources/THIRD_PARTY_NOTICES.md`) and is referenced by the agent plugin declarations, so
+(`Contents/Resources/THIRD_PARTY_NOTICES.md`) and is referenced by the agent plugin declarations, so
 every distributed copy of the adapted portions carries the required copyright and permission
 notice.

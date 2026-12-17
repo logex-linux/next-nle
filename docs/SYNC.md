@@ -1295,3 +1295,55 @@ Security verdict at review: **PASS with conditions**, 16 PASS / 1 DEGRADED / 3 U
 Additional recorded residuals carried into the seal (not re-rated here): the 3 per-profile `--ignored` real-media test lanes; aggregate child-process RSS `NOT MEASURED`; long-hour soak, FD sampling, Whisper/semantic models `NOT RUN`; CoreML `unavailable` (deterministic `rgba-edge-saliency-v1` fallback); Sprint 2A’s non-blocking residuals (legacy-surface gating by field/pointer rather than version-scoped schema copies, per-canvas vertical anchor layout, container-level concurrency budget) remain as recorded in `SYNC-M4-C03`; UI accessibility residuals recorded in `target/m4-sprint2b/ui/SUMMARY.md` §3.4.
 
 No lint suppression was added anywhere in Sprint 2B; `sky` remains forbidden and unused; no dependency was added; `docs/BOARD.md` M4 status moves to `done` via the exit record already in the working tree, and the lockfiles are unchanged.
+
+---
+
+## SYNC-M5-C01 — M5 Sprint 1 (Route B) Architecture, Security & Contract Freeze (2026-12-18)
+
+**Branch:** `feat/m5-director-workbench` (from `main @ 3e6841b`)
+**Status:** Frozen for Sprint 1 implementation after independent design blind review (`2f4d6cb6-766f-4dce-88df-f840cba48edc`).
+
+### 1. Contract & Persistence Boundary
+- `project.json` remains `schemaVersion: "1.3.0"` (`v1.0–v1.3` frozen schemas and fixtures untouched).
+- Chat sessions, turn logs, Stage 1 preview PNGs, and `TurnUndo` metadata live in `<projectRoot>/.nle-chat/` (`.gitignore`d, never hashed into `project.json`).
+
+### 2. Dockable AI Director Sidebar & `@` Pill System
+- Right-docked collapsible/resizable panel (`280px–480px`, default `340px`, `⌘⇧D`, 1000ms double-Esc guard adapted from OpenFilm MIT `esc-stop.ts`).
+- `@` mention pills (`@clip`, `@time`, `@anchor`, `@canvas`) serialized as `\u2063kind:id\u2063` tokens and resolved into read-only `DirectorContextSnapshot` JSON on submit. Unapproved `@anchor` pills are explicitly flagged non-choreographable.
+
+### 3. Two-Stage Physical Gate (`DirectorToolRouter`)
+- **Stage 1 (`PlanAndPreview`)**: Physically exposes ONLY:
+  - `director.project.inspect`
+  - `director.audio.analyze_pauses` (calls `engine.analyze_audio` with explicit error propagation, never silent `None`)
+  - `director.plan.propose` (stages Beat Sheet + `EditorCommand[]` without executing)
+  - `director.preview.render_keyframes` (validates `turnId` `^[A-Za-z0-9_-]{1,64}$`, clones project into ephemeral in-memory `Editor`, applies staged commands in memory, renders 2–4 PNGs to `.nle-chat/previews/<turnId>/` using content-addressed `.analysis/` cache reads/masks only; zero `Service::editor` or `project.json` mutation).
+  - Any mutating tool/command is rejected fail-closed with `DIRECTOR_STAGE1_WRITE_FORBIDDEN`.
+- **Stage 2 (`ApprovedExecute`)**: Triggered only by explicit user approval (`director_turn_approve(turnId, proposalHash, expectedRevision)`):
+  - Enforces `proposalHash == sha256(canonical_commands)` and `currentRevision == expectedRevision`.
+  - Enforces Stage 2 command-body allowlist (`timeline.*`, `cue.accept_suggestion`, `variants.*`; `perception.*`, `anchors.*`, `history.*` forbidden).
+  - Preserves existing user `overrides` on re-choreographed clips and executes via **exactly one** atomic `transaction.apply` through `Service::handle`.
+  - Records `turnStartRevision` and `turnEndRevision`.
+
+### 4. Atomic `TurnUndo` Semantics
+- Active-session only: `director_turn_undo(turnId)` validates `turnId`, checks `!undone`, enforces `currentRevision == turnEndRevision` (else `DIRECTOR_TURN_UNDO_CONFLICT`), and executes `history.undo` via `Service::handle` (advancing `revision` to `turnEndRevision + 1` while restoring exact `turnStartRevision` timeline/MG state and never altering perception truth).
+- Across app restarts (`core.project.open`), persisted turn records have `undoable` invalidated (`sessionExpired: true`) so `TurnUndo` never fails silently or misleads.
+
+### 5. Dual-Channel `DirectorTransport` (Rust/Tauri-only)
+- **Channel 1 (`OpenAiCompatibleTransport`)**:
+  - Rejects `\r`, `\n`, `\0`, `"`, `\`, and ASCII control chars in `apiKey`/`baseUrl`; enforces `https://` or loopback-only `http://` (`127.0.0.1`, `localhost`, `[::1]`).
+  - Stores `apiKey` in macOS Keychain via `/usr/bin/security -i` (stdin mode, zero `argv` exposure) with `0o600` atomic file fallback when Keychain is unavailable; `redact_secret()` scrubs errors/logs.
+  - Streams SSE via `/usr/bin/curl -sS -N -X POST -K -` (stdin config, zero new TLS crates) in its own process group (`setpgid`/`killpg` + `wait` reaping on Esc-stop).
+- **Channel 2 (`LocalCliTransport`)**:
+  - Allowlisted binaries (`pi`, `codex`, `claude`; mock CLI env gated behind `#[cfg(test)]`), zero shell, `env_clear()` + minimal `PATH`/`HOME`/`LANG`/`TERM`, `setpgid`/`killpg` + `wait` reaping, structured JSON line protocol routed through Stage 1/Stage 2 gate.
+
+### 6. Bundle & MIT Attribution
+- `apps/desktop/src-tauri/tauri.conf.json` uses Tauri v2 map `bundle.resources` so `THIRD_PARTY_NOTICES.md` lands at `Contents/Resources/THIRD_PARTY_NOTICES.md`.
+
+### SYNC-M5-S1-CHECKPOINT — M5 Sprint 1 Implementation & Gate Status (2026-12-18)
+- **Branch:** `feat/m5-director-workbench` (M5 remains `in_progress`, not merged to `main`).
+- **Delivered:**
+  - Rust/Tauri backend: `crates/nle-bridge/src/director_{store,preview}.rs`, `director.rs`, `apps/desktop/src-tauri/src/director_{secrets,openai,cli,commands}.rs`, `main.rs`, `tauri.conf.json` (`Contents/Resources/THIRD_PARTY_NOTICES.md`), `service.rs` (`invalidate_open_session_turns` on `core.project.open`).
+  - Frontend workbench: `apps/desktop/src/director/*`, `App.tsx`, `app.css`.
+  - Tests: `m5_director_gate_tests.rs` (2/2), `director_transport_tests.rs` (6/6), `director-pills.test.ts` (21/21), `director-workbench.test.ts` (4/4).
+- **Blind Reviews:** Design review (`2f4d6cb6`, 3 P0 / 4 P1 / 1 P2) and Sprint 1 code review (`e1475124`, 4 P0 / 3 P1 / 2 P2) all resolved and re-verified.
+- **Pending:** Packaged `next-nle.app` (`17.46 MiB`) built; live WKWebView GUI click-through blocked because host screen is locked (`CGSSessionScreenIsLocked == true`).

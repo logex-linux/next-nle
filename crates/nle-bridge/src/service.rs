@@ -712,6 +712,12 @@ impl Service {
                         "/project",
                     ));
                 }
+                // A reopen starts a new session: turns persisted by an earlier session are
+                // marked `sessionExpired` so `TurnUndo` refuses them explicitly instead of
+                // misleading. Done before the session is installed, so a store failure cannot
+                // leave a half-opened project behind.
+                crate::director_store::invalidate_open_session_turns(self.root.path())
+                    .map_err(|err| EditError::new(&err.code, err.message, "/project"))?;
                 *state = Some(editor);
                 // A reopen never inherits runs admitted for a previous document.
                 self.admissions.lock().unwrap().clear();

@@ -11,6 +11,9 @@ mod capture_tests;
 pub mod catalog;
 pub mod cli;
 pub mod composite;
+pub mod director;
+pub mod director_preview;
+pub mod director_store;
 pub mod exports;
 #[cfg(test)]
 mod exports_tests;

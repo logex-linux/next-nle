@@ -383,3 +383,27 @@ Sprint 2 delivered the packaged Apple Vision helper and real-material capability
 - [x] Security, privacy, and rollback review pass.
 - [x] The macOS release candidate installs, launches, and completes the M1 smoke flow.
 - [x] Final tag points at a clean, validated commit.
+
+---
+
+## M5 — Tauri Built-in AI Director Workbench (Route B)
+
+**Status:** `in_progress`
+
+### Scope (Sprint 1: Route B)
+- Dockable right-side AI Director panel (`apps/desktop/src/director/`) with `@clip` / `@time` / `@anchor` / `@canvas` pill mentions, Esc-stop (`1000ms` double-Esc guard), connection settings, and turn log.
+- Mandatory Two-Stage Physical Gate (`crates/nle-bridge/src/director.rs`, `apps/desktop/src-tauri/src/director.rs`): Stage 1 (`PlanAndPreview`) physically exposes only read-only + ephemeral in-memory offscreen keyframe preview (`project.json` & `Service::editor` untouched); Stage 2 (`ApprovedExecute`) commits via exactly one atomic `transaction.apply` through `Service::handle` with command-body allowlist (`timeline.*`, `cue.accept_suggestion`, `variants.*` — `perception.*`, `anchors.*`, `history.*` forbidden), `proposalHash` check, and user `overrides` preservation.
+- Atomic `TurnUndo`: active-session `history.undo` gated by `currentRevision == turnEndRevision` (fail-closed `DIRECTOR_TURN_UNDO_CONFLICT` on subsequent manual edits; invalidated across app restarts; never mutates perception truth).
+- Dual-channel `DirectorTransport` (Rust/Tauri-only): Channel 1 OpenAI-compatible BYOK via `/usr/bin/curl -K -` (strict char/loopback-TLS validation, macOS Keychain via `/usr/bin/security -i` + `0o600` fallback, `redact_secret()`); Channel 2 Local CLI Agent (`pi`/`codex`/`claude` allowlist, zero shell, `env_clear`, `setpgid`/`killpg` + `wait` reaping).
+
+### Agent C Freeze Record (`SYNC-M5-C01`)
+- Design blind review (`2f4d6cb6-766f-4dce-88df-f840cba48edc`): 3 P0 + 4 P1 + 1 P2 resolved in `docs/SYNC.md` (`SYNC-M5-C01`), `THIRD_PARTY_NOTICES.md`, and `apps/desktop/src-tauri/tauri.conf.json`.
+- Contracts remain `v1.3.0` (`v1.0–v1.3` frozen sets untouched); chat persistence isolated to `.nle-chat/`.
+- Route A (visual weapon library) deferred to M5 Sprint 2; M5 remains `in_progress`.
+
+### Agent C Red Lines
+- [ ] Stage 1 physically blocks all mutating commands and leaves `project.json` / `revision` untouched.
+- [ ] Stage 2 executes strictly via `EditorCommand`, preserves user `overrides`, and enforces command allowlist.
+- [ ] `TurnUndo` fails closed on revision conflict and does not lie across app restarts.
+- [ ] Zero plaintext secrets in `project.json`, frontend storage, `argv`, or logs/errors.
+- [ ] Packaged `.app` WKWebView end-to-end director loop + full offline gates + Sprint 1 code blind review PASS.

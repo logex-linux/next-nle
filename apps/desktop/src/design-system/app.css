@@ -12,17 +12,25 @@
 
 .app {
   display: grid;
-  grid-template-columns: var(--left-w) 5px minmax(0, 1fr) 5px var(--right-w);
+  grid-template-columns: var(--left-w) 5px minmax(0, 1fr) 5px var(--right-w) auto;
   grid-template-rows: var(--topbar-h) minmax(0, 1fr) 5px var(--timeline-h) 22px;
   grid-template-areas:
-    'top top top top top'
-    'left lsplit center rsplit right'
-    'hsplit hsplit hsplit hsplit hsplit'
-    'timeline timeline timeline timeline timeline'
-    'status status status status status';
+    'top top top top top top'
+    'left lsplit center rsplit right director'
+    'hsplit hsplit hsplit hsplit hsplit hsplit'
+    'timeline timeline timeline timeline timeline timeline'
+    'status status status status status status';
   height: 100vh;
   overflow: hidden;
   background: var(--surface-0);
+}
+
+/* Director sidebar dock ---------------------------------------------------- */
+.director-dock {
+  grid-area: director;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
 }
 
 /* Top bar ------------------------------------------------------------------ */
