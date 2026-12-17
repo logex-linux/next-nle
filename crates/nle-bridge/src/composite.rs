@@ -192,6 +192,66 @@ fn positive_rect(value: &Value) -> bool {
     }
 }
 
+/// Canvas safe rect as `(x, y, width, height)` in normalised canvas coordinates. Fails closed
+/// (`None`) unless the canvas exists and its insets form a usable safe area: a negative inset on
+/// any side would push the safe rect outside the canvas and insets summing to >= 1 leave no
+/// interior, so neither may ever be used as a clamping target.
+fn canvas_safe_rect(project: &Value, canvas_id: &str) -> Option<(f64, f64, f64, f64)> {
+    let canvas = project["canvases"]
+        .as_array()?
+        .iter()
+        .find(|canvas| canvas["id"] == json!(canvas_id))?;
+    let inset = |key: &str| canvas["safeArea"][key].as_f64();
+    let (left, right, top, bottom) = (
+        inset("left")?,
+        inset("right")?,
+        inset("top")?,
+        inset("bottom")?,
+    );
+    let usable_inset = |value: f64| (0.0..1.0).contains(&value);
+    if !(usable_inset(left) && usable_inset(right) && usable_inset(top) && usable_inset(bottom))
+        || left + right >= 1.0
+        || top + bottom >= 1.0
+    {
+        return None;
+    }
+    Some((left, top, 1.0 - left - right, 1.0 - top - bottom))
+}
+
+/// Clamp a normalised subject box into the canvas safe rect. A box that already fits keeps its
+/// exact coordinates, one that pokes out is shifted first and only shrinks when it is larger than
+/// the safe rect itself, and it then shrinks by one shared scale factor so the subject box keeps
+/// its shape. Fails closed (`None`) on a degenerate box or safe rect instead of inventing a box
+/// that was never certified to sit inside the safe area.
+fn clamp_rect_to_safe(bbox: &Value, safe: (f64, f64, f64, f64)) -> Option<Value> {
+    let (x, y, width, height) = (
+        bbox["x"].as_f64()?,
+        bbox["y"].as_f64()?,
+        bbox["width"].as_f64()?,
+        bbox["height"].as_f64()?,
+    );
+    let (safe_x, safe_y, safe_width, safe_height) = safe;
+    if [x, y, width, height, safe_x, safe_y, safe_width, safe_height]
+        .iter()
+        .any(|value| !value.is_finite())
+        || width <= 0.0
+        || height <= 0.0
+        || safe_width <= 0.0
+        || safe_height <= 0.0
+    {
+        return None;
+    }
+    // One shared factor keeps the box aspect ratio; `1.0` leaves a box that already fits intact.
+    let scale = (safe_width / width).min(safe_height / height).min(1.0);
+    let width = width * scale;
+    let height = height * scale;
+    let max_x = (safe_x + safe_width - width).max(safe_x);
+    let max_y = (safe_y + safe_height - height).max(safe_y);
+    let x = x.clamp(safe_x, max_x);
+    let y = y.clamp(safe_y, max_y);
+    Some(json!({"x": x, "y": y, "width": width, "height": height}))
+}
+
 fn set_prop(props: &mut Value, schema: &Value, key: &str, value: Value) {
     if schema["properties"].get(key).is_some() {
         props[key] = value;
@@ -298,6 +358,24 @@ fn canvas_tracking_props(
     clip_duration: i64,
     anchor_bbox: &Value,
 ) -> Result<Value> {
+    // Every per-canvas box is clamped into that canvas' own safe area (the 9:16 safe area is
+    // much tighter than 16:9), so the two variants never reuse an unsafe subject box. An
+    // unusable safe area or box fails closed instead of emitting an uncertified layout.
+    let safe = canvas_safe_rect(project, canvas_id).ok_or_else(|| {
+        bad(
+            "canvas safe area must be usable for a per-canvas layout",
+            "/recipe/approvedAnchors",
+        )
+    })?;
+    let clamp = |bbox: &Value| -> Result<Value> {
+        clamp_rect_to_safe(bbox, safe).ok_or_else(|| {
+            bad(
+                "subject box must clamp into the canvas safe area",
+                "/recipe/approvedAnchors",
+            )
+        })
+    };
+    let anchor_bbox = clamp(anchor_bbox)?;
     let entry_without_tracking = || json!({ "target": anchor_bbox });
     let clip_end = clip_start
         .checked_add(clip_duration)
@@ -359,9 +437,10 @@ fn canvas_tracking_props(
         if local > clip_duration || previous_micros.is_some_and(|previous| previous >= local) {
             continue;
         }
+        let clamped = clamp(&anchor["bbox"])?;
         let mut sample = json!({
             "micros": local.to_string(),
-            "bbox": anchor["bbox"],
+            "bbox": clamped,
             "confidence": confidence,
         });
         if previous_end.is_some_and(|previous| start > previous) {
@@ -1011,6 +1090,8 @@ fn hybrid_aroll(
         let depth = recipe["webSceneDepthLayer"]
             .as_str()
             .unwrap_or("behind_subject");
+        // The behind title already owns [start, title_end) on the behind_subject depth, so the
+        // web scene takes only the tail of the hybrid window instead of stacking under it.
         emit_managed_clip(
             project,
             commands,
@@ -1019,8 +1100,8 @@ fn hybrid_aroll(
                 "type":"mg",
                 "id":uuid(&format!("{package_id}:clip:web-scene")),
                 "name":"Hybrid · Web Scene",
-                "startMicros":start.to_string(),
-                "durationMicros":duration.to_string(),
+                "startMicros":title_end.to_string(),
+                "durationMicros":(end - title_end).to_string(),
                 "shotId":"web-scene",
                 "seed":seed,
                 "props":{"palette":palette},
@@ -1241,4 +1322,73 @@ fn cut_pauses(project: &Value, recipe: &Value, command_id: &str) -> Result<Value
         json!({"op":"replace","path":"/semanticAnchors","value":anchors}),
         json!({"op":"replace","path":"/cueToSfx","value":cues}),
     ]))
+}
+
+#[cfg(test)]
+mod safe_rect_tests {
+    use super::{canvas_safe_rect, clamp_rect_to_safe};
+    use serde_json::{json, Value};
+
+    fn project(safe_area: Value) -> Value {
+        json!({"canvases": [{"id": "c1", "safeArea": safe_area}]})
+    }
+
+    fn fits(bbox: &Value, safe: (f64, f64, f64, f64)) -> bool {
+        let (sx, sy, sw, sh) = safe;
+        let (x, y, width, height) = (
+            bbox["x"].as_f64().unwrap(),
+            bbox["y"].as_f64().unwrap(),
+            bbox["width"].as_f64().unwrap(),
+            bbox["height"].as_f64().unwrap(),
+        );
+        x >= sx - 1e-12
+            && y >= sy - 1e-12
+            && x + width <= sx + sw + 1e-12
+            && y + height <= sy + sh + 1e-12
+    }
+
+    #[test]
+    fn canvas_safe_rect_fails_closed_on_unusable_insets() {
+        let usable = json!({"left": 0.08, "right": 0.08, "top": 0.12, "bottom": 0.16});
+        let safe = canvas_safe_rect(&project(usable.clone()), "c1").unwrap();
+        assert!((safe.2 - 0.84).abs() < 1e-12 && (safe.3 - 0.72).abs() < 1e-12);
+        // A negative inset on any side, `right`/`bottom` included, would push the safe rect
+        // outside the canvas, so it must never be used as a clamping target.
+        for side in ["left", "right", "top", "bottom"] {
+            let mut negative = json!({"left": 0.08, "right": 0.08, "top": 0.12, "bottom": 0.16});
+            negative[side] = json!(-0.05);
+            assert!(
+                canvas_safe_rect(&project(negative.clone()), "c1").is_none(),
+                "negative {side} must fail closed: {negative}"
+            );
+        }
+        // Insets that leave no interior fail closed as well, as does an unknown canvas.
+        let empty = json!({"left": 0.6, "right": 0.4, "top": 0.1, "bottom": 0.1});
+        assert!(canvas_safe_rect(&project(empty), "c1").is_none());
+        assert!(canvas_safe_rect(&project(usable), "missing").is_none());
+    }
+
+    #[test]
+    fn clamp_rect_to_safe_scales_proportionally_and_keeps_fitting_boxes() {
+        let safe = (0.08, 0.12, 0.84, 0.72);
+        // A box that already fits keeps its exact coordinates.
+        let inside = json!({"x": 0.3, "y": 0.3, "width": 0.4, "height": 0.5});
+        assert_eq!(clamp_rect_to_safe(&inside, safe).unwrap(), inside);
+        // A box larger than the safe rect shrinks by one shared factor (aspect ratio preserved)
+        // and is then shifted inside.
+        let oversized = json!({"x": 0.02, "y": 0.05, "width": 0.9, "height": 0.9});
+        let clamped = clamp_rect_to_safe(&oversized, safe).unwrap();
+        assert!(fits(&clamped, safe), "{clamped} must fit {safe:?}");
+        let ratio =
+            |bbox: &Value| bbox["width"].as_f64().unwrap() / bbox["height"].as_f64().unwrap();
+        assert!(
+            (ratio(&clamped) - ratio(&oversized)).abs() < 1e-12,
+            "{clamped} must keep the subject aspect ratio"
+        );
+        // Degenerate boxes and safe rects fail closed instead of yielding a bogus box.
+        let flat = json!({"x": 0.1, "y": 0.1, "width": 0.0, "height": 0.2});
+        assert!(clamp_rect_to_safe(&flat, safe).is_none());
+        assert!(clamp_rect_to_safe(&inside, (0.08, 0.12, 0.0, 0.72)).is_none());
+        assert!(clamp_rect_to_safe(&json!({"x": 0.1, "y": 0.1}), safe).is_none());
+    }
 }

@@ -606,8 +606,10 @@ fn hybrid_aroll_compiles_atomic_plan_and_preserves_recompile_overrides() {
     let web = clip_with_shot(&project, "web-scene").expect("web scene clip");
     assert_eq!(web["webScene"]["path"], "scenes/hybrid.html");
     assert_eq!(web["depthLayer"], "behind_subject");
-    assert_eq!(web["startMicros"], "1000000");
-    assert_eq!(web["durationMicros"], "3000000");
+    // The behind title owns [1000000, 2200000) on the behind_subject depth, so the
+    // web scene only takes the tail of the hybrid window.
+    assert_eq!(web["startMicros"], "2200000");
+    assert_eq!(web["durationMicros"], "1800000");
     let speaker = clip_with_shot(&project, "speaker-lower-third").expect("speaker clip");
     assert_eq!(speaker["depthLayer"], "above_subject");
     assert_eq!(speaker["props"]["name"], "Narrator");
@@ -958,7 +960,10 @@ const frames = Buffer.alloc(frameBytes * frameCount);
 const hashes = [];
 for (let i = 0; i < frameCount; i++) {
   const off = i * frameBytes;
-  for (let p = 0; p < width * height; p++) {
+  // Transparent plate: the behind_subject opacity gate rejects frames whose opaque
+  // pixel ratio exceeds 45%, so only a few foreground caption pixels carry alpha=255.
+  const foregroundPixels = Math.min(8, width * height);
+  for (let p = 0; p < foregroundPixels; p++) {
     const at = off + p * 4;
     frames[at] = (i * 13 + 7) & 0xff;
     frames[at + 1] = (i * 7 + 11) & 0xff;

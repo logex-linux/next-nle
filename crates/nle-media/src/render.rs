@@ -30,6 +30,66 @@ pub fn composite(output: &mut [u8], width: u32, height: u32, source: &Frame, x: 
     }
 }
 
+/// Maximum fraction of high-opacity pixels (alpha >= 240) allowed in a
+/// `behind_subject` MG frame. Above this the frame is an opaque background
+/// plate that would cover the live-action subject/background instead of
+/// sitting behind it.
+pub const BEHIND_SUBJECT_MAX_OPAQUE_RATIO: f64 = 0.45;
+/// Alpha threshold used for the `behind_subject` transparency guard.
+pub const BEHIND_SUBJECT_OPAQUE_ALPHA: u8 = 240;
+
+/// Fraction of pixels whose alpha is at least `BEHIND_SUBJECT_OPAQUE_ALPHA`.
+pub fn high_opacity_ratio(rgba: &[u8]) -> f64 {
+    let pixels = rgba.len() / 4;
+    if pixels == 0 {
+        return 0.0;
+    }
+    let opaque = rgba
+        .chunks_exact(4)
+        .filter(|pixel| pixel[3] >= BEHIND_SUBJECT_OPAQUE_ALPHA)
+        .count();
+    opaque as f64 / pixels as f64
+}
+
+/// Whether a frame exceeds the `behind_subject` high-opacity pixel budget.
+/// Uses integer arithmetic so the strict `> 45%` boundary is exact.
+pub fn exceeds_behind_subject_opaque_limit(rgba: &[u8]) -> bool {
+    let pixels = (rgba.len() / 4) as u64;
+    if pixels == 0 {
+        return false;
+    }
+    let opaque = rgba
+        .chunks_exact(4)
+        .filter(|pixel| pixel[3] >= BEHIND_SUBJECT_OPAQUE_ALPHA)
+        .count() as u64;
+    opaque * 100 > pixels * 45
+}
+
+/// Fail-closed guard for a `behind_subject` MG frame: an opaque background
+/// would paint over the live-action plate, so reject it before admission,
+/// baking, QC or compositing.
+pub fn validate_behind_subject_frame(rgba: &[u8], frame_index: u64) -> Result<()> {
+    if rgba.is_empty() || rgba.len() % 4 != 0 {
+        return Err(MediaError::new(
+            "INVALID_FRAME",
+            "behind_subject frame is not nonempty straight RGBA",
+        ));
+    }
+    if exceeds_behind_subject_opaque_limit(rgba) {
+        let ratio = high_opacity_ratio(rgba);
+        return Err(MediaError::new(
+            "BEHIND_SUBJECT_OPAQUE_BACKGROUND",
+            format!(
+                "behind_subject frame {frame_index} has {:.2}% high-opacity pixels (alpha >= {}), exceeding the {:.0}% limit",
+                ratio * 100.0,
+                BEHIND_SUBJECT_OPAQUE_ALPHA,
+                BEHIND_SUBJECT_MAX_OPAQUE_RATIO * 100.0
+            ),
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct Frame {
     pub width: u32,
@@ -205,6 +265,7 @@ pub struct RenderEngine {
     cache: Mutex<FrameCache>,
     decoder: Mutex<crate::stream::DecoderPool>,
     indices: Mutex<BTreeMap<String, SourceIndex>>,
+    sizes: Mutex<BTreeMap<String, Option<(u32, u32)>>>,
     mg: Mutex<BTreeMap<MgBindingKey, crate::mg::MgCache>>,
 }
 impl RenderEngine {
@@ -218,6 +279,7 @@ impl RenderEngine {
                 std::time::Duration::from_secs(30),
             )),
             indices: Mutex::new(BTreeMap::new()),
+            sizes: Mutex::new(BTreeMap::new()),
             mg: Mutex::new(BTreeMap::new()),
         }
     }
@@ -675,7 +737,8 @@ impl RenderEngine {
             .ok_or_else(|| {
                 MediaError::new("SOURCE_GAP", "no displayed source frame at requested time")
             })?;
-        let key = format!("{source_hash}:{}:{width}:{height}", pts[index]);
+        let fit = self.fit_for(locator, source_hash, width, height);
+        let key = format!("{source_hash}:{}:{width}:{height}:{fit:?}", pts[index]);
         if let Some(frame) = self.cache.lock().unwrap().get(&key) {
             return Ok(frame);
         }
@@ -691,6 +754,7 @@ impl RenderEngine {
                 pts: &pts,
                 width,
                 height,
+                fit,
             })?;
         self.cache.lock().unwrap().insert(key, frame.clone());
         Ok(frame)
@@ -807,7 +871,11 @@ impl RenderEngine {
                         * i128::from(fps["numerator"].as_i64().unwrap())
                         / (1_000_000 * i128::from(fps["denominator"].as_i64().unwrap())))
                         as u64;
-                    (cache.frame(&self.root, index)?, 0, 0)
+                    let frame = cache.frame(&self.root, index)?;
+                    if clip["depthLayer"] == "behind_subject" {
+                        validate_behind_subject_frame(&frame.rgba, index)?;
+                    }
+                    (frame, 0, 0)
                 }
                 "overlay" if clip["enabled"] == false => continue,
                 "subtitle" => {
@@ -963,7 +1031,11 @@ impl RenderEngine {
                     * i128::from(fps["numerator"].as_i64().unwrap())
                     / (1_000_000 * i128::from(fps["denominator"].as_i64().unwrap())))
                     as u64;
-                Ok((cache.frame(&self.root, index)?, 0, 0))
+                let frame = cache.frame(&self.root, index)?;
+                if clip["depthLayer"] == "behind_subject" {
+                    validate_behind_subject_frame(&frame.rgba, index)?;
+                }
+                Ok((frame, 0, 0))
             }
             "overlay" if clip["enabled"] == false => Err(MediaError::new(
                 "OVERLAY_EVALUATION_REQUIRED",
@@ -981,6 +1053,54 @@ impl RenderEngine {
         }
     }
 
+    /// Cross-aspect-ratio footage (portrait source in a landscape canvas or the
+    /// reverse) is fitted with `ContainBlur` so the whole subject stays in frame
+    /// over a blurred fill of itself instead of a center crop that can cut off a
+    /// speaker's head. Same-orientation footage keeps the `Cover` fill.
+    fn fit_for(
+        &self,
+        locator: &str,
+        source_hash: &str,
+        width: u32,
+        height: u32,
+    ) -> crate::stream::Fit {
+        match self.source_size(locator, source_hash) {
+            Some((source_width, source_height))
+                if (source_width < source_height) != (width < height) =>
+            {
+                crate::stream::Fit::ContainBlur
+            }
+            _ => crate::stream::Fit::Cover,
+        }
+    }
+    /// Source pixel size of an immutable source, probed once and cached by content
+    /// hash. `None` when the probe cannot report video dimensions; callers then
+    /// keep `Fit::Cover`.
+    fn source_size(&self, locator: &str, source_hash: &str) -> Option<(u32, u32)> {
+        if let Some(size) = self.sizes.lock().unwrap().get(source_hash) {
+            return *size;
+        }
+        let size = self
+            .ffmpeg
+            .probe(&self.root, locator)
+            .ok()
+            .and_then(|probe| {
+                probe["streams"].as_array()?.iter().find_map(|stream| {
+                    if stream["kind"] != "video" {
+                        return None;
+                    }
+                    let width = u32::try_from(stream["width"].as_u64()?).ok()?;
+                    let height = u32::try_from(stream["height"].as_u64()?).ok()?;
+                    (width > 0 && height > 0).then_some((width, height))
+                })
+            });
+        let mut sizes = self.sizes.lock().unwrap();
+        if sizes.len() >= 256 {
+            sizes.clear();
+        }
+        sizes.insert(source_hash.to_owned(), size);
+        size
+    }
     fn decode_planned(&self, layer: &RenderLayer, time: i64, size: (u32, u32)) -> Result<Frame> {
         let asset = layer.asset.as_ref().unwrap();
         let source = layer.source.as_ref().unwrap();
@@ -999,7 +1119,8 @@ impl RenderEngine {
             .ok_or_else(|| MediaError::new("SOURCE_GAP", "no displayed source frame"))?;
         let hash = asset["contentHash"].as_str().unwrap();
         let (width, height) = size;
-        let key = format!("{hash}:{}:{width}:{height}", source.pts[index]);
+        let fit = self.fit_for(asset["relativePath"].as_str().unwrap(), hash, width, height);
+        let key = format!("{hash}:{}:{width}:{height}:{fit:?}", source.pts[index]);
         if let Some(frame) = self.cache.lock().unwrap().get(&key) {
             return Ok(frame);
         }
@@ -1015,6 +1136,7 @@ impl RenderEngine {
                 pts: &source.pts,
                 width,
                 height,
+                fit,
             })?;
         self.cache.lock().unwrap().insert(key, frame.clone());
         Ok(frame)

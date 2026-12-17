@@ -68,8 +68,19 @@ export interface ArollSmartCalloutProps {
   canvasLayout?: PerCanvasLayout;
 }
 
-const CARD_BG = '#0E1117';
-const CARD_BG_BEHIND = '#07090D';
+/**
+ * Card scrim + rim, deliberately independent of `props.palette`: the callout card sits
+ * on live-action footage, so it carries its own high-contrast dark translucent backing
+ * (≈ rgba(10, 14, 24, 0.84)) and a visible rim to stay readable over bright plates no
+ * matter which MG palette surrounds it.
+ */
+const CARD_SCRIM = '#0A0E18';
+const CARD_SCRIM_BEHIND = '#07090D';
+/** Scrim alpha; text contrast is QC'd against the composite of scrim over the plate. */
+const CARD_SCRIM_ALPHA = 0.84;
+const CARD_RIM = '#FFFFFF';
+const CARD_RIM_ALPHA = 0.32;
+const CARD_RIM_ALPHA_BEHIND = 0.46;
 
 function resolveTracking(
   tracking: CalloutTracking | undefined,
@@ -200,7 +211,7 @@ function render(ctx: ShotContext<ArollSmartCalloutProps>) {
   const avgPlate = plateLum > 0.35 ? '#C8C8C8' : '#303030';
   const accent = ensureContrast(accentRaw, avgPlate, 3);
   const behind = p.depthLayer === 'behind_subject';
-  const cardBg = behind ? CARD_BG_BEHIND : CARD_BG;
+  const cardBg = behind ? CARD_SCRIM_BEHIND : CARD_SCRIM;
   // Per-canvas layout first: the active canvas' own subject box and tracking win over the
   // flat props, so 16:9 and 9:16 variants never share one layout. Absent keeps legacy bytes.
   const canvasLayout = p.canvasLayout?.[ctx.orientation];
@@ -248,7 +259,7 @@ function render(ctx: ShotContext<ArollSmartCalloutProps>) {
             : { x: L.card.x + L.card.width / 2, y: L.card.y + L.card.height };
   }
   const { textW, labelBlock, detailBlock, eyebrowH, narrow } = blocks(L.card.width);
-  const cardBackdrop = compositeHex(cardBg, lightest, 0.88);
+  const cardBackdrop = compositeHex(cardBg, lightest, CARD_SCRIM_ALPHA);
 
   const nodes: SceneNode[] = [];
   // Subject box for occlusion QC (invisible).
@@ -294,8 +305,8 @@ function render(ctx: ShotContext<ArollSmartCalloutProps>) {
   const dy = L.side === 'bottom' ? -off : L.side === 'top' ? off : 0;
   const card: SceneNode[] = [
     rectNode({ x: L.card.x, y: L.card.y + 14 * u, width: L.card.width, height: L.card.height }, { rx: 18 * u, fill: '#000000', opacity: 0.35, filter: 'kit-shadow' }),
-    rectNode(L.card, { rx: 18 * u, fill: cardBg, opacity: 0.88 }),
-    rectNode(L.card, { rx: 18 * u, fill: 'none', stroke: '#FFFFFF', strokeWidth: behind ? 1.25 * u * 1.5 : 1.25 * u, opacity: behind ? 0.28 : 0.14 }),
+    rectNode(L.card, { rx: 18 * u, fill: cardBg, opacity: CARD_SCRIM_ALPHA }),
+    rectNode(L.card, { rx: 18 * u, fill: 'none', stroke: CARD_RIM, strokeWidth: behind ? 1.25 * u * 1.5 : 1.25 * u, opacity: behind ? CARD_RIM_ALPHA_BEHIND : CARD_RIM_ALPHA }),
     rectNode({ x: L.card.x, y: L.card.y + 22 * u, width: 4 * u, height: Math.min(L.card.height - 44 * u, 64 * u) }, { fill: accent, rx: 2 * u }),
   ];
   let ty = L.card.y + pad;

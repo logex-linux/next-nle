@@ -7,6 +7,37 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
+/// How a decoded source frame is mapped into the requested canvas size. No mode
+/// stretches the source: `Cover` scales up proportionally and center-crops,
+/// `Contain` scales down proportionally and letterboxes, `ContainBlur` keeps the
+/// whole source at its own aspect ratio over a blurred, darkened fill of itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Fit {
+    #[default]
+    Cover,
+    Contain,
+    ContainBlur,
+}
+
+/// Letterbox color used by `Fit::Contain`, matching the renderer background.
+pub const FIT_PAD_COLOR: &str = "#0B0F17";
+
+impl Fit {
+    /// FFmpeg `-vf` chain mapping any source aspect ratio onto `width`x`height`.
+    pub fn filter(self, width: u32, height: u32) -> String {
+        match self {
+            Fit::Cover => format!(
+                "scale={width}:{height}:force_original_aspect_ratio=increase:flags=bitexact+accurate_rnd,crop={width}:{height}"
+            ),
+            Fit::Contain => format!(
+                "scale={width}:{height}:force_original_aspect_ratio=decrease:flags=bitexact+accurate_rnd,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={FIT_PAD_COLOR}"
+            ),
+            Fit::ContainBlur => format!(
+                "split[bg][fg];[bg]scale={width}:{height}:force_original_aspect_ratio=increase:flags=bitexact+accurate_rnd,crop={width}:{height},gblur=sigma=28,eq=brightness=-0.15[bg2];[fg]scale={width}:{height}:force_original_aspect_ratio=decrease:flags=bitexact+accurate_rnd[fg2];[bg2][fg2]overlay=(W-w)/2:(H-h)/2"
+            ),
+        }
+    }
+}
 struct Session {
     child: Arc<Mutex<Child>>,
     receiver: Option<mpsc::Receiver<Result<Frame>>>,
@@ -39,6 +70,7 @@ impl Session {
         seek_us: i64,
         width: u32,
         height: u32,
+        fit: Fit,
     ) -> Result<Self> {
         let bytes = crate::render::frame_bytes(width, height)?;
         if bytes > 32 * 1024 * 1024 {
@@ -71,7 +103,7 @@ impl Session {
                 "-map",
                 "0:v:0",
                 "-vf",
-                &format!("scale={width}:{height}:flags=bitexact+accurate_rnd"),
+                &fit.filter(width, height),
                 "-fps_mode",
                 "passthrough",
                 "-pix_fmt",
@@ -137,6 +169,7 @@ pub struct DecodeRequest<'a> {
     pub pts: &'a [i64],
     pub width: u32,
     pub height: u32,
+    pub fit: Fit,
 }
 
 pub struct DecoderPool {
@@ -167,15 +200,19 @@ impl DecoderPool {
             pts,
             width,
             height,
+            fit,
         } = request;
+        // A session bakes the `Fit` filter into its ffmpeg process, so two
+        // requests with the same logical key but different fits must not share one.
+        let key = format!("{key}|{fit:?}");
         self.sessions
             .retain(|_, s| s.last.elapsed() < Duration::from_secs(60));
         let restart = self
             .sessions
-            .get(key)
+            .get(&key)
             .map_or(true, |s| index < s.next || index > s.next + 8);
         if restart {
-            self.sessions.remove(key);
+            self.sessions.remove(&key);
             if self.sessions.len() >= self.limit {
                 let oldest = self
                     .sessions
@@ -191,20 +228,20 @@ impl DecoderPool {
                 pts[index].saturating_sub(1)
             };
             self.sessions.insert(
-                key.into(),
-                Session::start(executable, input, index, seek, width, height)?,
+                key.clone(),
+                Session::start(executable, input, index, seek, width, height, fit)?,
             );
             self.restarts += 1;
             self.peak = self.peak.max(self.sessions.len());
         }
-        let session = self.sessions.get_mut(key).unwrap();
+        let session = self.sessions.get_mut(&key).unwrap();
         while session.next < index {
             session.receive(self.deadline)?;
             self.frames += 1;
         }
         let frame = session.receive(self.deadline);
         if frame.is_err() {
-            self.sessions.remove(key);
+            self.sessions.remove(&key);
         } else {
             self.frames += 1;
         }

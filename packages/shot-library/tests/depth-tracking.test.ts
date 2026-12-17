@@ -47,19 +47,19 @@ const GOLDENS: Record<string, { digest: string; renderKey: string; frame: number
     durationInFrames: 108,
   },
   'aroll-smart-callout|16:9': {
-    digest: 'sha256:ea5499a8eeb24439171eae5d6652289c2d59869349ec1b4b1ea3e22b29ceae19',
+    digest: 'sha256:955b4df57183ba8b80e80820262b4eb5f613e955a3a4be6d660cfa4e9a22ab63',
     renderKey: 'sha256:ec865b1e13f4b4e6c8be23c71278ac418afc77271b98ffd25df65e94d7d2314e',
     frame: 67,
     durationInFrames: 135,
   },
   'aroll-smart-callout|9:16': {
-    digest: 'sha256:11b6acf40630ade3f16798a8ffeb0884e0e0dbba9c2a7a6068bfee6ca37e5b4b',
+    digest: 'sha256:d5d178a866e40cdf28d162559f81a1e79805905608ee355a20a63608eb602c81',
     renderKey: 'sha256:680b099231698eb7973e51ce89dbc12ccaaf05f2184fba7a314ceb42d7b38ebf',
     frame: 67,
     durationInFrames: 135,
   },
   'aroll-smart-callout|1:1': {
-    digest: 'sha256:5d8a737ad6b195aa8bd1f06ff4efb2d804bf25f5db29c344f5df8f0524d4b5be',
+    digest: 'sha256:cc1dcd16472720c62a95710ec29522e61f2d37209c452ebe5dc40d012c3bd8bd',
     renderKey: 'sha256:211a46f134f3ee7f13c790514a91fb46d1530f343cd7bc325e94791a5fe26267',
     frame: 67,
     durationInFrames: 135,
