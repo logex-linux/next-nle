@@ -35,7 +35,7 @@ let lastEscAt: number | null = null
  * Records one ESC press and reports whether it completes a double press,
  * i.e. whether the previous press happened within {@link ESC_AGAIN_MS}.
  */
-export function escTaken(now: number = Date.now()): boolean {
+export function escTaken(now: number = 0): boolean {
   const previous = lastEscAt
   lastEscAt = now
   if (previous === null) return false
@@ -45,6 +45,8 @@ export function escTaken(now: number = Date.now()): boolean {
 export interface EscLikeEvent {
   key?: string
   repeat?: boolean
+  /** Event timestamp supplied by the host (e.g. `KeyboardEvent.timeStamp`). */
+  timeStamp?: number
   preventDefault?: () => void
   stopPropagation?: () => void
 }
@@ -55,11 +57,12 @@ export interface EscLikeEvent {
  */
 export function escStopper(
   onStop: () => void,
-  clock: () => number = Date.now,
+  clock?: () => number,
 ): (event?: EscLikeEvent) => boolean {
   return (event?: EscLikeEvent): boolean => {
     if (event?.repeat) return false
-    if (!escTaken(clock())) return false
+    const now = clock ? clock() : typeof event?.timeStamp === 'number' ? event.timeStamp : 0
+    if (!escTaken(now)) return false
     event?.preventDefault?.()
     event?.stopPropagation?.()
     onStop()

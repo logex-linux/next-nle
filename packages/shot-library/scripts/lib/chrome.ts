@@ -149,7 +149,11 @@ export class Browser {
     this.ws.close();
     await new Promise((r) => setTimeout(r, 150));
     this.proc.kill();
-    rmSync(this.profileDir, { recursive: true, force: true });
+    try {
+      rmSync(this.profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      /* best-effort temporary profile cleanup */
+    }
   }
 }
 

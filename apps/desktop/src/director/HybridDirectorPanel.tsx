@@ -17,9 +17,16 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import type { CommandBody, EditorCommand, Project } from '@next-nle/contracts';
 import type { ApplyResult, EditorBridge } from '../bridge/types';
 import { Icon } from '../design-system/Icon';
+import { COLOR_GRADE_PRESETS, type ColorGradePresetId } from '../inspector/ColorGradePanel';
 import { proposeAnchorBody, recordRunBody, reviewAnchorBody } from '../perception/commands';
-import { dispatchCommandV13 as sessionDispatchCommandV13, dispatchV13 as sessionDispatchV13, getBridge, hasBridge, redo, undo } from '../state/session';
+import { dispatchCommandV13 as sessionDispatchCommandV13, getBridge, hasBridge, redo, undo } from '../state/session';
 import { app, useStore } from '../state/store';
+import {
+  formatWebSceneGraphicsLabel,
+  formatWebSceneMotionBlurLabel,
+  WEB_SCENE_V2_RECIPES,
+  type WebSceneV2Recipe,
+} from '../webscene/model';
 import {
   activeFootageClips,
   buildHybridRecipe,
@@ -95,6 +102,8 @@ export function HybridDirectorPanel({ project, services }: { project: Project; s
   const [calloutLabel, setCalloutLabel] = useState('Callout');
   const [calloutDetail, setCalloutDetail] = useState('');
   const [webScenePath, setWebScenePath] = useState('');
+  const [gradeChoice, setGradeChoice] = useState<ColorGradePresetId | ''>('');
+  const [gradeStatus, setGradeStatus] = useState<string | null>(null);
   const [actor, setActor] = useState('editor');
 
   const [observationChoice, setObservationChoice] = useState('');
@@ -151,6 +160,38 @@ export function HybridDirectorPanel({ project, services }: { project: Project; s
 
   const submitBody = (body: CommandBody): Promise<ApplyResult> =>
     submitCommand({ commandId: newId(), expectedRevision: project.revision, body });
+
+  const activeRecipe = useMemo(
+    () => WEB_SCENE_V2_RECIPES.find((recipe) => recipe.path === webScenePath.trim()) ?? null,
+    [webScenePath],
+  );
+
+  const selectRecipe = (recipe: WebSceneV2Recipe) => {
+    if (webScenePath.trim() === recipe.path) {
+      setWebScenePath('');
+      return;
+    }
+    setWebScenePath(recipe.path);
+    const defaultTitles = ['Hybrid Title', ...WEB_SCENE_V2_RECIPES.map((r) => r.defaultTitle)];
+    const defaultCallouts = ['Callout', ...WEB_SCENE_V2_RECIPES.map((r) => r.defaultCallout)];
+    if (defaultTitles.includes(title.trim())) setTitle(recipe.defaultTitle);
+    if (defaultCallouts.includes(calloutLabel.trim())) setCalloutLabel(recipe.defaultCallout);
+  };
+
+  const applyOptionalGrade = async () => {
+    if (!gradeChoice) return;
+    setBusy(true);
+    setGradeStatus(null);
+    try {
+      const result = await submitBody({ type: 'timeline.set_color_grade', colorGrade: { enabled: true, preset: gradeChoice } });
+      const label = COLOR_GRADE_PRESETS.find((p) => p.id === gradeChoice)?.label ?? gradeChoice;
+      setGradeStatus(result.ok ? `已应用调色预设「${label}」· r${result.revision}` : `${result.error.code} · ${result.error.message}`);
+    } catch (e) {
+      setGradeStatus(failureText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const runPerceptionWindow = async () => {
     const bridge = resolveBridge();
@@ -395,12 +436,81 @@ export function HybridDirectorPanel({ project, services }: { project: Project; s
             <input className="input" aria-label="callout detail" value={calloutDetail} disabled={busy} onChange={(e) => setCalloutDetail(e.target.value)} />
           </span>
         </label>
+        <div className="recipe-picker" data-hybrid-recipe-picker>
+          <div className="recipe-picker-head">
+            <span>Web Scene v2 配方</span>
+            {activeRecipe && (
+              <span className="mono">{formatWebSceneGraphicsLabel(activeRecipe.graphics)}</span>
+            )}
+          </div>
+          <div className="recipe-grid" role="group" aria-label="Web Scene v2 配方快捷选择">
+            {WEB_SCENE_V2_RECIPES.map((recipe) => {
+              const selected = activeRecipe?.id === recipe.id;
+              return (
+                <button
+                  key={recipe.id}
+                  type="button"
+                  className={`recipe-pill${selected ? ' is-on' : ''}`}
+                  data-hybrid-recipe={recipe.id}
+                  aria-pressed={selected}
+                  disabled={busy}
+                  title={`${recipe.id} · ${recipe.path}`}
+                  onClick={() => selectRecipe(recipe)}
+                >
+                  <span className="recipe-pill-name">{recipe.label}</span>
+                  {recipe.graphics === 'webgl' && <span className="recipe-badge">WebGL</span>}
+                  {recipe.graphics === 'canvas2d' && <span className="recipe-badge">2D</span>}
+                </button>
+              );
+            })}
+          </div>
+          {activeRecipe && (
+            <p className="insp-note recipe-meta" data-hybrid-recipe-meta={activeRecipe.id}>
+              {`${activeRecipe.id} · ${formatWebSceneGraphicsLabel(activeRecipe.graphics)} · ${activeRecipe.depthLayer}${
+                activeRecipe.motionBlur ? ` · ${formatWebSceneMotionBlurLabel(activeRecipe.motionBlur)}` : ''
+              }`}
+            </p>
+          )}
+        </div>
         <label className="field">
           <span className="field-label">webScenePath（可选）</span>
           <span className="field-control">
             <input className="input mono" aria-label="webScenePath" value={webScenePath} disabled={busy} onChange={(e) => setWebScenePath(e.target.value)} placeholder="scenes/intro.html" />
           </span>
         </label>
+        <div className="field">
+          <span className="field-label">电影调色预设（可选）</span>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <select
+              className="input"
+              aria-label="虚实编导调色预设"
+              value={gradeChoice}
+              disabled={busy}
+              onChange={(e) => setGradeChoice(e.target.value as ColorGradePresetId | '')}
+            >
+              <option value="">— 保持当前 —</option>
+              {COLOR_GRADE_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-hybrid-apply-grade
+              disabled={busy || !gradeChoice}
+              onClick={() => void applyOptionalGrade()}
+            >
+              应用
+            </button>
+          </div>
+          {gradeStatus !== null && (
+            <p className="insp-note" role="status" data-hybrid-grade-status>
+              {gradeStatus}
+            </p>
+          )}
+        </div>
         <label className="field">
           <span className="field-label">操作者 actor</span>
           <span className="field-control">

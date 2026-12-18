@@ -25,11 +25,12 @@ pub use perception::{
     PerceptionReviewEvent, PerceptionRun, PerceptionTrial, RunHandle, VariantSelection,
 };
 pub use project::{
-    AnchorRef, AnchorRefMode, Asset, AssetKind, AudioClip, CanvasSpec, Checkpoint, Clip, CueToSfx,
-    FootageClip, MediaProbe, MediaStream, MediaStreamKind, MgClip, MgDepthLayer, MgOverride,
-    MgOverrideProperty, MgOverrideTarget, NormalizedRect, OverlayClip, Project, SafeArea,
-    SemanticAnchor, SemanticAnchorKind, SubtitleClip, Timebase, Track, TrackKind, VariantOverlay,
-    VariantOverride, VariantOverrideOp, WebSceneRef,
+    AnchorRef, AnchorRefMode, Asset, AssetKind, AudioClip, CanvasSpec, Checkpoint, Clip,
+    ColorGradePreset, ColorGradeSpec, CueToSfx, FootageClip, MediaProbe, MediaStream,
+    MediaStreamKind, MgClip, MgDepthLayer, MgOverride, MgOverrideProperty, MgOverrideTarget,
+    NormalizedRect, OverlayClip, Project, SafeArea, SemanticAnchor, SemanticAnchorKind,
+    SubtitleClip, Timebase, Track, TrackKind, VariantOverlay, VariantOverride, VariantOverrideOp,
+    WebSceneGraphics, WebSceneMotionBlur, WebSceneRef,
 };
 pub use quality_audit::{
     ArtifactFrame, AuditStatus, AuditSummary, ContactSheet, FramePurpose, MotionMetrics,

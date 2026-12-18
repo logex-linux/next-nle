@@ -38,6 +38,9 @@ pub const V12_BODIES: [&str; 6] = [
     "variants.rebase",
 ];
 
+/// The v1.3 `EditorCommand` bodies. They require an explicit `1.3.0` selection.
+pub const V13_BODIES: [&str; 1] = ["timeline.set_color_grade"];
+
 /// Whether `method` only exists on the v1.2 surface.
 pub fn requires_v12(method: &str) -> bool {
     V12_METHODS.contains(&method)
@@ -46,6 +49,11 @@ pub fn requires_v12(method: &str) -> bool {
 /// Whether `body_type` is one of the six v1.2 command bodies.
 pub fn body_requires_v12(body_type: &str) -> bool {
     V12_BODIES.contains(&body_type)
+}
+
+/// Whether `body_type` is one of the v1.3 command bodies.
+pub fn body_requires_v13(body_type: &str) -> bool {
+    V13_BODIES.contains(&body_type)
 }
 
 /// The frozen typed request document of one v1.2 method, if it has one.

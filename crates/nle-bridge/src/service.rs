@@ -183,6 +183,9 @@ fn v13_document_member(project: &Value) -> Option<(&'static str, &'static str)> 
     if project.get("schemaVersion").and_then(Value::as_str) == Some("1.3.0") {
         return Some(("schemaVersion", "/project/schemaVersion"));
     }
+    if project.get("colorGrade").is_some() {
+        return Some(("colorGrade", "/project/colorGrade"));
+    }
     let clips = project["tracks"]
         .as_array()
         .into_iter()
@@ -195,6 +198,7 @@ fn v13_document_member(project: &Value) -> Option<(&'static str, &'static str)> 
                 .filter(|clip| clip["type"] == "mg")
         });
     for clip in clips {
+        // Any `webScene` (including the v1.3 `graphics`/`motionBlur` members) is v1.3-only.
         if clip.get("webScene").is_some() {
             return Some(("webScene", "/project/tracks"));
         }
@@ -229,6 +233,18 @@ fn first_v13_command(value: &Value) -> Option<&'static str> {
                     return Some("overrides");
                 }
             }
+            if map
+                .get("type")
+                .and_then(Value::as_str)
+                .is_some_and(catalog::body_requires_v13)
+            {
+                return Some("timeline.set_color_grade");
+            }
+            // There is no legacy field named `webScene`, so any nested `webScene` (including
+            // the v1.3 `graphics`/`motionBlur` members) is a v1.3-only payload.
+            if map.contains_key("webScene") {
+                return Some("webScene");
+            }
             if map.contains_key("op") {
                 if let Some(path) = map.get("path").and_then(Value::as_str) {
                     let segments = pointer_segments(path);
@@ -236,6 +252,11 @@ fn first_v13_command(value: &Value) -> Option<&'static str> {
                     // a v1.3 clip member even when it is reached through a variant override.
                     if segments.contains(&"webScene") {
                         return Some("webScene");
+                    }
+                    // No legacy field is named `colorGrade`; any patch writing it (including
+                    // a variant override) requires the v1.3 surface.
+                    if segments.contains(&"colorGrade") {
+                        return Some("colorGrade");
                     }
                     // `/variants/<index>/overrides...` is the legacy variant-override
                     // collection and stays available; every other `/overrides` path writes
@@ -248,6 +269,9 @@ fn first_v13_command(value: &Value) -> Option<&'static str> {
                     let segments = pointer_segments(from);
                     if segments.contains(&"webScene") {
                         return Some("webScene");
+                    }
+                    if segments.contains(&"colorGrade") {
+                        return Some("colorGrade");
                     }
                     if segments.contains(&"overrides") && !is_variant_override_path(&segments) {
                         return Some("overrides");

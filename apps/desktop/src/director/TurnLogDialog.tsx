@@ -70,7 +70,7 @@ function pretty(value: unknown): string {
 function proposalLog(proposal: DirectorProposal): unknown {
   return {
     ...proposal,
-    previews: proposal.previews.map((preview) => ({
+    previews: (proposal.previews ?? []).map((preview) => ({
       timeMicros: preview.timeMicros,
       path: preview.path,
       ...(preview.dataUrl ? { dataUrl: `（已省略 ${preview.dataUrl.length} 字符内联预览）` } : {}),

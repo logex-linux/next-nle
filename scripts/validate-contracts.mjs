@@ -69,6 +69,8 @@ const schemaForFixture = {
   'project-v13-webscene': 'project.schema.json',
   'project-v13-webscene-bad-path': 'project.schema.json',
   'project-v13-override-bad-value': 'project.schema.json',
+  'project-v13-color-grade-webgl': 'project.schema.json',
+  'project-v13-motion-blur-bad-samples': 'project.schema.json',
   project: 'project.schema.json',
   command: 'command.schema.json',
   shot: 'shot-library.schema.json'

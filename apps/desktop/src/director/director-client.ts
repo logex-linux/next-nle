@@ -387,7 +387,7 @@ export class MockDirectorClient implements DirectorClient {
   }
 
   private record(turn: DirectorTurn, kind: string, payload: unknown): void {
-    turn.events.push({ ts: new Date().toISOString(), kind, payload })
+    turn.events.push({ ts: `turn-${turn.turnId}#${turn.events.length}`, kind, payload })
   }
 
   private emit(turn: DirectorTurn): void {

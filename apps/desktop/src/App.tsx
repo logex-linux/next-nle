@@ -5,7 +5,9 @@ import type { Project } from '@next-nle/contracts';
 import { DirectorSidebar } from './director/DirectorSidebar';
 import { MockDirectorClient, TauriDirectorClient } from './director/director-client';
 import type { DirectorClient } from './director/types';
+import { ColorGradePanel } from './inspector/ColorGradePanel';
 import { InspectorPanel } from './inspector/InspectorPanel';
+import './app.css';
 import { PreviewPanel, stepFrames, togglePlay } from './preview/PreviewPanel';
 import { app, playhead, useStore } from './state/store';
 import { ensureSession, redo, saveProject, tickJobs, undo, openDemoMock } from './state/session';
@@ -217,7 +219,10 @@ export default function App() {
       <PreviewPanel />
       <SyncBanner />
       <Splitter axis="x" side="right" />
-      <InspectorPanel />
+      <div className="inspector-column">
+        <InspectorPanel />
+        <ColorGradePanel project={project} />
+      </div>
       <DirectorDock
         client={directorClient}
         project={project}

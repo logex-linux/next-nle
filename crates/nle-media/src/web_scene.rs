@@ -83,12 +83,20 @@ const MAX_WIDTH: u32 = 3840;
 const MAX_HEIGHT: u32 = 2160;
 const MAX_FRAMES: u64 = 600;
 const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
-const HELPER_TIMEOUT: Duration = Duration::from_secs(120);
+const DEFAULT_HELPER_TIMEOUT_SECS: u64 = 120;
+const EXTENDED_HELPER_TIMEOUT_SECS: u64 = 180;
+const DEFAULT_BUDGET_MS: u64 = 110_000;
+const EXTENDED_BUDGET_MS: u64 = 170_000;
+const MAX_TOTAL_SUBFRAMES: u64 = 2600;
 const HELPER_STDOUT_LIMIT: usize = 2 * 1024 * 1024;
 const HELPER_STDERR_LIMIT: usize = 256 * 1024;
 const MAX_SAMPLES: usize = 6;
 /// Prefix of the embedded renderer's temp helper file (SEC-M-01 cleanup guard).
 const TEMP_HELPER_PREFIX: &str = "next-nle-webscene-";
+/// Prefix of the vendored Three.js temp file (`graphics == "webgl"` only).
+const TEMP_VENDOR_PREFIX: &str = "next-nle-three-";
+/// Single-file vendored Three.js r170 (MIT) served only to WebGL scenes.
+const VENDOR_THREE_BYTES: &[u8] = include_bytes!("../../../scripts/vendor/three.min.js");
 /// In-process Web Scene render concurrency slots (outer bound on helper processes).
 const DEFAULT_RENDER_CONCURRENCY: usize = 2;
 const MIN_RENDER_CONCURRENCY: usize = 1;
@@ -686,6 +694,47 @@ fn resolve_helper() -> Result<ResolvedHelper> {
     })
 }
 
+/// Owner-only temp file holding the vendored Three.js bytes for one WebGL render.
+/// Dropping it removes the file on every exit path (success, error or panic).
+struct TempVendorFile {
+    path: PathBuf,
+}
+
+impl TempVendorFile {
+    fn create(bytes: &[u8]) -> Result<Self> {
+        static VENDOR_SEQ: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "{TEMP_VENDOR_PREFIX}{}-{}-{}.js",
+            std::process::id(),
+            VENDOR_SEQ.fetch_add(1, Ordering::Relaxed),
+            &digest(bytes)[..16]
+        ));
+        let mut file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        Ok(Self { path })
+    }
+}
+
+impl Drop for TempVendorFile {
+    fn drop(&mut self) {
+        let trusted = self.path.starts_with(std::env::temp_dir())
+            && self
+                .path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(TEMP_VENDOR_PREFIX));
+        if trusted {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
 struct HelperChild(Child);
 impl HelperChild {
     fn kill_group(&self) {
@@ -726,7 +775,7 @@ fn read_bounded(
 }
 
 /// Run the out-of-process helper with bounded output and a hard deadline.
-fn run_helper(helper: &ResolvedHelper, request: &[u8]) -> Result<Value> {
+fn run_helper(helper: &ResolvedHelper, request: &[u8], timeout: Duration) -> Result<Value> {
     let mut command = Command::new(&helper.program);
     command
         .args(&helper.args)
@@ -772,7 +821,7 @@ fn run_helper(helper: &ResolvedHelper, request: &[u8]) -> Result<Value> {
         .take()
         .ok_or_else(|| fail("WEB_SCENE_FAILED", "helper stderr unavailable"))?;
     let overflow = Arc::new(AtomicBool::new(false));
-    let deadline = Instant::now() + HELPER_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let mut timed_out = false;
     let (out, err) = std::thread::scope(|scope| {
         let payload = request.to_vec();
@@ -807,7 +856,7 @@ fn run_helper(helper: &ResolvedHelper, request: &[u8]) -> Result<Value> {
     if timed_out {
         return Err(fail(
             "WEB_SCENE_TIMEOUT",
-            format!("Web Scene renderer exceeded {}s", HELPER_TIMEOUT.as_secs()),
+            format!("Web Scene renderer exceeded {}s", timeout.as_secs()),
         ));
     }
     let stderr_text = match &err {
@@ -925,16 +974,19 @@ fn verify_staged_frames(
     Ok(())
 }
 
-/// Recompute the live scene identity (scene bytes, context, overrides) for a
-/// bound Web Scene clip. Used by snapshot pinning so a modified HTML file, a
-/// revoked approval, a moved clip or a changed depth layer cannot reuse stale frames.
-pub fn expected_web_scene_identity(
-    engine: &RenderEngine,
-    root: &ProjectRoot,
+/// Shared Web Scene context hash used by both snapshot pinning and rendering.
+///
+/// Legacy `dom` scenes without motion blur hash the exact same context object as
+/// before (zero drift). `graphics != "dom"`, an enabled `motionBlur` and (for
+/// WebGL) the vendored Three.js digest are added only when they apply.
+fn web_scene_context_hash(
     snapshot: &RenderSnapshot,
     clip: &Value,
     canvas: &Value,
-) -> Result<(String, String, String)> {
+    subjects: &[Value],
+    scene_sha256: &str,
+    approved_subjects: &Value,
+) -> Result<String> {
     let scene_path = clip["webScene"]["path"]
         .as_str()
         .ok_or_else(|| fail("WEB_SCENE_INVALID", "Web Scene path is missing"))?;
@@ -955,18 +1007,6 @@ pub fn expected_web_scene_identity(
         return Err(fail(
             "WEB_SCENE_INVALID",
             "Web Scene clip duration must be positive",
-        ));
-    }
-    let frame_count_i128 = (i128::from(duration) * i128::from(fps_numerator)
-        + 1_000_000 * i128::from(fps_denominator)
-        - 1)
-        / (1_000_000 * i128::from(fps_denominator));
-    let frame_count = u64::try_from(frame_count_i128)
-        .map_err(|_| fail("WEB_SCENE_INVALID", "Web Scene frame count overflow"))?;
-    if frame_count == 0 || frame_count > MAX_FRAMES {
-        return Err(fail(
-            "RESOURCE_LIMIT",
-            "Web Scene clip must render between 1 and 600 frames",
         ));
     }
     let seed = clip["seed"]
@@ -998,10 +1038,111 @@ pub fn expected_web_scene_identity(
         .ok_or_else(|| fail("WEB_SCENE_INVALID", "canvas aspectRatio is missing"))?
         .to_owned();
     let safe_area = canvas["safeArea"].clone();
+    let subjects_hash = format!(
+        "sha256:{}",
+        digest(&canonical_json(&Value::Array(subjects.to_vec()))?)
+    );
+    let graphics = clip["webScene"]
+        .get("graphics")
+        .and_then(Value::as_str)
+        .unwrap_or("dom");
+    let motion_blur = clip["webScene"].get("motionBlur");
+    let motion_blur_enabled = motion_blur.is_some_and(|value| {
+        value
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    });
+    let mut context = json!({
+        "version": 1,
+        "sceneSha256": scene_sha256,
+        "width": width,
+        "height": height,
+        "fps": fps,
+        "durationMicros": duration.to_string(),
+        "clipStartMicros": clip_start.to_string(),
+        "seed": seed,
+        "props": props,
+        "overrides": overrides,
+        "depthLayer": depth_layer,
+        "orientation": orientation,
+        "safeArea": safe_area,
+        "approvedSubjects": approved_subjects,
+        "subjectsHash": subjects_hash,
+    });
+    let context_map = context
+        .as_object_mut()
+        .ok_or_else(|| fail("WEB_SCENE_FAILED", "context is not a JSON object"))?;
+    if graphics != "dom" {
+        context_map.insert("graphics".to_owned(), json!(graphics));
+    }
+    if motion_blur_enabled {
+        context_map.insert(
+            "motionBlur".to_owned(),
+            motion_blur.cloned().unwrap_or(Value::Null),
+        );
+    }
+    if graphics == "webgl" {
+        context_map.insert(
+            "vendorThreeSha256".to_owned(),
+            json!(format!("sha256:{}", digest(VENDOR_THREE_BYTES))),
+        );
+    }
+    Ok(format!("sha256:{}", digest(&canonical_json(&context)?)))
+}
+
+/// Recompute the live scene identity (scene bytes, context, overrides) for a
+/// bound Web Scene clip. Used by snapshot pinning so a modified HTML file, a
+/// revoked approval, a moved clip or a changed depth layer cannot reuse stale frames.
+pub fn expected_web_scene_identity(
+    engine: &RenderEngine,
+    root: &ProjectRoot,
+    snapshot: &RenderSnapshot,
+    clip: &Value,
+    canvas: &Value,
+) -> Result<(String, String, String)> {
+    let scene_path = clip["webScene"]["path"]
+        .as_str()
+        .ok_or_else(|| fail("WEB_SCENE_INVALID", "Web Scene path is missing"))?;
+    validate_scene_path(scene_path)?;
+    let fps = snapshot.project["timebase"]["fps"].clone();
+    let fps_numerator = fps["numerator"].as_i64().unwrap_or(0);
+    let fps_denominator = fps["denominator"].as_i64().unwrap_or(0);
+    if fps_numerator <= 0 || fps_denominator <= 0 {
+        return Err(fail(
+            "WEB_SCENE_INVALID",
+            "project fps must be a positive rational",
+        ));
+    }
+    let duration = nle_core::timeline::micros(&clip["durationMicros"])?;
+    let clip_start = nle_core::timeline::micros(&clip["startMicros"])?;
+    if duration <= 0 {
+        return Err(fail(
+            "WEB_SCENE_INVALID",
+            "Web Scene clip duration must be positive",
+        ));
+    }
+    let frame_count_i128 = (i128::from(duration) * i128::from(fps_numerator)
+        + 1_000_000 * i128::from(fps_denominator)
+        - 1)
+        / (1_000_000 * i128::from(fps_denominator));
+    let frame_count = u64::try_from(frame_count_i128)
+        .map_err(|_| fail("WEB_SCENE_INVALID", "Web Scene frame count overflow"))?;
+    if frame_count == 0 || frame_count > MAX_FRAMES {
+        return Err(fail(
+            "RESOURCE_LIMIT",
+            "Web Scene clip must render between 1 and 600 frames",
+        ));
+    }
+    let overrides = match clip.get("overrides") {
+        Some(Value::Array(items)) => items.clone(),
+        Some(_) => return Err(fail("WEB_SCENE_INVALID", "overrides must be an array")),
+        None => Vec::new(),
+    };
     let (_html, scene_sha256) = read_scene_html(root, scene_path)?;
     let overrides_hash = format!(
         "sha256:{}",
-        digest(&canonical_json(&Value::Array(overrides.clone()))?)
+        digest(&canonical_json(&Value::Array(overrides))?)
     );
     let anchors = approved_anchors(engine, snapshot)?;
     let approved_subjects = if anchors.is_empty() {
@@ -1022,22 +1163,15 @@ pub fn expected_web_scene_identity(
             subject_at(&anchors, clip_start + local)
         })
         .collect();
-    let subjects_hash = format!(
-        "sha256:{}",
-        digest(&canonical_json(&Value::Array(subjects))?)
-    );
-    let context = json!({
-        "version": 1, "sceneSha256": scene_sha256, "width": width, "height": height,
-        "fps": fps, "durationMicros": duration.to_string(), "clipStartMicros": clip_start.to_string(),
-        "seed": seed, "props": props, "overrides": overrides, "depthLayer": depth_layer,
-        "orientation": orientation, "safeArea": safe_area,
-        "approvedSubjects": approved_subjects, "subjectsHash": subjects_hash,
-    });
-    Ok((
-        scene_sha256,
-        format!("sha256:{}", digest(&canonical_json(&context)?)),
-        overrides_hash,
-    ))
+    let context_hash = web_scene_context_hash(
+        snapshot,
+        clip,
+        canvas,
+        &subjects,
+        &scene_sha256,
+        &approved_subjects,
+    )?;
+    Ok((scene_sha256, context_hash, overrides_hash))
 }
 
 /// Render and admit one Web Scene MG clip against the pinned snapshot.
@@ -1217,29 +1351,83 @@ pub fn render_web_scene(
             subject_at(&anchors, clip_start + local)
         })
         .collect();
-    let subjects_hash = format!(
-        "sha256:{}",
-        digest(&canonical_json(&Value::Array(subjects.clone()))?)
-    );
-    let context = json!({
-        "version": 1,
-        "sceneSha256": scene_sha256,
-        "width": width,
-        "height": height,
-        "fps": fps,
-        "durationMicros": duration.to_string(),
-        "clipStartMicros": clip_start.to_string(),
-        "seed": seed,
-        "props": props,
-        "overrides": overrides,
-        "depthLayer": depth_layer,
-        "orientation": orientation,
-        "safeArea": safe_area,
-        "approvedSubjects": approved_subjects,
-        "subjectsHash": subjects_hash,
-    });
-    let context_hash = format!("sha256:{}", digest(&canonical_json(&context)?));
+    let context_hash = web_scene_context_hash(
+        snapshot,
+        clip,
+        canvas,
+        &subjects,
+        &scene_sha256,
+        &approved_subjects,
+    )?;
     let samples = sample_indices(frame_count);
+    let graphics = match clip["webScene"].get("graphics") {
+        None | Some(Value::Null) => "dom",
+        Some(value) => match value.as_str() {
+            Some(mode @ ("dom" | "canvas2d" | "webgl")) => mode,
+            _ => {
+                return Err(fail(
+                    "WEB_SCENE_INVALID",
+                    "webScene.graphics must be one of dom, canvas2d or webgl",
+                ));
+            }
+        },
+    };
+    let motion_blur = clip["webScene"].get("motionBlur").cloned();
+    let mut motion_blur_enabled = false;
+    let mut effective_samples = 1u64;
+    if let Some(mb) = motion_blur.as_ref().filter(|value| !value.is_null()) {
+        let Some(enabled) = mb.get("enabled").and_then(Value::as_bool) else {
+            return Err(fail(
+                "WEB_SCENE_INVALID",
+                "webScene.motionBlur.enabled must be a boolean",
+            ));
+        };
+        let Some(samples_count) = mb
+            .get("samples")
+            .and_then(Value::as_u64)
+            .filter(|n| (2..=16).contains(n))
+        else {
+            return Err(fail(
+                "WEB_SCENE_INVALID",
+                "webScene.motionBlur.samples must be an integer in 2..=16",
+            ));
+        };
+        let Some(_shutter) = mb
+            .get("shutterAngle")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && (0.0..=360.0).contains(v))
+        else {
+            return Err(fail(
+                "WEB_SCENE_INVALID",
+                "webScene.motionBlur.shutterAngle must be finite in 0..=360",
+            ));
+        };
+        motion_blur_enabled = enabled;
+        if enabled {
+            effective_samples = samples_count;
+        }
+    }
+    let total_subframes =
+        (frame_count + 1 + 2 * samples.len() as u64).saturating_mul(effective_samples);
+    if total_subframes > MAX_TOTAL_SUBFRAMES {
+        return Err(fail(
+            "RESOURCE_LIMIT",
+            format!(
+                "Web Scene sub-frame budget exceeded: {total_subframes} > {MAX_TOTAL_SUBFRAMES}"
+            ),
+        ));
+    }
+    let extended_timeout = graphics == "webgl" || motion_blur_enabled;
+    let helper_timeout = Duration::from_secs(if extended_timeout {
+        EXTENDED_HELPER_TIMEOUT_SECS
+    } else {
+        DEFAULT_HELPER_TIMEOUT_SECS
+    });
+    let budget_ms = if extended_timeout {
+        EXTENDED_BUDGET_MS
+    } else {
+        DEFAULT_BUDGET_MS
+    };
     let digest_key = json!({
         "version": 1,
         "sceneSha256": scene_sha256,
@@ -1256,8 +1444,23 @@ pub fn render_web_scene(
     let staging_locator = format!(".web-scene/.staging-{key_digest}");
     let staging = StagingDir::create(&engine.root, &staging_locator)?;
     let staging_frames = staging.frames();
+    let vendor_three = if graphics == "webgl" {
+        Some(TempVendorFile::create(VENDOR_THREE_BYTES)?)
+    } else {
+        None
+    };
+    let vendor_three_path = match &vendor_three {
+        Some(vendor) => Some(
+            vendor
+                .path
+                .to_str()
+                .ok_or_else(|| fail("WEB_SCENE_FAILED", "vendor path is not UTF-8"))?
+                .to_owned(),
+        ),
+        None => None,
+    };
 
-    let request = json!({
+    let mut request = json!({
         "htmlBase64": base64_encode(&html),
         "width": width,
         "height": height,
@@ -1274,16 +1477,22 @@ pub fn render_web_scene(
         "timeline": {"startMicros": clip_start.to_string()},
         "subjects": subjects,
         "samples": samples,
+        "graphics": graphics,
+        "motionBlur": motion_blur.clone().unwrap_or(Value::Null),
+        "budgetMs": budget_ms,
         "outputPath": staging_frames
             .to_str()
             .ok_or_else(|| fail("WEB_SCENE_FAILED", "staging path is not UTF-8"))?,
     });
+    if let Some(path) = vendor_three_path {
+        request["vendorThreePath"] = json!(path);
+    }
     let request_bytes = serde_json::to_vec(&request)?;
     // The temp helper file is removed by `ResolvedHelper::drop`, so the cleanup
     // also runs when `run_helper` fails, times out, overflows or panics
     // (SEC-M-01).
     let resolved = resolve_helper()?;
-    let helper = run_helper(&resolved, &request_bytes)?;
+    let helper = run_helper(&resolved, &request_bytes, helper_timeout)?;
 
     if helper["frameCount"].as_u64() != Some(frame_count) {
         return Err(fail(

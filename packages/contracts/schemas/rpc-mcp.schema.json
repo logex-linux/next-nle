@@ -1624,6 +1624,9 @@
           "items": {
             "$ref": "#/definitions/ProjectPerceptionReviewEvent"
           }
+        },
+        "colorGrade": {
+          "$ref": "#/definitions/ColorGradeSpec"
         }
       },
       "description": "Complete evaluated project document. This namespaced copy mirrors project.schema.json so the repository validator needs no external reference, while the same bounds and reference rules apply to a matrix result nested in an RPC envelope."
@@ -2639,6 +2642,16 @@
           "maxLength": 512,
           "pattern": "^[A-Za-z0-9_\\-\\u0080-\\uFFFF][A-Za-z0-9._\\-\\u0080-\\uFFFF]*(/[A-Za-z0-9_\\-\\u0080-\\uFFFF][A-Za-z0-9._\\-\\u0080-\\uFFFF]*)*\\.html$",
           "description": "Project-relative POSIX path to a self-contained Web Scene HTML file. Absolute paths, parent traversal, backslashes, control characters and non-HTML files are rejected by schema and by nle-core."
+        },
+        "graphics": {
+          "enum": [
+            "dom",
+            "canvas2d",
+            "webgl"
+          ]
+        },
+        "motionBlur": {
+          "$ref": "#/definitions/WebSceneMotionBlur"
         }
       }
     },
@@ -3011,6 +3024,103 @@
         },
         "admission": {
           "$ref": "#/definitions/WebSceneAdmission"
+        }
+      }
+    },
+    "WebSceneMotionBlur": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "samples",
+        "shutterAngle"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 16
+        },
+        "shutterAngle": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360
+        }
+      }
+    },
+    "ColorGradeSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "preset"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "preset": {
+          "enum": [
+            "clean_editorial",
+            "cine_warm",
+            "teal_orange",
+            "kodak_2383",
+            "noir_mono",
+            "custom"
+          ]
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "tint": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "exposure": {
+          "type": "number",
+          "minimum": -2,
+          "maximum": 2
+        },
+        "contrast": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "saturation": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "highlights": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "shadows": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "fade": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "vignette": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "grain": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
         }
       }
     }

@@ -400,6 +400,17 @@ fn mutate(
             }
             allow.mask = truth::Mask::TIME;
         }
+        "timeline.set_color_grade" => match b.get("colorGrade") {
+            None | Some(Value::Null) => {
+                if let Some(object) = p.as_object_mut() {
+                    object.remove("colorGrade");
+                }
+            }
+            Some(grade) => {
+                timeline::validate_color_grade(grade, "/colorGrade")?;
+                p["colorGrade"] = grade.clone();
+            }
+        },
         "timeline.ripple_insert" | "timeline.ripple_remove" | "timeline.ripple_trim" => {
             crate::ripple::apply(p, b)?;
             allow.mask = truth::Mask::TIME;

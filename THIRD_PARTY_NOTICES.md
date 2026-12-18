@@ -62,9 +62,46 @@ strategies from OpenFilm.
 | `apps/desktop/src/director/DirectorSidebar.tsx`, `TurnProposalCard.tsx`, `TurnLogDialog.tsx` | Turn event log, inline keyframe preview lightbox, two-stage approval gate card, and `TurnUndo` UI adapted from OpenFilm's `TurnLog.tsx`, `AttachmentPreview.tsx`, and `AgentPermissionCard.tsx`. |
 | `crates/nle-bridge/src/director.rs`, `director_store.rs`, `director_preview.rs`, `apps/desktop/src-tauri/src/director_secrets.rs`, `director_openai.rs`, `director_cli.rs`, `director_commands.rs` | Dual-channel `DirectorTransport`, process-group Esc-stop reaping, Keychain/0o600 secret isolation, two-stage gate, and atomic `TurnUndo` invariants inspired by OpenFilm's `pi-agent.mjs`, `studio-secrets.mjs`, and `turn-undo.test.mjs`. |
 
+### Adapted / derived files in next-nle (M5 Sprint 2)
+
+| File | Adaptation |
+|---|---|
+| `scripts/web-scene-render.mjs`, `crates/nle-media/src/web_scene.rs` | Deterministic sub-frame shutter motion blur accumulation (`samples`, `shutterAngle`) inspired by OpenFilm's `render --blur` sub-frame sampling concept; extended with BigInt microsecond shutter math, linearized premultiplied RGBA accumulation, and fail-closed SwiftShader WebGL verification. |
+| `crates/nle-media/src/color_grade.rs` | Non-destructive single-path film color grading node (`temperature`, `tint`, `exposure`, `contrast`, `saturation`, `highlights`, `shadows`, `fade`, `vignette`, deterministic `grain`) inspired by OpenFilm's `adjust.mjs` / `page-grade-film` concepts, independently implemented in Rust straight-RGBA8 math shared by preview, capture, QC, and export. |
+
+## Three.js
+
+- Project: three.js (`three@0.170.0`, vendored single-file offline bundle at `scripts/vendor/three.min.js`)
+- License: MIT License
+- Copyright: Copyright © 2010-2024 three.js authors
+
+```
+The MIT License
+
+Copyright © 2010-2024 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ### Distribution note
 
-The complete OpenFilm MIT notice above is bundled with the macOS application resources
-(`Contents/Resources/THIRD_PARTY_NOTICES.md`) and is referenced by the agent plugin declarations, so
-every distributed copy of the adapted portions carries the required copyright and permission
+The complete OpenFilm and Three.js MIT notices above are bundled with the macOS application resources
+(`Contents/Resources/THIRD_PARTY_NOTICES.md`) and are referenced by the agent plugin declarations, so
+every distributed copy of the adapted or vendored portions carries the required copyright and permission
 notice.

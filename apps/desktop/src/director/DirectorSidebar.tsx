@@ -26,6 +26,12 @@ import { TurnLogDialog } from './TurnLogDialog'
 import { ConnectionModal } from './ConnectionModal'
 import { escStopper } from './esc-stop'
 import type { MentionProjectLike } from './prompt-text'
+import { COLOR_GRADE_PRESETS, type ColorGradePresetId } from '../inspector/ColorGradePanel'
+import {
+  formatWebSceneGraphicsLabel,
+  WEB_SCENE_V2_RECIPES,
+  type WebSceneV2Recipe,
+} from '../webscene/model'
 
 export const DIRECTOR_SIDEBAR_MIN_WIDTH = 280
 export const DIRECTOR_SIDEBAR_MAX_WIDTH = 480
@@ -235,6 +241,8 @@ export function DirectorSidebar({
   const [starting, setStarting] = useState(false)
   const [connectionOpen, setConnectionOpen] = useState(false)
   const [logTurnId, setLogTurnId] = useState<string | null>(null)
+  const [selectedRecipeId, setSelectedRecipeId] = useState<WebSceneV2Recipe['id'] | null>(null)
+  const [selectedGradePreset, setSelectedGradePreset] = useState<ColorGradePresetId | ''>('')
 
   const width = widthProp !== undefined ? clampWidth(widthProp) : widthState
   const collapsed = collapsedProp ?? collapsedState
@@ -450,6 +458,30 @@ export function DirectorSidebar({
         ? `CLI · ${config.cliAgent}`
         : `${config.model || 'OpenAI'}${config.hasApiKey ? '' : ' (no key)'}`
 
+  const selectedRecipe = useMemo(
+    () => (selectedRecipeId ? (WEB_SCENE_V2_RECIPES.find((recipe) => recipe.id === selectedRecipeId) ?? null) : null),
+    [selectedRecipeId],
+  )
+
+  const handlePlanRecipe = useCallback(() => {
+    if (running) return
+    const parts: string[] = []
+    if (selectedRecipe) parts.push(selectedRecipe.promptHint)
+    if (selectedGradePreset) {
+      const gradeLabel = COLOR_GRADE_PRESETS.find((preset) => preset.id === selectedGradePreset)?.label ?? selectedGradePreset
+      parts.push(
+        selectedRecipe
+          ? `并应用电影调色预设「${gradeLabel}」（${selectedGradePreset}）`
+          : `应用电影调色预设「${gradeLabel}」（${selectedGradePreset}）`,
+      )
+    }
+    const composed = parts.join('，')
+    if (!composed) return
+    void handleSubmit(composed)
+    setSelectedRecipeId(null)
+    setSelectedGradePreset('')
+  }, [handleSubmit, running, selectedGradePreset, selectedRecipe])
+
   const logTurn = useMemo(
     () => (logTurnId ? (turns.find((turn) => turn.turnId === logTurnId) ?? null) : null),
     [logTurnId, turns],
@@ -653,7 +685,111 @@ export function DirectorSidebar({
             </p>
           ) : null}
 
-          <footer style={{ borderTop: BORDER, padding: 8 }}>
+          <footer style={{ borderTop: BORDER, padding: 8, display: 'grid', gap: 8 }}>
+            <div
+              data-testid="director-recipe-picker"
+              style={{ display: 'grid', gap: 5 }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10, opacity: 0.78 }}>
+                <span>Web Scene v2 配方</span>
+                {selectedRecipe ? (
+                  <span style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)' }}>
+                    {formatWebSceneGraphicsLabel(selectedRecipe.graphics)}
+                  </span>
+                ) : null}
+              </div>
+              <div
+                role="group"
+                aria-label="Web Scene v2 配方快捷选择"
+                style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 4 }}
+              >
+                {WEB_SCENE_V2_RECIPES.map((recipe) => {
+                  const active = selectedRecipeId === recipe.id
+                  return (
+                    <button
+                      key={recipe.id}
+                      type="button"
+                      data-testid={`director-recipe-${recipe.id}`}
+                      aria-pressed={active}
+                      disabled={running}
+                      title={`${recipe.id} · ${recipe.promptHint}`}
+                      onClick={() => setSelectedRecipeId((prev) => (prev === recipe.id ? null : recipe.id))}
+                      style={{
+                        appearance: 'none',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 4,
+                        height: 24,
+                        padding: '0 6px',
+                        border: active ? '1px solid var(--accent, #5B87FF)' : BORDER,
+                        borderRadius: 4,
+                        background: active ? 'var(--accent-wash, rgba(91, 135, 255, 0.14))' : 'var(--surface-0, transparent)',
+                        color: active ? 'var(--text-1, inherit)' : 'var(--text-2, inherit)',
+                        font: 'inherit',
+                        fontSize: 10,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        cursor: running ? 'default' : 'pointer',
+                        opacity: running ? 0.45 : 1,
+                      }}
+                    >
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{recipe.label}</span>
+                      {recipe.graphics === 'webgl' ? (
+                        <span style={{ fontSize: 8, fontFamily: 'var(--font-mono, ui-monospace, monospace)', opacity: 0.85 }}>WebGL</span>
+                      ) : recipe.graphics === 'canvas2d' ? (
+                        <span style={{ fontSize: 8, fontFamily: 'var(--font-mono, ui-monospace, monospace)', opacity: 0.75 }}>2D</span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <select
+                  aria-label="AI 导演调色预设"
+                  data-testid="director-grade-select"
+                  value={selectedGradePreset}
+                  disabled={running}
+                  onChange={(event) => setSelectedGradePreset(event.target.value as ColorGradePresetId | '')}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    height: 24,
+                    padding: '0 6px',
+                    border: BORDER,
+                    borderRadius: 4,
+                    background: 'var(--surface-0, transparent)',
+                    color: 'var(--text-1, inherit)',
+                    font: 'inherit',
+                    fontSize: 10,
+                  }}
+                >
+                  <option value="">调色预设（可选）</option>
+                  {COLOR_GRADE_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  data-testid="director-recipe-submit"
+                  disabled={running || (!selectedRecipe && !selectedGradePreset)}
+                  onClick={handlePlanRecipe}
+                  style={{
+                    ...iconButtonStyle,
+                    height: 24,
+                    padding: '0 8px',
+                    fontSize: 10,
+                    borderRadius: 4,
+                    opacity: running || (!selectedRecipe && !selectedGradePreset) ? 0.45 : 1,
+                    cursor: running || (!selectedRecipe && !selectedGradePreset) ? 'default' : 'pointer',
+                  }}
+                >
+                  规划
+                </button>
+              </div>
+            </div>
             <PromptEditor
               project={project}
               playheadMicros={playheadMicros}

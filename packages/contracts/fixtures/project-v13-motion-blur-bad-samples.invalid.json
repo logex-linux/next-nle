@@ -1,0 +1,117 @@
+{
+  "schemaVersion": "1.3.0",
+  "id": "11111111-1111-4111-8111-111111111115",
+  "name": "M4 Sprint 2A Web Scene",
+  "revision": 0,
+  "createdAt": "2026-12-15T00:00:00Z",
+  "updatedAt": "2026-12-15T00:00:00Z",
+  "timebase": {
+    "unit": "microsecond",
+    "fps": {
+      "numerator": 30000,
+      "denominator": 1001
+    }
+  },
+  "canvases": [
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "aspectRatio": "16:9",
+      "width": 1920,
+      "height": 1080,
+      "safeArea": {
+        "top": 0.05,
+        "right": 0.05,
+        "bottom": 0.05,
+        "left": 0.05
+      }
+    }
+  ],
+  "assets": [],
+  "tracks": [
+    {
+      "id": "44444444-4444-4444-8444-444444444444",
+      "kind": "mg",
+      "name": "Hybrid Motion",
+      "muted": false,
+      "locked": false,
+      "clips": [
+        {
+          "type": "mg",
+          "id": "55555555-5555-4555-8555-555555555551",
+          "name": "Hybrid Web Scene",
+          "startMicros": "0",
+          "durationMicros": "4000000",
+          "shotId": "web-scene",
+          "seed": 7,
+          "depthLayer": "behind_subject",
+          "props": {
+            "headline": "Hybrid",
+            "accent": "#5B8CFF"
+          },
+          "handoff": {
+            "focusX": 0.5,
+            "focusY": 0.5,
+            "momentum": 0.5
+          },
+          "webScene": {
+            "path": "scenes/hybrid-callout.html",
+            "motionBlur": {
+              "enabled": true,
+              "samples": 32,
+              "shutterAngle": 180
+            }
+          },
+          "overrides": [
+            {
+              "target": "scene",
+              "key": "callout-title",
+              "property": "text",
+              "value": "REAL × VIRTUAL"
+            },
+            {
+              "target": "scene",
+              "key": "callout-card",
+              "property": "opacity",
+              "value": 0.92
+            },
+            {
+              "target": "scene",
+              "key": "callout-card",
+              "property": "visible",
+              "value": true
+            }
+          ]
+        },
+        {
+          "type": "mg",
+          "id": "55555555-5555-4555-8555-555555555552",
+          "name": "Hero Title",
+          "startMicros": "4000000",
+          "durationMicros": "3000000",
+          "shotId": "hero-kinetic-title",
+          "seed": 8,
+          "props": {
+            "title": "Next NLE",
+            "depthLayer": "behind_subject"
+          },
+          "handoff": {
+            "focusX": 0.5,
+            "focusY": 0.5,
+            "momentum": 0.5
+          },
+          "overrides": [
+            {
+              "target": "template",
+              "key": "title",
+              "property": "value",
+              "value": "Edited Title"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "semanticAnchors": [],
+  "cueToSfx": [],
+  "variants": []
+}

@@ -1347,3 +1347,57 @@ No lint suppression was added anywhere in Sprint 2B; `sky` remains forbidden and
   - Tests: `m5_director_gate_tests.rs` (2/2), `director_transport_tests.rs` (6/6), `director-pills.test.ts` (21/21), `director-workbench.test.ts` (4/4).
 - **Blind Reviews:** Design review (`2f4d6cb6`, 3 P0 / 4 P1 / 1 P2) and Sprint 1 code review (`e1475124`, 4 P0 / 3 P1 / 2 P2) all resolved and re-verified.
 - **Pending:** Packaged `next-nle.app` (`17.46 MiB`) built; live WKWebView GUI click-through blocked because host screen is locked (`CGSSessionScreenIsLocked == true`).
+
+---
+
+## SYNC-M5-C02 — M5 Sprint 2 Architecture & Contract Freeze (Route A: Motion Engine Upgrade & Visual Weapon Library) (2026-12-18)
+
+- **Owner:** Agent C (Architecture, Contracts, CI & Final Arbitration)
+- **Branch:** `feat/m5-director-workbench` (M5 remains `in_progress`, not merged to `main`)
+- **Design Blind Review:** `47c731b3-84c4-45bf-86cb-1bce829a13d7` (4 P0, 5 P1, 4 P2 — all resolved and frozen below)
+- **Contract version:** `1.3.0` (strictly additive optional properties; `v1.0–v1.3` frozen fixtures, golden frames, and historical receipts remain 100% byte-identical when absent/disabled).
+
+### 1. Contract Delta (All 3 Schemas + Rust + Generated TS + v1.3 Guards)
+- Updated together across `project.schema.json`, `command.schema.json`, `rpc-mcp.schema.json`, `packages/contracts/rust/src/`, and regenerated TS:
+  - `WebSceneRef`: additive optional `graphics?: "dom" | "canvas2d" | "webgl"` (default `"dom"`) and `motionBlur?: { enabled: boolean, samples: integer (2..=16), shutterAngle: number (0..=360) }` (default disabled).
+  - `Project`: additive optional `colorGrade?: ColorGradeSpec` (`enabled: boolean`, `preset: "clean_editorial" | "cine_warm" | "teal_orange" | "kodak_2383" | "noir_mono" | "custom"`, optional numeric overrides `temperature`, `tint`, `exposure`, `contrast`, `saturation`, `highlights`, `shadows`, `fade`, `vignette`, `grain` — omitted fields inherit preset defaults so `0` can explicitly zero out a preset slider).
+  - `EditorCommand`: additive `timeline.set_color_grade` (`{ type: "timeline.set_color_grade", colorGrade: ColorGradeSpec | null }`), supporting revision checks, `transaction.apply` atomicity, `history.undo`/`redo`, and AI Director Stage 2 allowlist (`timeline.*`).
+  - `nle-bridge` v1.3 version-gating (`service.rs::v13_document_member`, `first_v13_command`, `catalog::V13_BODIES`): fail-closed on `< 1.3.0` surfaces for `colorGrade`, `timeline.set_color_grade`, `/colorGrade` patches, and `WebSceneRef.{graphics,motionBlur}`.
+
+### 2. `nleScene` v2 Offline Graphics Sandbox & Deterministic Motion Blur
+- **Single-file vendored Three.js (`scripts/vendor/three.min.js`, `three@0.170.0`, MIT):** Classic IIFE (~680 KB, zero relative imports, `Math.random`/`performance.now`/`Date.now` routed to deterministic `globalThis.__nleVendorRandom`/`__nleVendorNow` so scene code keeps all forbidden APIs strictly banned with `forbiddenApis: []`). Embedded in `crates/nle-media/src/web_scene.rs` via `include_bytes!` and written to a `0o600` temp file (`vendorThreePath`) cleaned up on Drop only when `graphics == "webgl"`.
+- **Loopback allowlist & CSP:** Serves ONLY `/scene.html` and (when `graphics == "webgl"`) `/__nle/vendor/three.js`; CSP `script-src 'unsafe-inline' 'self'`; CDP `Fetch.requestPaused` allowlists only those exact loopback URLs; `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1` + `--proxy-server=http://127.0.0.1:9`.
+- **Fail-closed WebGL determinism:** `dom`/`canvas2d` keep `--disable-gpu`; `webgl` uses `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist --enable-webgl`. `checkContent()` gates `<canvas>` on `DATA.graphics` in both `nleBootstrap()` and `nleFrame()`. In `webgl` mode, `HTMLCanvasElement.prototype.getContext` wrapper enforces `preserveDrawingBuffer: true` (and `alpha: true` for `behind_subject`), verifies `gl.getParameter(gl.RENDERER)` contains `SwiftShader` on the actual created context (else `WEB_SCENE_UNSUPPORTED_CONTENT`), and calls `gl.finish()` before screenshot capture.
+- **Injected `window.NLEMotion`:** Pure deterministic Mulberry32 `prng(seed)`, closed-form damped harmonic oscillator `spring(t, opts)`, easing curves (`ease`), `clamp`/`lerp`/`remap`/`stagger`.
+- **Deterministic Multi-Sample Motion Blur:** Sub-frame times computed in `BigInt` integer microseconds clamped to `[0n, BigInt(durationMicros)]`; linearized premultiplied RGBA accumulation over `s = 0..N-1`; `detectOverflows()`/`checkResources()` run on sample 0; `ctx.subject` uses `DATA.subjects[index]`.
+- **Cache identity & budgets:** Shared `web_scene_context_hash(...)` used by both `expected_web_scene_identity` and `render_web_scene` includes `graphics` (`!= "dom"`), `motionBlur` (`enabled == true`), and `vendorThreeSha256` (`graphics == "webgl"`), leaving legacy scene hashes untouched. Total sub-frame budget `(frameCount + 1 + 2 * samples.length) * effectiveSamples <= 2600` fails closed with `RESOURCE_LIMIT`; `budgetMs` passed in stdin JSON (`110_000` default / `170_000` for `180s` WebGL/blur jobs).
+
+### 3. Non-Destructive Film Color Grading (`RenderEngine` Single Path)
+- `crates/nle-media/src/color_grade.rs`: pure straight-RGBA8 deterministic grading hooked **exclusively** in `RenderEngine::render_frame` right after `render_layers(snapshot, time_us, false)?` (cloning `rgba` only when `colorGrade.enabled == true`), with `frame_seed = time_us as u64`. Preview, capture, Director QC, and FFV1/H.264 export share this exact single path. `plate_frame()` and `render_foreground_frame()` are untouched so Vision segmentation & plate anchors stay invariant.
+
+### 4. Clean-Room Motion Skills & 4 Killer Fusion Recipes
+- `skills/vibe-motion-director/`: `SKILL.md` (preserving all required keywords & MIT attribution) + 100% Clean-room `principles-disney12.md`, `pacing-continuity.md`, `recipes-v2.md` (zero OpenFilm mentions, zero copied external code/assets).
+- 4 Clean-room `window.nleScene` recipes under `packages/shot-library/web-scenes/` (supporting `16:9`, `9:16`, `1:1`, `overrides`, `subject`/`tracking`, `depthLayer`):
+  1. `kinetic-spring-depth.html` (`behind_subject`, `NLEMotion.spring`, motion blur)
+  2. `precision-ruler-metric.html` (`above_subject`, Canvas 2D precision vernier & odometer)
+  3. `spotlight-parallax-stage.html` (`behind_subject`, `graphics: "webgl"`, vendored Three.js volumetric spotlight & parallax stage)
+  4. `terminal-code-callout.html` (`above_subject`, typewriter code callout & anchor leader)
+- `THIRD_PARTY_NOTICES.md` updated with Sprint 2 OpenFilm attributions + Three.js r170 MIT notice and verified in `apps/desktop/tests/m5-sprint2-compliance.test.ts`.
+
+### SYNC-M5-S2-CHECKPOINT — M5 Sprint 2 Implementation, Blind Reviews & Full Offline Gate Receipt (2026-12-19)
+- **Branch:** `feat/m5-director-workbench` (M5 remains `in_progress`, not merged to `main`).
+- **Delivered:**
+  - **Contracts (additive `1.3.0`):** `project.schema.json`, `command.schema.json`, `rpc-mcp.schema.json`, Rust types (`packages/contracts/rust/src/`), generated TS, fixtures (`30 valid / 36 invalid / 5 schemas`).
+  - **`nleScene` v2 Sandbox & Motion Blur:** `scripts/web-scene-render.mjs`, `scripts/vendor/three.min.js` (pinned `three@0.170.0` MIT IIFE, 665.1 KB, 0 `Math.random`/clock), `crates/nle-media/src/web_scene.rs` (SwiftShader WebGL fail-closed verification, locked `HTMLCanvasElement.prototype.getContext` across all modes, `OffscreenCanvas` banned, `window.NLEMotion` spring/PRNG, BigInt microsecond sub-frame motion blur, `<= 2600` sub-frame budget, shared `web_scene_context_hash`).
+  - **Non-Destructive Film Color Grading:** `crates/nle-media/src/color_grade.rs` (5 presets + `custom`, explicit `0` overrides, SplitMix64 `time_us`-seeded grain), hooked exclusively in `RenderEngine::render_frame` (`plate_frame` invariant), `timeline.set_color_grade` in `nle-core` (Undo/Redo) + `nle-bridge` v1.3 guards + `mock-bridge.ts`.
+  - **Clean-Room Skills & 4 Fusion Recipes:** `skills/vibe-motion-director/{SKILL.md,principles-disney12.md,pacing-continuity.md,recipes-v2.md}`, `packages/shot-library/web-scenes/{kinetic-spring-depth,precision-ruler-metric,spotlight-parallax-stage,terminal-code-callout}.html`, `packages/shot-library/src/web-scene-recipes.ts`, Desktop `ColorGradePanel.tsx` + Director/WebScene v2 picker, compliance & Rust tests (`m5-sprint2-compliance.test.ts` 10/10, `m5_sprint2_tests.rs` 5/5).
+- **Blind Reviews:**
+  - Design review (`47c731b3-84c4-45bf-86cb-1bce829a13d7`): 4 P0 / 5 P1 / 4 P2 — all resolved in `SYNC-M5-C02`.
+  - Code review (`56121ac2-7a8e-47e0-a57c-28cbd6b38a4f`): `CONDITIONAL_PASS` (0 P0 / 2 P1 / 2 P2) — both P1s (`terminal-code-callout` `graphics: "canvas2d"` in `model.ts`/`director_commands.rs`; locked `getContext` + `OffscreenCanvas` ban in `web-scene-render.mjs`) and P2-1 (pre-spawn validation in `web_scene.rs`) fixed and re-verified.
+- **Full Offline Gates (macOS arm64, `CARGO_HOME=/tmp/next-nle-cargo-home`, `CARGO_NET_OFFLINE=true`):**
+  - `git diff --check`: PASS; `contracts:check`: 5/5 up-to-date; `contracts:validate`: 30 valid / 36 invalid / 5 schemas.
+  - `npm run check`: **515/515 PASS** (`contracts` 27 + `motion-engine` 68 + `shot-library` 39 + `desktop` 381; UTF-8 672 files; large-files 521 files; determinism 138 files).
+  - `desktop build`: PASS (`838ms`); `validate:shots`: 13 shots / 159 configs / 0 errors; `evidence:shots`: **78/78 PASS** + 3 continuity chains.
+  - `cargo fmt --check`: PASS; default & external-tools `clippy -D warnings`: 0 warnings, 0 errors.
+  - `cargo test --workspace --locked`: default **320 passed, 0 failed, 3 ignored** (59 suites); external-tools **368 passed, 0 failed, 3 ignored** (59 suites); post-P1 rerun `web_scene_tests` 15/15, `m5_sprint2_tests` 5/5, `director_transport_tests` 6/6, `m5_director_gate_tests` 2/2.
+  - `tauri build --bundles app --ci --no-sign -- --locked`: `next-nle.app` **18.21 MiB**, executable SHA-256 `ae130d008bd335c7d0f8848f5162e04b06bee2c92787812f7c3c0c564fa8c303`, bundled `Contents/Resources/THIRD_PARTY_NOTICES.md` (`7473 B`).

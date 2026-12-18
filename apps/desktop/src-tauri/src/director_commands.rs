@@ -23,11 +23,34 @@ const CONFIG_FILE: &str = "director-config.json";
 const TURN_EVENT: &str = "nle://director-turn";
 const REVISION_EVENT: &str = "nle://revision";
 /// OpenAI 通道的系统提示词：只暴露 Stage 1 工具，最终必须落到 `director.plan.propose`。
-const DIRECTOR_SYSTEM_PROMPT: &str =
-    "You are the AI Director of next-nle. Use only the provided Stage 1 tools \
-(project inspection, pause analysis, ephemeral keyframe preview) and finish by calling \
-director.plan.propose with the full command list. Every change is applied only after the user \
-approves the proposal, so never claim the project was already edited.";
+const DIRECTOR_SYSTEM_PROMPT: &str = concat!(
+    "You are the AI Director of next-nle. Use only the provided Stage 1 tools ",
+    "(project inspection, pause analysis, ephemeral keyframe preview) and finish by calling ",
+    "director.plan.propose with the full command list. Every change is applied only after the user ",
+    "approves the proposal, so never claim the project was already edited.\n",
+    "Visual weapon library (Web Scene recipes, all support 16:9, 9:16 and 1:1 canvases, ",
+    "`overrides`, subject/tracking, `depthLayer` (`behind_subject` or `above_subject`) and ",
+    "deterministic `motionBlur`): ",
+    "`kinetic-spring-depth` uses `behind_subject` kinetic typography driven by NLEMotion.spring ",
+    "with motion blur for depth-aware reveals; ",
+    "`precision-ruler-metric` uses `above_subject` Canvas 2D precision vernier and odometer ",
+    "measurements for data and metric callouts; ",
+    "`spotlight-parallax-stage` uses `behind_subject` with `graphics: \"webgl\"` and vendored ",
+    "Three.js for a volumetric spotlight and parallax stage; ",
+    "`terminal-code-callout` uses `above_subject` with `graphics: \"canvas2d\"` for typewriter code callouts with an anchor ",
+    "leader. Prefer these recipes and their override targets over novelty scenes.\n",
+    "Color grading: apply the built-in film presets with command type ",
+    "`timeline.set_color_grade` (colorGrade: ColorGradeSpec or null to clear). The five built-in ",
+    "presets are `clean_editorial`, `cine_warm`, `teal_orange`, `kodak_2383` and `noir_mono` ",
+    "(plus `custom`). A preset may be tuned with optional overrides `temperature`, `tint`, ",
+    "`exposure`, `contrast`, `saturation`, `highlights`, `shadows`, `fade`, `vignette` and ",
+    "`grain`; omitted fields inherit preset defaults, so pass 0 to zero a slider explicitly.\n",
+    "Motion craft: apply Disney's 12 animation principles (squash and stretch, anticipation, ",
+    "staging, straight ahead and pose to pose, follow through and overlapping action, slow in ",
+    "and slow out, arcs, secondary action, timing, exaggeration, solid drawing, appeal) and ",
+    "fast-cut continuity pacing (match eyelines, screen direction, motion vectors and beat ",
+    "rhythm across cuts) when planning beats, MG clips and transitions."
+);
 
 pub struct DirectorState {
     pub app_data_dir: PathBuf,
@@ -668,14 +691,12 @@ pub fn director_start_turn(
                     }
                     DirectorStreamEvent::ProposalReady { proposal } => {
                         proposed = true;
-                        // 提案自带的摘要提升为回合级 `changeSummary`（若存在）。
-                        let summary = ["changeSummary", "summary"]
-                            .iter()
-                            .find_map(|key| proposal.get(*key))
-                            .filter(|value| !value.is_null())
-                            .cloned();
                         let mut patch = json!({ "proposal": proposal, "status": "proposal_ready" });
-                        if let Some(summary) = summary {
+                        if let Some(summary) = proposal
+                            .get("changeSummary")
+                            .filter(|v| v.is_object())
+                            .cloned()
+                        {
                             patch["changeSummary"] = summary;
                         }
                         emit(patch);

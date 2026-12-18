@@ -567,6 +567,14 @@ impl RenderEngine {
             if has_depth_layers {
                 picture_identity["depthCompositing"] = crate::matte::segmentation_identity();
             }
+            // A disabled or absent grade never enters the identity, keeping legacy
+            // picture determinants byte-identical.
+            if project
+                .get("colorGrade")
+                .is_some_and(|grade| grade["enabled"] == true)
+            {
+                picture_identity["colorGrade"] = project["colorGrade"].clone();
+            }
             let picture_determinant = crate::digest(&crate::canonical_json(&picture_identity)?);
             let determinant = crate::digest(&crate::canonical_json(&json!({
                 "version":3,"variant":variant,"project":project.as_ref(),"canvas":canvas,"mg":bindings
@@ -761,7 +769,25 @@ impl RenderEngine {
     }
     /// One compiled immutable plan for playback, inspection, capture and export.
     pub fn render_frame(&self, snapshot: &RenderSnapshot, time_us: i64) -> Result<Frame> {
-        self.render_layers(snapshot, time_us, false)
+        let frame = self.render_layers(snapshot, time_us, false)?;
+        if let Some(grade) = snapshot
+            .project
+            .get("colorGrade")
+            .map(crate::color_grade::resolve_color_grade)
+            .transpose()?
+            .flatten()
+        {
+            let mut rgba = frame.rgba.to_vec();
+            crate::color_grade::apply_color_grade(
+                &mut rgba,
+                frame.width,
+                frame.height,
+                &grade,
+                time_us as u64,
+            );
+            return Frame::new(frame.width, frame.height, rgba);
+        }
+        Ok(frame)
     }
     /// Live-action plate frame: the same base composite used by `render_depth_layers`, with
     /// every MG layer omitted. Footage/overlay layers are composited in order; subtitles and
