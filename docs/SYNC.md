@@ -1401,3 +1401,27 @@ No lint suppression was added anywhere in Sprint 2B; `sky` remains forbidden and
   - `cargo fmt --check`: PASS; default & external-tools `clippy -D warnings`: 0 warnings, 0 errors.
   - `cargo test --workspace --locked`: default **320 passed, 0 failed, 3 ignored** (59 suites); external-tools **368 passed, 0 failed, 3 ignored** (59 suites); post-P1 rerun `web_scene_tests` 15/15, `m5_sprint2_tests` 5/5, `director_transport_tests` 6/6, `m5_director_gate_tests` 2/2.
   - `tauri build --bundles app --ci --no-sign -- --locked`: `next-nle.app` **18.21 MiB**, executable SHA-256 `ae130d008bd335c7d0f8848f5162e04b06bee2c92787812f7c3c0c564fa8c303`, bundled `Contents/Resources/THIRD_PARTY_NOTICES.md` (`7473 B`).
+
+---
+
+## SYNC-M5-C03 — M5 Final Seal & Open-Source Release (`v0.6.0-m5-complete`) (2026-12-20)
+
+- **Owner:** Agent C (Architecture, Contracts, CI & Final Arbitration)
+- **Status:** `done` (merged `feat/m5-director-workbench` into `main`, hosted macOS CI verified `success`, annotated tag `v0.6.0-m5-complete`)
+- **Final Seal Blind Review:** `9035dfd3-3d2e-4f92-b0aa-f0d10c0e87ac` (`CONDITIONAL_PASS`: 0 P0 / 1 P1 / 2 P2) — resolved sole P1 by syncing root `THIRD_PARTY_NOTICES.md` into `.agents/plugins/`, `.claude-plugin/`, and `.codex-plugin/` (20/20 compliance tests PASS), and sealed `BOARD.md` / `SYNC.md`.
+- **3D Architectural Flagship Export (`flagship-architectural-studio.html`, 13.5s, 405f @ 30fps, clean silent):**
+  - Art-polished across 4 visual rounds (top gradient scrim, 0.88–0.90 frosted cards, Act 3 portal clearance, Act 4 elevated/dimmed industrial dark-metal hexagonal prism core above tracked `next-nle` lockup, fine micro-dust motes, matte obsidian floor grid).
+  - `16:9` (`1280×720`): `405/405` FFV1 RGBA parity PASS, 3/3 segments triple-order `equal: true`, MP4 `sha256:f668a9c128b7bab8a9b5371279fde23e552c89f112f44a9c6fb7f37c1099b31c`.
+  - `9:16` (`720×1280`): `405/405` FFV1 RGBA parity PASS, 3/3 segments triple-order `equal: true`, MP4 `sha256:55a1c7607bc5a064ae7a8a00f44e3e9e6e218e488f259ba9162bfde3d8072cde`.
+  - Sandbox refinement: `OffscreenCanvas` locked to `undefined` (non-writable/non-configurable) in `scripts/web-scene-render.mjs` so Three.js r170 `CanvasTexture` cleanly falls back to guarded `<canvas>` without false-positive `forbiddenApis` while blocking `new OffscreenCanvas()`.
+- **Open-Source Hygiene:** Public `README.md` rewritten with `docs/assets/flagship-hero.png` (`2.7 MiB` < `10 MiB`), scratch drafts (`docs/M4-SPRINT-2A-CONTEXT.md`, `docs/工作Prompt.md`) and `.DS_Store` removed.
+- **Full Offline Gates & RC Bundle (`CARGO_HOME=/tmp/next-nle-cargo-home`, `CARGO_NET_OFFLINE=true`):**
+  - `npm run check`: `515/515` PASS (`contracts` 27 / `motion-engine` 68 / `shot-library` 39 / `desktop` 381); `contracts:validate` `30 valid / 36 invalid / 5 schemas`.
+  - `validate:shots`: 13 shots / 159 configs / 0 errors; `evidence:shots`: `78/78` PASS + 3 continuity chains.
+  - `cargo fmt --check` & both `clippy -D warnings`: 0 warnings, 0 errors.
+  - `cargo test --workspace --locked`: default `320 passed, 0 failed, 3 ignored` (59 suites); external-tools `368 passed, 0 failed, 3 ignored` (59 suites).
+  - `tauri build --bundles app,dmg --ci --no-sign -- --locked`:
+    - `next-nle.app` (`18.21 MiB`), binary SHA-256 `c4f93f091dc535a76a6a7256132f525b5bfff867789c9fc15147c5359ae043a9`
+    - `next-nle_0.1.0_aarch64.dmg` (`9.51 MiB`), SHA-256 `30ed77afc6513d40c429fefba665a2104b8a47df7d454e31da75b7e037a5b60c`
+    - Mounted `.dmg` verified via `hdiutil attach` (binary SHA-256 match + `Contents/Resources/THIRD_PARTY_NOTICES.md` `7473 B` present).
+- **Evidence Archive:** Archived flagship MP4s, art-polished keyframes, contact sheets, receipts, `.dmg`, and `SHA256SUMS.txt` to `../next-nle-m5-evidence/`.

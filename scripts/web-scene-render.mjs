@@ -606,9 +606,7 @@ function buildHarness(data) {
   const GL_RENDERER_RE = /swiftshader|llvmpipe|software/i;
   if (typeof g.OffscreenCanvas !== 'undefined') {
     define(g, 'OffscreenCanvas', {
-      value: function () {
-        return ban('OffscreenCanvas');
-      },
+      value: undefined,
       writable: false,
       configurable: false,
     });
