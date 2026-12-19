@@ -383,3 +383,27 @@ Sprint 2 delivered the packaged Apple Vision helper and real-material capability
 - [x] Security, privacy, and rollback review pass.
 - [x] The macOS release candidate installs, launches, and completes the M1 smoke flow.
 - [x] Final tag points at a clean, validated commit.
+
+---
+
+## M5 — Tauri Built-in AI Director Workbench, `nleScene` v2 & Public Open-Source Release
+
+**Status:** `done`
+
+### Scope (Sprints 1–3)
+- **Sprint 1 (Route B — AI Director Workbench):** Dockable right-side AI Director panel (`apps/desktop/src/director/`) with `@clip` / `@time` / `@anchor` / `@canvas` pill mentions, Esc-stop (`1000ms` double-Esc guard), connection settings, and turn log; Mandatory Two-Stage Physical Gate (`crates/nle-bridge/src/director.rs`, `apps/desktop/src-tauri/src/director_commands.rs`); atomic active-session `TurnUndo`; dual-channel `DirectorTransport` (Keychain/0o600 BYOK OpenAI-compatible SSE + allowlisted local CLI `pi`/`codex`/`claude`).
+- **Sprint 2 (Route A — Motion Engine v2 & Visual Weapon Library):** `nleScene` v2 offline graphics sandbox (`dom`/`canvas2d`/`webgl`, fail-closed SwiftShader + vendored Three.js r170 MIT, locked `getContext`, `OffscreenCanvas` disabled, `NLEMotion.spring`, BigInt multi-sample motion blur, `<= 2600` sub-frame budget); single-path `RenderEngine::render_frame` non-destructive film color grading (`clean_editorial`, `cine_warm`, `teal_orange`, `kodak_2383`, `noir_mono`, `custom`, `plate_frame` invariant); modular Clean-room skills (`skills/vibe-motion-director/`) & 4 Clean-room Web Scene v2 recipes (`packages/shot-library/web-scenes/`).
+- **Sprint 3 (3D Architectural Flagship & Open-Source Seal):** 100% copyright-clean 13.5s (405f @ 30fps) 4-act continuous 3D architectural studio flagship (`flagship-architectural-studio.html`) exported in both `16:9` and `9:16` with `405/405` FFV1 RGBA parity and `6/6` segments triple-order SHA-256 identity; public `README.md` rewrite; scratch draft cleanup; synced `THIRD_PARTY_NOTICES.md` across root, app bundle, and all 3 agent plugin directories; final arm64 `.app` (`18.21 MiB`) & `.dmg` (`9.51 MiB`) verified and sealed as `v0.6.0-m5-complete` (`SYNC-M5-C03`).
+
+### Agent C Freeze & Seal Record (`SYNC-M5-C01` / `C02` / `C03`)
+- Independent blind reviews: Sprint 1 Design (`2f4d6cb6`) & Code (`e1475124`); Sprint 2 Design (`47c731b3`) & Code (`56121ac2`); M5 Final Seal (`9035dfd3`, 0 P0 / 1 P1 resolved by syncing plugin `THIRD_PARTY_NOTICES.md` copies).
+- Contracts remain strictly additive `v1.3.0` (`30 valid / 36 invalid / 5 schemas`; `v1.0–v1.3` frozen sets untouched).
+- Offline gates: `515/515` JS tests (`contracts` 27 / `motion-engine` 68 / `shot-library` 39 / `desktop` 381), `78/78` shot-library evidence + 3 continuity chains, `0` Clippy warnings (default & external-tools), `320` default / `368` external-tools Rust tests passed (`3` ignored).
+
+### Agent C Red Lines
+- [x] Stage 1 physically blocks all mutating commands and leaves `project.json` / `revision` untouched.
+- [x] Stage 2 executes strictly via `EditorCommand`, preserves user `overrides`, and enforces command allowlist.
+- [x] `TurnUndo` fails closed on revision conflict and does not lie across app restarts.
+- [x] Zero plaintext secrets in `project.json`, frontend storage, `argv`, or logs/errors.
+- [x] `nleScene` v2 WebGL/Three.js + motion blur + single-path color grading verified byte-exact (`405/405` FFV1 parity, triple-order SHA-256 match).
+- [x] Final arm64 `.app` + `.dmg` built & mounted-DMG verified, full offline gates + hosted macOS CI PASS, sealed as `v0.6.0-m5-complete`.

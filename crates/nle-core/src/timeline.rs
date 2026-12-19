@@ -42,8 +42,126 @@ fn rect(v: &Value, path: &str) -> Result<()> {
     }
     Ok(())
 }
+const COLOR_GRADE_KEYS: [&str; 12] = [
+    "enabled",
+    "preset",
+    "temperature",
+    "tint",
+    "exposure",
+    "contrast",
+    "saturation",
+    "highlights",
+    "shadows",
+    "fade",
+    "vignette",
+    "grain",
+];
+const COLOR_GRADE_RANGES: [(&str, f64, f64); 10] = [
+    ("temperature", -100.0, 100.0),
+    ("tint", -100.0, 100.0),
+    ("exposure", -2.0, 2.0),
+    ("contrast", -100.0, 100.0),
+    ("saturation", -100.0, 100.0),
+    ("highlights", -100.0, 100.0),
+    ("shadows", -100.0, 100.0),
+    ("fade", 0.0, 100.0),
+    ("vignette", 0.0, 100.0),
+    ("grain", 0.0, 100.0),
+];
+const COLOR_GRADE_PRESETS: [&str; 6] = [
+    "clean_editorial",
+    "cine_warm",
+    "teal_orange",
+    "kodak_2383",
+    "noir_mono",
+    "custom",
+];
+
+/// Validate an optional `ColorGradeSpec`: boolean enable, known preset, finite slider
+/// values inside the schema bounds and no unknown members.
+pub fn validate_color_grade(value: &Value, path: &str) -> Result<()> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| fail(path, "colorGrade must be an object"))?;
+    if !object.get("enabled").is_some_and(Value::is_boolean) {
+        return Err(fail(
+            &format!("{path}/enabled"),
+            "colorGrade enabled must be boolean",
+        ));
+    }
+    let preset = object.get("preset").and_then(Value::as_str).unwrap_or("");
+    if !COLOR_GRADE_PRESETS.contains(&preset) {
+        return Err(fail(
+            &format!("{path}/preset"),
+            "colorGrade preset must be a known preset",
+        ));
+    }
+    for key in object.keys() {
+        if !COLOR_GRADE_KEYS.contains(&key.as_str()) {
+            return Err(fail(path, "unknown colorGrade field"));
+        }
+    }
+    for (key, min, max) in COLOR_GRADE_RANGES {
+        if let Some(field) = object.get(key) {
+            if !field
+                .as_f64()
+                .is_some_and(|n| n.is_finite() && (min..=max).contains(&n))
+            {
+                return Err(fail(
+                    &format!("{path}/{key}"),
+                    "colorGrade slider must be a finite number inside schema bounds",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validate `webScene.motionBlur`: boolean enable, integral sample count in `2..=16` and a
+/// finite shutter angle in `0..=360`, with no unknown members.
+fn validate_motion_blur(value: &Value, path: &str) -> Result<()> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| fail(path, "motionBlur must be an object"))?;
+    if !object.get("enabled").is_some_and(Value::is_boolean) {
+        return Err(fail(
+            &format!("{path}/enabled"),
+            "motionBlur enabled must be boolean",
+        ));
+    }
+    for key in object.keys() {
+        if !["enabled", "samples", "shutterAngle"].contains(&key.as_str()) {
+            return Err(fail(path, "unknown motionBlur field"));
+        }
+    }
+    let samples_ok = object
+        .get("samples")
+        .and_then(Value::as_f64)
+        .is_some_and(|n| n.is_finite() && n.fract() == 0.0 && (2.0..=16.0).contains(&n));
+    if !samples_ok {
+        return Err(fail(
+            &format!("{path}/samples"),
+            "motionBlur samples must be an integer in [2, 16]",
+        ));
+    }
+    let shutter_ok = object
+        .get("shutterAngle")
+        .and_then(Value::as_f64)
+        .is_some_and(|n| n.is_finite() && (0.0..=360.0).contains(&n));
+    if !shutter_ok {
+        return Err(fail(
+            &format!("{path}/shutterAngle"),
+            "motionBlur shutterAngle must be a finite number in [0, 360]",
+        ));
+    }
+    Ok(())
+}
+
 pub fn validate_project(p: &Value) -> Result<()> {
     contract(Contract::Project).validate(p)?;
+    if let Some(grade) = p.get("colorGrade") {
+        validate_color_grade(grade, "/colorGrade")?;
+    }
     crate::truth::validate(p)?;
     let mut ids = BTreeSet::new();
     let mut unique = |v: &Value, path: &str| -> Result<()> {
@@ -305,6 +423,17 @@ fn validate_mg_v13(c: &Value, path: &str, schema_version: &str) -> Result<()> {
                 ));
             }
             crate::normalize_locator(relative)?;
+            if let Some(graphics) = scene.get("graphics") {
+                if !matches!(graphics.as_str(), Some("dom" | "canvas2d" | "webgl")) {
+                    return Err(fail(
+                        &format!("{path}/webScene/graphics"),
+                        "webScene graphics must be dom, canvas2d or webgl",
+                    ));
+                }
+            }
+            if let Some(motion_blur) = scene.get("motionBlur") {
+                validate_motion_blur(motion_blur, &format!("{path}/webScene/motionBlur"))?;
+            }
         }
         None => {
             if shot_id == "web-scene" {

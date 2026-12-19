@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Kinetic Spring Depth</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    color: #F4F1EA;
+    font-family: "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+  }
+  .stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    pointer-events: none;
+  }
+  .band {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+  }
+  .kicker-slot {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    transform-origin: center center;
+  }
+  .kicker {
+    position: relative;
+    font-family: "SF Mono", "Menlo", "PingFang SC", monospace;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: #F5A623;
+    white-space: nowrap;
+    line-height: 1.4;
+    padding: 0.1em 0.14em;
+    text-shadow: 0 2px 14px rgba(11, 15, 22, 0.55);
+  }
+  .rule-wrap {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 4px;
+  }
+  .rule-line {
+    height: 2px;
+    border-radius: 1px;
+    background: linear-gradient(90deg, rgba(245, 166, 35, 0) 0%, rgba(245, 166, 35, 0.92) 22%, rgba(244, 241, 234, 0.85) 50%, rgba(245, 166, 35, 0.92) 78%, rgba(245, 166, 35, 0) 100%);
+    transform-origin: center center;
+  }
+  .headline-slot {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transform-origin: center center;
+  }
+  .headline {
+    position: relative;
+    display: inline-block;
+    font-size: 28px;
+    font-weight: 800;
+    line-height: 1.38;
+    padding: 0.44em 0.26em;
+    letter-spacing: -0.025em;
+    color: #F4F1EA;
+    text-align: center;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+    text-shadow:
+      0 8px 28px rgba(11, 15, 22, 0.48),
+      0 1px 0 rgba(244, 241, 234, 0.14);
+  }
+  .headline .glyph {
+    display: inline-block;
+    transform-origin: center bottom;
+  }
+  .headline .glyph-space {
+    display: inline-block;
+    width: 0.28em;
+  }
+  .subline-slot {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transform-origin: center center;
+  }
+  .subline {
+    position: relative;
+    font-size: 16px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    line-height: 1.45;
+    padding: 0.1em 0.14em;
+    color: #9AA6B8;
+    text-align: center;
+    text-shadow: 0 2px 16px rgba(11, 15, 22, 0.62);
+  }
+  .edge-tick {
+    width: 28px;
+    height: 1.5px;
+    background: rgba(244, 241, 234, 0.48);
+    transform-origin: center center;
+  }
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="band" id="band">
+    <div class="kicker-slot" id="kickerSlot">
+      <div class="edge-tick" id="tickL"></div>
+      <span class="kicker" id="kickerEl" data-nle-id="kicker">BEHIND THE FRAME</span>
+      <div class="edge-tick" id="tickR"></div>
+    </div>
+    <div class="rule-wrap" id="ruleWrap">
+      <div class="rule-line" id="ruleLine"></div>
+    </div>
+    <div class="headline-slot" id="headlineSlot">
+      <h1 class="headline" id="headlineEl" data-nle-id="headline">重新定义实时剪辑</h1>
+    </div>
+    <div class="subline-slot" id="sublineSlot">
+      <p class="subline" id="sublineEl" data-nle-id="subline">确定性物理弹簧 · 逐帧虚实景深融合</p>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+
+  const FALLBACK_EASE = {
+    linear: function (t) { return t; },
+    inOutCubic: function (t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; },
+    outCubic: function (t) { return 1 - Math.pow(1 - t, 3); },
+    outExpo: function (t) { return t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.pow(2, -10 * t); },
+    inOutExpo: function (t) {
+      if (t <= 0) return 0;
+      if (t >= 1) return 1;
+      return t < 0.5 ? Math.pow(2, 20 * t - 10) / 2 : (2 - Math.pow(2, -20 * t + 10)) / 2;
+    },
+    outBack: function (t) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    },
+    anticipate: function (t) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return c3 * t * t * t - c1 * t * t;
+    }
+  };
+  const FALLBACK_MOTION = {
+    clamp: function (v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; },
+    lerp: function (a, b, t) { return a + (b - a) * t; },
+    remap: function (v, inMin, inMax, outMin, outMax, clamped) {
+      if (inMax === inMin) return outMin;
+      let u = (v - inMin) / (inMax - inMin);
+      if (clamped !== false) u = u < 0 ? 0 : u > 1 ? 1 : u;
+      return outMin + (outMax - outMin) * u;
+    },
+    stagger: function (t, index, step) { return t - index * step; },
+    ease: FALLBACK_EASE,
+    spring: function (t, opts) {
+      const o = opts || {};
+      const stiffness = o.stiffness === undefined ? 180 : o.stiffness;
+      const damping = o.damping === undefined ? 18 : o.damping;
+      const mass = o.mass === undefined ? 1 : o.mass;
+      const from = o.from === undefined ? 0 : o.from;
+      const to = o.to === undefined ? 1 : o.to;
+      const velocity = o.velocity === undefined ? 0 : o.velocity;
+      if (!(t > 0)) return from;
+      const w0 = Math.sqrt(stiffness / mass);
+      const zeta = damping / (2 * Math.sqrt(stiffness * mass));
+      const x0 = from - to;
+      let x;
+      if (Math.abs(zeta - 1) < 1e-9) {
+        x = (x0 + (velocity + w0 * x0) * t) * Math.exp(-w0 * t);
+      } else if (zeta < 1) {
+        const wd = w0 * Math.sqrt(1 - zeta * zeta);
+        x = Math.exp(-zeta * w0 * t) * (x0 * Math.cos(wd * t) + ((velocity + zeta * w0 * x0) / wd) * Math.sin(wd * t));
+      } else {
+        const sq = Math.sqrt(zeta * zeta - 1);
+        const r1 = -w0 * (zeta - sq);
+        const r2 = -w0 * (zeta + sq);
+        const c1 = (velocity - r2 * x0) / (r1 - r2);
+        const c2 = (r1 * x0 - velocity) / (r1 - r2);
+        x = c1 * Math.exp(r1 * t) + c2 * Math.exp(r2 * t);
+      }
+      return to + x;
+    }
+  };
+  const M = window.NLEMotion || FALLBACK_MOTION;
+
+  const bandEl = document.getElementById('band');
+  const kickerSlot = document.getElementById('kickerSlot');
+  const kickerEl = document.getElementById('kickerEl');
+  const ruleWrap = document.getElementById('ruleWrap');
+  const ruleLine = document.getElementById('ruleLine');
+  const tickL = document.getElementById('tickL');
+  const tickR = document.getElementById('tickR');
+  const headlineSlot = document.getElementById('headlineSlot');
+  const headlineEl = document.getElementById('headlineEl');
+  const sublineSlot = document.getElementById('sublineSlot');
+  const sublineEl = document.getElementById('sublineEl');
+
+  let cachedGlyphKey = '';
+  let glyphNodes = [];
+
+  function parseOverrides(ctx) {
+    const map = {};
+    const list = (ctx && Array.isArray(ctx.overrides)) ? ctx.overrides : [];
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      if (!item || item.target !== 'scene') continue;
+      if (!map[item.key]) map[item.key] = {};
+      map[item.key][item.property] = item.value;
+    }
+    return map;
+  }
+
+  function safeDuration(ctx) {
+    const raw = ctx && ctx.durationMicros !== undefined ? Number(ctx.durationMicros) : 3600000;
+    return raw > 0 && Number.isFinite(raw) ? raw / 1e6 : 3.6;
+  }
+
+  function getSubjectBox(ctx) {
+    const s = ctx && ctx.subject;
+    if (!s) return null;
+    if (s.tracking && s.tracking.box) return s.tracking.box;
+    if (s.box) return s.box;
+    return null;
+  }
+
+  function ensureHeadlineNodes(text, splitMode) {
+    const key = (splitMode ? 'split:' : 'plain:') + text;
+    if (cachedGlyphKey === key) return;
+    cachedGlyphKey = key;
+    glyphNodes = [];
+    headlineEl.textContent = '';
+    if (!splitMode) {
+      headlineEl.textContent = text;
+      return;
+    }
+    const chars = Array.from(text);
+    const hasCjk = /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(text);
+    const tokens = (hasCjk || chars.length <= 16) ? chars : text.split(/(\s+)/).filter(Boolean);
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (/^\s+$/.test(tok)) {
+        const sp = document.createElement('span');
+        sp.className = 'glyph-space';
+        sp.textContent = ' ';
+        headlineEl.appendChild(sp);
+        continue;
+      }
+      const span = document.createElement('span');
+      span.className = 'glyph';
+      span.textContent = tok;
+      headlineEl.appendChild(span);
+      glyphNodes.push(span);
+    }
+  }
+
+  function fitBoxText(el, maxW, maxH, maxPx, minPx, singleLine) {
+    el.style.whiteSpace = singleLine ? 'nowrap' : 'normal';
+    let lo = minPx;
+    let hi = maxPx;
+    let best = minPx;
+    for (let step = 0; step < 12; step += 1) {
+      const mid = (lo + hi) * 0.5;
+      el.style.fontSize = mid.toFixed(2) + 'px';
+      if (el.scrollWidth <= maxW && el.scrollHeight <= maxH) {
+        best = mid;
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    el.style.fontSize = Math.floor(best) + 'px';
+    return Math.floor(best);
+  }
+
+  function frame(t, ctx) {
+    const w = ctx.width || 1920;
+    const h = ctx.height || 1080;
+    const orientation = ctx.orientation || (w > h ? '16:9' : h > w ? '9:16' : '1:1');
+    const safe = ctx.safeRect || { x: w * 0.06, y: h * 0.08, width: w * 0.88, height: h * 0.84 };
+    const props = ctx.props || {};
+    const ov = parseOverrides(ctx);
+    const dur = safeDuration(ctx);
+
+    const kickerText = (ov.kicker && typeof ov.kicker.text === 'string')
+      ? ov.kicker.text
+      : (typeof props.kicker === 'string' ? props.kicker : 'DEPTH COMPOSITION');
+    const headlineText = (ov.headline && typeof ov.headline.text === 'string')
+      ? ov.headline.text
+      : (typeof props.headline === 'string' ? props.headline : '重新定义实时剪辑');
+    const sublineText = (ov.subline && typeof ov.subline.text === 'string')
+      ? ov.subline.text
+      : (typeof props.subline === 'string' ? props.subline : '确定性物理弹簧 · 逐帧虚实景深融合');
+
+    const accentColor = (typeof props.accentColor === 'string' && props.accentColor) ? props.accentColor : '#F5A623';
+    const inkColor = (typeof props.inkColor === 'string' && props.inkColor) ? props.inkColor : '#F4F1EA';
+    const hasHeadlineOverrideText = Boolean(ov.headline && typeof ov.headline.text === 'string');
+
+    kickerEl.textContent = kickerText;
+    sublineEl.textContent = sublineText;
+    kickerEl.style.color = accentColor;
+    headlineEl.style.color = inkColor;
+    ruleLine.style.background =
+      'linear-gradient(90deg, rgba(245,166,35,0) 0%, ' + accentColor + ' 26%, ' + inkColor + ' 50%, ' + accentColor + ' 74%, rgba(245,166,35,0) 100%)';
+
+    ensureHeadlineNodes(headlineText, !hasHeadlineOverrideText);
+
+    // Reset previous frame transforms before measuring so fitBoxText is 100% order-independent
+    headlineSlot.style.translate = '0px 0px';
+    headlineSlot.style.scale = '1';
+    kickerSlot.style.translate = '0px 0px';
+    sublineSlot.style.translate = '0px 0px';
+    for (let i = 0; i < glyphNodes.length; i += 1) {
+      glyphNodes[i].style.translate = '0px 0px';
+      glyphNodes[i].style.scale = '1';
+      glyphNodes[i].style.rotate = '0deg';
+      glyphNodes[i].style.opacity = '1';
+    }
+
+    const isPortrait = orientation === '9:16';
+    const isSquare = orientation === '1:1';
+    const bandW = Math.floor(safe.width * (isPortrait ? 0.96 : 0.92));
+    const maxHeadlineH = Math.floor(safe.height * (isPortrait ? 0.24 : isSquare ? 0.24 : 0.26));
+    const targetHeadlinePx = isPortrait
+      ? Math.min(w * 0.125, h * 0.085)
+      : isSquare
+        ? Math.min(w * 0.125, h * 0.125)
+        : Math.min(w * 0.098, h * 0.175);
+    const kickerPx = Math.max(12, Math.round(targetHeadlinePx * (isPortrait ? 0.20 : 0.155)));
+    const sublinePx = Math.max(13, Math.round(targetHeadlinePx * (isPortrait ? 0.23 : 0.175)));
+
+    kickerEl.style.fontSize = kickerPx + 'px';
+    sublineEl.style.fontSize = sublinePx + 'px';
+    const allowWrap = isPortrait && headlineText.length > 8;
+    const fittedHeadlinePx = fitBoxText(
+      headlineEl,
+      bandW - 56,
+      maxHeadlineH + targetHeadlinePx * 0.9,
+      (ov.headline && typeof ov.headline.fontSize === 'number') ? ov.headline.fontSize : targetHeadlinePx,
+      Math.max(24, targetHeadlinePx * 0.36),
+      !allowWrap
+    );
+    const fittedKickerPx = fitBoxText(kickerEl, bandW - 104, kickerPx * 2.1, kickerPx, 11, true);
+    const fittedSublinePx = fitBoxText(sublineEl, bandW - 36, sublinePx * 3.0, sublinePx, 12, !isPortrait);
+
+    const subBox = getSubjectBox(ctx);
+    const defaultCenterY = isPortrait
+      ? safe.y + safe.height * 0.24
+      : isSquare
+        ? safe.y + safe.height * 0.28
+        : safe.y + safe.height * 0.34;
+    const subjectCenterY = subBox
+      ? (subBox.y + subBox.height * (isPortrait ? 0.20 : 0.26)) * h
+      : defaultCenterY;
+    const kickerH = Math.ceil(fittedKickerPx * 1.8);
+    const headlineVisualH = Math.ceil(fittedHeadlinePx * (allowWrap ? 2.76 : 1.38));
+    const headlinePadTop = Math.ceil(fittedHeadlinePx * 0.44);
+    const sublineH = Math.ceil(fittedSublinePx * 1.9);
+    const gap1 = 10;
+    const gap2 = 10;
+    const visualTotalH = kickerH + gap1 + 4 + gap2 + headlineVisualH + 8 + sublineH;
+    const minTop = safe.y + 8;
+    const maxTop = safe.y + safe.height - visualTotalH - 8;
+    const groupTop = M.clamp(subjectCenterY - visualTotalH * 0.5, minTop, Math.max(minTop, maxTop));
+    const bandLeft = Math.round(safe.x + (safe.width - bandW) * 0.5);
+
+    kickerSlot.style.left = bandLeft + 'px';
+    kickerSlot.style.top = Math.round(groupTop) + 'px';
+    kickerSlot.style.width = bandW + 'px';
+
+    ruleWrap.style.left = bandLeft + 'px';
+    ruleWrap.style.top = Math.round(groupTop + kickerH + gap1) + 'px';
+    ruleWrap.style.width = bandW + 'px';
+
+    headlineSlot.style.left = bandLeft + 'px';
+    headlineSlot.style.top = Math.round(groupTop + kickerH + gap1 + 4 + gap2 - headlinePadTop) + 'px';
+    headlineSlot.style.width = bandW + 'px';
+
+    sublineSlot.style.left = bandLeft + 'px';
+    sublineSlot.style.top = Math.round(groupTop + kickerH + gap1 + 4 + gap2 + headlineVisualH + 8) + 'px';
+    sublineSlot.style.width = bandW + 'px';
+
+    // Timing envelopes: anticipation dip -> snappy underdamped overshoot settle -> clean exit
+    const anticU = M.remap(t, 0.0, 0.14, 0, 1);
+    const launchT = Math.max(0, t - 0.10);
+    const springMain = M.spring(launchT, { stiffness: 250, damping: 18, mass: 1.0, from: 0, to: 1 });
+    const springKick = M.spring(Math.max(0, t - 0.06), { stiffness: 220, damping: 20, mass: 0.9, from: 0, to: 1 });
+    const springSub = M.spring(Math.max(0, t - 0.24), { stiffness: 170, damping: 17, mass: 1.05, from: 0, to: 1 });
+    const exitU = M.ease.inOutCubic(M.remap(t, Math.max(0.5, dur - 0.38), Math.max(0.6, dur - 0.04), 0, 1));
+
+    const dipPx = Math.sin(anticU * Math.PI) * 14 * (1 - M.ease.outCubic(M.remap(t, 0.10, 0.36, 0, 1)));
+    const mainY = M.lerp(34, 0, springMain) + dipPx - exitU * 30;
+    const mainScaleRaw = M.lerp(0.91, 1.0, springMain) * M.lerp(1.0, 0.97, exitU);
+    const mainScale = M.clamp(mainScaleRaw, 0.85, 1.03);
+    const mainOpacity = M.clamp(M.remap(t, 0.02, 0.20, 0, 1) * (1 - exitU), 0, 1);
+
+    // Subtle velocity squash & stretch along vertical axis on launch
+    const sPrev = M.spring(Math.max(0, launchT - 0.008), { stiffness: 250, damping: 18, mass: 1.0 });
+    const sNext = M.spring(launchT + 0.008, { stiffness: 250, damping: 18, mass: 1.0 });
+    const vel = (sNext - sPrev) / 0.016;
+    const stretch = M.clamp(Math.abs(vel) * 0.012, 0, 0.032) * (1 - exitU);
+    const scaleY = mainScale * (1 + stretch);
+    const scaleX = mainScale / (1 + stretch);
+
+    headlineSlot.style.translate = '0px ' + mainY.toFixed(2) + 'px';
+    headlineSlot.style.scale = scaleX.toFixed(4) + ' ' + scaleY.toFixed(4);
+    headlineSlot.style.opacity = mainOpacity.toFixed(4);
+
+    // Per-character / per-word staggered overshoot reveal (clamped inside padding box)
+    const count = glyphNodes.length;
+    const maxGlyphTravel = Math.min(20, fittedHeadlinePx * 0.32);
+    if (count > 0) {
+      const step = count <= 10 ? 0.038 : 0.024;
+      for (let i = 0; i < count; i += 1) {
+        const gt = M.stagger(launchT, i, step);
+        const gp = M.spring(gt, { stiffness: 280, damping: 19, mass: 0.92, from: 0, to: 1 });
+        const gy = M.clamp(M.lerp(maxGlyphTravel, 0, gp), -maxGlyphTravel * 0.45, maxGlyphTravel);
+        const gScale = M.clamp(M.lerp(0.86, 1.0, gp), 0.78, 1.03);
+        const gRot = M.lerp(i % 2 === 0 ? -2.8 : 2.8, 0, gp);
+        const gOp = M.clamp(M.remap(gt, -0.02, 0.14, 0, 1), 0, 1);
+        const node = glyphNodes[i];
+        node.style.translate = '0px ' + gy.toFixed(2) + 'px';
+        node.style.scale = gScale.toFixed(4);
+        node.style.rotate = gRot.toFixed(2) + 'deg';
+        node.style.opacity = gOp.toFixed(4);
+      }
+    }
+
+    // Hairline rule draws outward from center in sync with anticipation release
+    const ruleScaleX = M.clamp(M.ease.outExpo(M.remap(t, 0.04, 0.56, 0, 1)) * (1 - exitU * 0.85), 0.001, 1);
+    const ruleTargetW = Math.round(bandW * 0.78);
+    ruleLine.style.width = ruleTargetW + 'px';
+    ruleLine.style.scale = ruleScaleX.toFixed(4) + ' 1';
+    ruleLine.style.opacity = (M.remap(t, 0.02, 0.16, 0, 1) * (1 - exitU)).toFixed(4);
+
+    // Kicker + edge ticks settle ahead of subline
+    const kickY = M.lerp(-14, 0, springKick) - exitU * 14;
+    const kickOp = M.clamp(M.remap(t, 0.06, 0.24, 0, 1) * (1 - exitU), 0, 1);
+    kickerSlot.style.translate = '0px ' + kickY.toFixed(2) + 'px';
+    kickerSlot.style.opacity = kickOp.toFixed(4);
+
+    const tickScale = M.clamp(M.ease.outExpo(M.remap(t, 0.08, 0.42, 0, 1)) * (1 - exitU), 0, 1);
+    tickL.style.scale = tickScale.toFixed(4) + ' 1';
+    tickR.style.scale = tickScale.toFixed(4) + ' 1';
+    tickL.style.opacity = kickOp.toFixed(4);
+    tickR.style.opacity = kickOp.toFixed(4);
+
+    // Secondary trailing subline
+    const subY = M.lerp(18, 0, springSub) + exitU * 12;
+    const subOp = M.clamp(M.remap(t, 0.22, 0.44, 0, 1) * (1 - exitU), 0, 1);
+    sublineSlot.style.translate = '0px ' + subY.toFixed(2) + 'px';
+    sublineSlot.style.opacity = subOp.toFixed(4);
+  }
+
+  window.nleScene = {
+    durationSeconds: 3.6,
+    frame: frame
+  };
+})();
+</script>
+</body>
+</html>

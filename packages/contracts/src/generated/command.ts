@@ -135,6 +135,10 @@ export type CommandBody =
        * @minItems 1
        */
       variantIds: [Uuid, ...Uuid[]];
+    }
+  | {
+      type: "timeline.set_color_grade";
+      colorGrade: ColorGradeSpec | null;
     };
 export type JsonPointer = string;
 /**
@@ -290,6 +294,13 @@ export interface WebSceneRef {
    * Project-relative POSIX path to a self-contained Web Scene HTML file. Absolute paths, parent traversal, backslashes, control characters and non-HTML files are rejected by schema and by nle-core.
    */
   path: string;
+  graphics?: "dom" | "canvas2d" | "webgl";
+  motionBlur?: WebSceneMotionBlur;
+}
+export interface WebSceneMotionBlur {
+  enabled: boolean;
+  samples: number;
+  shutterAngle: number;
 }
 /**
  * Structured human override (M4 Sprint 2A v1.3). target=template requires property=value and a declared top-level shot prop key other than depthLayer/tracking/adaptive; target=scene addresses one [data-nle-id] element of the Web Scene. Uniqueness of (target,key,property) and effective prop validation are enforced by nle-core/bridge.
@@ -473,6 +484,20 @@ export interface CueSfxSuggestion {
   canvasId: Uuid;
   selection: VariantSelection;
   suggestionHash: Sha256;
+}
+export interface ColorGradeSpec {
+  enabled: boolean;
+  preset: "clean_editorial" | "cine_warm" | "teal_orange" | "kodak_2383" | "noir_mono" | "custom";
+  temperature?: number;
+  tint?: number;
+  exposure?: number;
+  contrast?: number;
+  saturation?: number;
+  highlights?: number;
+  shadows?: number;
+  fade?: number;
+  vignette?: number;
+  grain?: number;
 }
 export interface RevisionConflictData {
   expectedRevision: number;

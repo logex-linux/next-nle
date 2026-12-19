@@ -1644,6 +1644,29 @@
               }
             }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "colorGrade"
+          ],
+          "properties": {
+            "type": {
+              "const": "timeline.set_color_grade"
+            },
+            "colorGrade": {
+              "oneOf": [
+                {
+                  "$ref": "#/definitions/ColorGradeSpec"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
         }
       ]
     },
@@ -1758,6 +1781,16 @@
           "maxLength": 512,
           "pattern": "^[A-Za-z0-9_\\-\\u0080-\\uFFFF][A-Za-z0-9._\\-\\u0080-\\uFFFF]*(/[A-Za-z0-9_\\-\\u0080-\\uFFFF][A-Za-z0-9._\\-\\u0080-\\uFFFF]*)*\\.html$",
           "description": "Project-relative POSIX path to a self-contained Web Scene HTML file. Absolute paths, parent traversal, backslashes, control characters and non-HTML files are rejected by schema and by nle-core."
+        },
+        "graphics": {
+          "enum": [
+            "dom",
+            "canvas2d",
+            "webgl"
+          ]
+        },
+        "motionBlur": {
+          "$ref": "#/definitions/WebSceneMotionBlur"
         }
       }
     },
@@ -1814,6 +1847,103 @@
         }
       },
       "description": "Structured human override (M4 Sprint 2A v1.3). target=template requires property=value and a declared top-level shot prop key other than depthLayer/tracking/adaptive; target=scene addresses one [data-nle-id] element of the Web Scene. Uniqueness of (target,key,property) and effective prop validation are enforced by nle-core/bridge."
+    },
+    "WebSceneMotionBlur": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "samples",
+        "shutterAngle"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 16
+        },
+        "shutterAngle": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360
+        }
+      }
+    },
+    "ColorGradeSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "preset"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "preset": {
+          "enum": [
+            "clean_editorial",
+            "cine_warm",
+            "teal_orange",
+            "kodak_2383",
+            "noir_mono",
+            "custom"
+          ]
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "tint": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "exposure": {
+          "type": "number",
+          "minimum": -2,
+          "maximum": 2
+        },
+        "contrast": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "saturation": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "highlights": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "shadows": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "fade": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "vignette": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "grain": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
     }
   }
 }

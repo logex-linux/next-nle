@@ -342,6 +342,12 @@ function mutateUnguarded(p: Project, body: CommandBody, coords: number[], depth:
       else next.tracks[ti]!.clips[ci] = patchOrFail(next.tracks[ti]!.clips[ci]!, [body.patch as PatchOp]);
       return next;
     }
+    case 'timeline.set_color_grade': {
+      const next = structuredClone(p);
+      if (body.colorGrade === null) delete next.colorGrade;
+      else next.colorGrade = structuredClone(body.colorGrade);
+      return next;
+    }
     case 'anchors.upsert':
     case 'cue.link_sfx':
     case 'variants.upsert': {

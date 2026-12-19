@@ -11,5 +11,6 @@ export function findShot(shotId: string) {
 export * from './library';
 export * from './search';
 export * from './samples';
+export * from './web-scene-recipes';
 export type { LibraryShot, LibraryShotDefinition, ShotSamples } from './types';
 export { typeRamp } from './design/kit';

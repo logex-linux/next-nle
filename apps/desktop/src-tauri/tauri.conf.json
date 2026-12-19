@@ -39,6 +39,9 @@
       "icons/icon.icns",
       "icons/icon.png"
     ],
-    "resources": ["resources/nle-vision-helper", "../../../THIRD_PARTY_NOTICES.md"]
+    "resources": {
+      "resources/nle-vision-helper": "resources/nle-vision-helper",
+      "../../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    }
   }
 }

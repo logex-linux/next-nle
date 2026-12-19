@@ -1,0 +1,260 @@
+/*
+ * Workbench additive layout rules for the Inspector column, film color grade
+ * panel and v2 Web Scene recipe quick-selector.
+ * Uses only existing theme tokens (graphite dark / light safe, <= 6 colors).
+ */
+
+.inspector-column {
+  grid-area: right;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-1);
+  border-left: 1px solid var(--line);
+}
+
+.inspector-column > .inspector {
+  flex: 1 1 auto;
+  min-height: 0;
+  border-left: 0;
+}
+
+/* Color Grade Panel (docked in right Inspector column) --------------------- */
+.color-grade-panel {
+  flex: 0 0 auto;
+  max-height: 46%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--line);
+  background: var(--surface-1);
+}
+
+.color-grade-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-1);
+}
+
+.color-grade-title {
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.color-grade-head .section-tail {
+  margin-left: auto;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.color-grade-body {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px 10px;
+}
+
+.color-grade-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.color-grade-pill {
+  height: 24px;
+  padding: 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface-0);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.color-grade-pill:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--text-1);
+}
+
+.color-grade-pill.is-selected {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+  color: var(--text-1);
+}
+
+.color-grade-pill.is-on {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--text-1);
+}
+
+.color-grade-pill:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.color-grade-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.color-grade-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.color-grade-toggle-btn:hover {
+  background: var(--surface-2);
+  color: var(--text-1);
+}
+
+.color-grade-reset {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+
+.color-grade-sliders {
+  display: grid;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.color-grade-slider-row {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.color-grade-slider-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-3);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.color-grade-slider-row.is-overridden .color-grade-slider-label {
+  color: var(--text-1);
+}
+
+.color-grade-override-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* v2 Web Scene Recipe quick-selector (HybridDirectorPanel & DirectorSidebar) */
+.recipe-picker {
+  display: grid;
+  gap: 5px;
+}
+
+.recipe-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.recipe-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.recipe-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface-0);
+  color: var(--text-2);
+  font-size: 10px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.recipe-pill:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--text-1);
+}
+
+.recipe-pill.is-on {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--text-1);
+}
+
+.recipe-pill:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.recipe-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recipe-badge {
+  flex: none;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: var(--surface-3);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  line-height: 13px;
+  letter-spacing: 0.02em;
+}
+
+.recipe-pill.is-on .recipe-badge {
+  color: var(--accent);
+}
+
+.recipe-meta {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.4;
+}

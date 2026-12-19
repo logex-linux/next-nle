@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Spotlight Parallax Stage</title>
+<script src="/__nle/vendor/three.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    color: #F4F1EA;
+    font-family: "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    pointer-events: none;
+  }
+  #glCanvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    background: transparent;
+  }
+  .accent-slot {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .accent-el {
+    position: relative;
+    font-family: "SF Mono", "Menlo", "PingFang SC", monospace;
+    font-weight: 600;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: #F5A623;
+    white-space: nowrap;
+    line-height: 1.4;
+    padding: 0.08em 0.14em;
+    text-shadow: 0 2px 12px rgba(11, 15, 22, 0.55);
+  }
+  .caption-slot {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .caption-el {
+    position: relative;
+    font-weight: 600;
+    letter-spacing: 0.10em;
+    color: #F4F1EA;
+    white-space: nowrap;
+    line-height: 1.42;
+    padding: 0.08em 0.14em;
+    text-shadow: 0 3px 18px rgba(11, 15, 22, 0.62);
+  }
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <canvas id="glCanvas"></canvas>
+  <div class="accent-slot" id="accentSlot">
+    <span class="accent-el" id="accentEl" data-nle-id="accent">OPTICAL STAGE · 01</span>
+  </div>
+  <div class="caption-slot" id="captionSlot">
+    <span class="caption-el" id="captionEl" data-nle-id="caption">景深光束 · 空间视差</span>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+
+  function makeFallbackPrng(seed) {
+    let state = Math.trunc(Number(seed) || 0) >>> 0;
+    return function () {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const FALLBACK_EASE = {
+    linear: function (t) { return t; },
+    inOutCubic: function (t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; },
+    outCubic: function (t) { return 1 - Math.pow(1 - t, 3); },
+    outExpo: function (t) { return t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.pow(2, -10 * t); },
+    inOutExpo: function (t) {
+      if (t <= 0) return 0;
+      if (t >= 1) return 1;
+      return t < 0.5 ? Math.pow(2, 20 * t - 10) / 2 : (2 - Math.pow(2, -20 * t + 10)) / 2;
+    },
+    outBack: function (t) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    },
+    anticipate: function (t) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return c3 * t * t * t - c1 * t * t;
+    }
+  };
+  const FALLBACK_MOTION = {
+    prng: makeFallbackPrng,
+    clamp: function (v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; },
+    lerp: function (a, b, t) { return a + (b - a) * t; },
+    remap: function (v, inMin, inMax, outMin, outMax, clamped) {
+      if (inMax === inMin) return outMin;
+      let u = (v - inMin) / (inMax - inMin);
+      if (clamped !== false) u = u < 0 ? 0 : u > 1 ? 1 : u;
+      return outMin + (outMax - outMin) * u;
+    },
+    stagger: function (t, index, step) { return t - index * step; },
+    ease: FALLBACK_EASE,
+    spring: function (t, opts) {
+      const o = opts || {};
+      const stiffness = o.stiffness === undefined ? 180 : o.stiffness;
+      const damping = o.damping === undefined ? 18 : o.damping;
+      const mass = o.mass === undefined ? 1 : o.mass;
+      const from = o.from === undefined ? 0 : o.from;
+      const to = o.to === undefined ? 1 : o.to;
+      if (!(t > 0)) return from;
+      const w0 = Math.sqrt(stiffness / mass);
+      const zeta = damping / (2 * Math.sqrt(stiffness * mass));
+      const x0 = from - to;
+      if (Math.abs(zeta - 1) < 1e-9) return to + (x0 + w0 * x0 * t) * Math.exp(-w0 * t);
+      if (zeta < 1) {
+        const wd = w0 * Math.sqrt(1 - zeta * zeta);
+        return to + Math.exp(-zeta * w0 * t) * (x0 * Math.cos(wd * t) + ((zeta * w0 * x0) / wd) * Math.sin(wd * t));
+      }
+      const sq = Math.sqrt(zeta * zeta - 1);
+      const r1 = -w0 * (zeta - sq);
+      const r2 = -w0 * (zeta + sq);
+      return to + ((-r2 * x0) / (r1 - r2)) * Math.exp(r1 * t) + ((r1 * x0) / (r1 - r2)) * Math.exp(r2 * t);
+    }
+  };
+  const M = window.NLEMotion || FALLBACK_MOTION;
+
+  const canvas = document.getElementById('glCanvas');
+  const accentSlot = document.getElementById('accentSlot');
+  const accentEl = document.getElementById('accentEl');
+  const captionSlot = document.getElementById('captionSlot');
+  const captionEl = document.getElementById('captionEl');
+
+  function parseOverrides(ctx) {
+    const map = {};
+    const list = (ctx && Array.isArray(ctx.overrides)) ? ctx.overrides : [];
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      if (!item || item.target !== 'scene') continue;
+      if (!map[item.key]) map[item.key] = {};
+      map[item.key][item.property] = item.value;
+    }
+    return map;
+  }
+
+  function safeDuration(ctx) {
+    const raw = ctx && ctx.durationMicros !== undefined ? Number(ctx.durationMicros) : 4500000;
+    return raw > 0 && Number.isFinite(raw) ? raw / 1e6 : 4.5;
+  }
+
+  function getSubjectBox(ctx) {
+    const s = ctx && ctx.subject;
+    if (!s) return null;
+    if (s.tracking && s.tracking.box) return s.tracking.box;
+    if (s.box) return s.box;
+    return null;
+  }
+
+  function parseHexColor(hex, fallback) {
+    if (typeof hex !== 'string') return fallback;
+    const clean = hex.trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(clean)) return parseInt(clean.slice(1), 16);
+    return fallback;
+  }
+
+  function hexToRgb(hexInt) {
+    return {
+      r: (hexInt >> 16) & 255,
+      g: (hexInt >> 8) & 255,
+      b: hexInt & 255
+    };
+  }
+
+  function fitSingleLine(el, maxW, maxPx, minPx) {
+    let lo = minPx;
+    let hi = maxPx;
+    let best = minPx;
+    for (let i = 0; i < 10; i += 1) {
+      const mid = (lo + hi) * 0.5;
+      el.style.fontSize = mid.toFixed(2) + 'px';
+      if (el.scrollWidth <= maxW) {
+        best = mid;
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    el.style.fontSize = Math.floor(best) + 'px';
+  }
+
+  // Persistent deterministic WebGL state (created once when window.THREE exists)
+  let glState = null;
+
+  function buildVolumetricConeMaterial(THREE, colorHex, maxAlpha) {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(colorHex) },
+        uAlpha: { value: maxAlpha },
+        uTime: { value: 0.0 }
+      },
+      vertexShader: [
+        'varying vec2 vUv;',
+        'varying vec3 vNormalView;',
+        'varying vec3 vViewPos;',
+        'void main() {',
+        '  vUv = uv;',
+        '  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);',
+        '  vViewPos = -mvPosition.xyz;',
+        '  vNormalView = normalize(normalMatrix * normal);',
+        '  gl_Position = projectionMatrix * mvPosition;',
+        '}'
+      ].join('\n'),
+      fragmentShader: [
+        'uniform vec3 uColor;',
+        'uniform float uAlpha;',
+        'uniform float uTime;',
+        'varying vec2 vUv;',
+        'varying vec3 vNormalView;',
+        'varying vec3 vViewPos;',
+        'void main() {',
+        '  float verticalFade = smoothstep(0.0, 0.30, vUv.y) * smoothstep(1.0, 0.14, vUv.y);',
+        '  vec3 viewDir = normalize(vViewPos);',
+        '  float edge = pow(abs(dot(normalize(vNormalView), viewDir)), 1.20);',
+        '  float shimmer = 0.88 + 0.12 * sin(vUv.y * 10.0 - uTime * 1.4);',
+        '  float a = verticalFade * edge * uAlpha * shimmer;',
+        '  gl_FragColor = vec4(uColor, a * 0.92);',
+        '}'
+      ].join('\n'),
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending
+    });
+  }
+
+  function initThree(w, h, seed, primaryHex, secondaryHex) {
+    const THREE = window.THREE;
+    const renderer = new THREE.WebGLRenderer({
+      canvas: canvas,
+      alpha: true,
+      antialias: true,
+      preserveDrawingBuffer: true
+    });
+    renderer.setClearColor(0x000000, 0);
+    renderer.setPixelRatio(1);
+    renderer.setSize(w, h, false);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 100);
+    camera.position.set(0, 0.55, 8.2);
+    camera.lookAt(0, 0.05, 0);
+
+    const root = new THREE.Group();
+    scene.add(root);
+
+    // Volumetric spotlight cones
+    const coneGeo = new THREE.ConeGeometry(2.6, 8.8, 40, 1, true);
+    const coneMatL = buildVolumetricConeMaterial(THREE, secondaryHex, 0.24);
+    const coneMatR = buildVolumetricConeMaterial(THREE, primaryHex, 0.22);
+    const coneMatC = buildVolumetricConeMaterial(THREE, 0xF4F1EA, 0.14);
+
+    const coneL = new THREE.Mesh(coneGeo, coneMatL);
+    coneL.position.set(-2.9, 1.5, -1.6);
+    coneL.rotation.z = -0.34;
+    root.add(coneL);
+
+    const coneR = new THREE.Mesh(coneGeo, coneMatR);
+    coneR.position.set(2.9, 1.6, -1.9);
+    coneR.rotation.z = 0.34;
+    root.add(coneR);
+
+    const coneC = new THREE.Mesh(coneGeo, coneMatC);
+    coneC.scale.set(0.85, 1.0, 0.85);
+    coneC.position.set(0, 2.2, -2.8);
+    root.add(coneC);
+
+    // Parallax floating architectural rings
+    const rings = [];
+    const ringConfigs = [
+      { radius: 2.35, tube: 0.022, color: secondaryHex, opacity: 0.56, z: -1.4, rx: 1.05, ry: 0.22, speed: 0.24 },
+      { radius: 3.10, tube: 0.016, color: primaryHex, opacity: 0.44, z: -2.2, rx: 1.18, ry: -0.28, speed: -0.18 },
+      { radius: 3.85, tube: 0.013, color: 0xF4F1EA, opacity: 0.30, z: -3.1, rx: 1.32, ry: 0.14, speed: 0.13 },
+      { radius: 1.65, tube: 0.018, color: primaryHex, opacity: 0.38, z: -0.9, rx: 0.88, ry: -0.35, speed: 0.32 }
+    ];
+    for (let i = 0; i < ringConfigs.length; i += 1) {
+      const rc = ringConfigs[i];
+      const geo = new THREE.TorusGeometry(rc.radius, rc.tube, 12, 96);
+      const mat = new THREE.MeshBasicMaterial({
+        color: rc.color,
+        transparent: true,
+        opacity: rc.opacity,
+        depthWrite: false
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(0, 0.15, rc.z);
+      root.add(mesh);
+      rings.push({ mesh: mesh, cfg: rc });
+    }
+
+    // Subtle receding perspective horizon grid behind subject
+    const gridLines = [];
+    const gridMat = new THREE.LineBasicMaterial({
+      color: secondaryHex,
+      transparent: true,
+      opacity: 0.20,
+      depthWrite: false
+    });
+    const gridGroup = new THREE.Group();
+    const halfW = 11;
+    const rows = 10;
+    const cols = 12;
+    const gridPositions = [];
+    for (let r = 0; r <= rows; r += 1) {
+      const z = -1.2 - r * 0.95;
+      gridPositions.push(-halfW, -2.15, z, halfW, -2.15, z);
+    }
+    for (let c = 0; c <= cols; c += 1) {
+      const x = -halfW + (c / cols) * halfW * 2;
+      gridPositions.push(x, -2.15, -1.2, x, -2.15, -1.2 - rows * 0.95);
+    }
+    const gridGeo = new THREE.BufferGeometry();
+    gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(gridPositions, 3));
+    const gridMesh = new THREE.LineSegments(gridGeo, gridMat);
+    gridGroup.add(gridMesh);
+    root.add(gridGroup);
+    gridLines.push(gridMat);
+
+    // Deterministic dust motes along the beams
+    const rng = M.prng(seed || 1337);
+    const moteCount = 64;
+    const moteBase = [];
+    const motePositions = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i += 1) {
+      const bx = (rng() - 0.5) * 9.0;
+      const by = (rng() - 0.45) * 4.8;
+      const bz = -0.6 - rng() * 4.8;
+      const phase = rng() * Math.PI * 2;
+      const drift = 0.14 + rng() * 0.26;
+      moteBase.push({ bx: bx, by: by, bz: bz, phase: phase, drift: drift });
+      motePositions[i * 3] = bx;
+      motePositions[i * 3 + 1] = by;
+      motePositions[i * 3 + 2] = bz;
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
+    const moteMat = new THREE.PointsMaterial({
+      color: 0xF4F1EA,
+      size: 0.06,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    const motes = new THREE.Points(moteGeo, moteMat);
+    root.add(motes);
+
+    return {
+      renderer: renderer,
+      scene: scene,
+      camera: camera,
+      root: root,
+      coneL: coneL,
+      coneR: coneR,
+      coneC: coneC,
+      coneMats: [coneMatL, coneMatR, coneMatC],
+      rings: rings,
+      gridGroup: gridGroup,
+      gridMat: gridMat,
+      moteGeo: moteGeo,
+      moteMat: moteMat,
+      moteBase: moteBase,
+      seed: seed,
+      w: w,
+      h: h
+    };
+  }
+
+  function renderCanvas2DFallback(w, h, t, env, anchorX, anchorY, primaryHex, secondaryHex, seed) {
+    const g = canvas.getContext('2d');
+    if (!g) return;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    g.clearRect(0, 0, w, h);
+    if (env <= 0.002) return;
+
+    const p = hexToRgb(primaryHex);
+    const s = hexToRgb(secondaryHex);
+    const ox = w * anchorX;
+    const oy = h * anchorY;
+
+    // Volumetric soft cones
+    const beams = [
+      { topX: ox - w * 0.24, spread: w * 0.22, rgb: s, alpha: 0.20 * env, sway: Math.sin(t * 0.9) * w * 0.025 },
+      { topX: ox + w * 0.24, spread: w * 0.22, rgb: p, alpha: 0.19 * env, sway: -Math.sin(t * 0.78) * w * 0.025 },
+      { topX: ox, spread: w * 0.16, rgb: { r: 244, g: 241, b: 234 }, alpha: 0.11 * env, sway: Math.cos(t * 0.6) * w * 0.015 }
+    ];
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < beams.length; i += 1) {
+      const b = beams[i];
+      const grad = g.createLinearGradient(b.topX, 0, ox + b.sway, h * 0.92);
+      grad.addColorStop(0, 'rgba(' + b.rgb.r + ',' + b.rgb.g + ',' + b.rgb.b + ',' + b.alpha.toFixed(4) + ')');
+      grad.addColorStop(0.55, 'rgba(' + b.rgb.r + ',' + b.rgb.g + ',' + b.rgb.b + ',' + (b.alpha * 0.45).toFixed(4) + ')');
+      grad.addColorStop(1, 'rgba(' + b.rgb.r + ',' + b.rgb.g + ',' + b.rgb.b + ',0)');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.moveTo(b.topX - w * 0.025, 0);
+      g.lineTo(b.topX + w * 0.025, 0);
+      g.lineTo(ox + b.sway + b.spread, h);
+      g.lineTo(ox + b.sway - b.spread, h);
+      g.closePath();
+      g.fill();
+    }
+    g.restore();
+
+    // Parallax elliptical architectural rings
+    const radii = [0.16, 0.23, 0.30, 0.38];
+    for (let i = 0; i < radii.length; i += 1) {
+      const rx = Math.min(w, h) * radii[i] * (0.94 + 0.06 * env);
+      const ry = rx * (0.34 + 0.06 * Math.sin(t * 0.5 + i));
+      g.save();
+      g.translate(ox, oy + Math.sin(t * 0.6 + i * 1.1) * 10);
+      g.rotate((i % 2 === 0 ? 1 : -1) * (0.14 + Math.sin(t * 0.32 + i) * 0.06));
+      g.strokeStyle = i % 2 === 0
+        ? 'rgba(' + s.r + ',' + s.g + ',' + s.b + ',' + (0.42 * env).toFixed(3) + ')'
+        : 'rgba(' + p.r + ',' + p.g + ',' + p.b + ',' + (0.36 * env).toFixed(3) + ')';
+      g.lineWidth = i === 0 ? 2 : 1.3;
+      g.beginPath();
+      g.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      g.stroke();
+      g.restore();
+    }
+
+    // Horizon perspective lines
+    const horizonY = h * 0.72;
+    g.save();
+    g.strokeStyle = 'rgba(' + s.r + ',' + s.g + ',' + s.b + ',' + (0.20 * env).toFixed(3) + ')';
+    g.lineWidth = 1;
+    for (let c = -6; c <= 6; c += 1) {
+      g.beginPath();
+      g.moveTo(ox + c * w * 0.04, horizonY);
+      g.lineTo(ox + c * w * 0.16, h);
+      g.stroke();
+    }
+    for (let r = 0; r < 6; r += 1) {
+      const frac = ((r / 6) + (t * 0.12)) % 1;
+      const y = horizonY + frac * frac * (h - horizonY);
+      g.beginPath();
+      g.moveTo(0, y);
+      g.lineTo(w, y);
+      g.stroke();
+    }
+    g.restore();
+
+    // Seeded dust motes
+    const rng = M.prng(seed || 1337);
+    g.fillStyle = 'rgba(244, 241, 234, ' + (0.42 * env).toFixed(3) + ')';
+    for (let i = 0; i < 42; i += 1) {
+      const mx = rng() * w + Math.sin(t * 0.6 + i) * 14;
+      const my = rng() * h * 0.85 - ((t * 18 + i * 9) % (h * 0.25)) + h * 0.08;
+      const rr = 1.2 + rng() * 1.8;
+      g.beginPath();
+      g.arc(mx, my, rr, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+
+  function frame(t, ctx) {
+    const w = ctx.width || 1920;
+    const h = ctx.height || 1080;
+    const orientation = ctx.orientation || (w > h ? '16:9' : h > w ? '9:16' : '1:1');
+    const isPortrait = orientation === '9:16';
+    const isSquare = orientation === '1:1';
+    const safe = ctx.safeRect || { x: w * 0.06, y: h * 0.08, width: w * 0.88, height: h * 0.84 };
+    const props = ctx.props || {};
+    const ov = parseOverrides(ctx);
+    const dur = safeDuration(ctx);
+    const seed = typeof ctx.seed === 'number' ? ctx.seed : 1337;
+
+    const primaryHex = parseHexColor(props.primaryColor, 0xF5A623);
+    const secondaryHex = parseHexColor(props.secondaryColor, 0x4FC3F7);
+    const intensity = M.clamp(typeof props.intensity === 'number' ? props.intensity : 1.0, 0.2, 1.5);
+
+    const enter = M.spring(Math.max(0, t), { stiffness: 140, damping: 20, mass: 1.1, from: 0, to: 1 });
+    const exit = M.ease.inOutCubic(M.remap(t, Math.max(0.6, dur - 0.45), Math.max(0.7, dur - 0.04), 0, 1));
+    const env = M.clamp(M.ease.outCubic(M.remap(t, 0, 0.42, 0, 1)) * (1 - exit), 0, 1);
+
+    const subBox = getSubjectBox(ctx);
+    const anchorX = subBox ? M.clamp(subBox.x + subBox.width * 0.5, 0.22, 0.78) : 0.5;
+    const anchorY = subBox ? M.clamp(subBox.y + subBox.height * 0.40, 0.25, 0.65) : (isPortrait ? 0.36 : 0.42);
+    const aspectScale = isPortrait ? 0.68 : isSquare ? 0.82 : 1.0;
+
+    if (typeof window.THREE !== 'undefined') {
+      if (!glState || glState.seed !== seed) {
+        glState = initThree(w, h, seed, primaryHex, secondaryHex);
+      }
+      if (glState.w !== w || glState.h !== h) {
+        glState.w = w;
+        glState.h = h;
+        glState.renderer.setSize(w, h, false);
+        glState.camera.aspect = w / h;
+        glState.camera.updateProjectionMatrix();
+      }
+
+      const normX = (anchorX - 0.5) * (isPortrait ? 2.4 : 4.2);
+      const normY = (0.45 - anchorY) * 2.2;
+      const swayX = Math.sin(t * 0.55) * 0.22;
+      const swayY = Math.cos(t * 0.42) * 0.12;
+
+      glState.root.position.set(normX * 0.55, normY * 0.45, 0);
+      glState.root.scale.setScalar(aspectScale * M.lerp(0.92, 1.0, M.clamp(enter, 0, 1.04)));
+
+      // Smooth deterministic camera parallax around the subject
+      glState.camera.position.set(swayX + normX * 0.18, 0.55 + swayY, isPortrait ? 9.6 : isSquare ? 8.8 : 8.2);
+      glState.camera.lookAt(normX * 0.35, 0.08 + normY * 0.20, -1.6);
+
+      // Volumetric beam sway & intensity
+      glState.coneL.rotation.z = -0.34 + Math.sin(t * 0.65) * 0.07;
+      glState.coneR.rotation.z = 0.34 - Math.sin(t * 0.58 + 0.6) * 0.07;
+      glState.coneC.rotation.z = Math.cos(t * 0.45) * 0.05;
+
+      const beamAlphas = [0.46, 0.42, 0.28];
+      for (let i = 0; i < glState.coneMats.length; i += 1) {
+        glState.coneMats[i].uniforms.uTime.value = t;
+        glState.coneMats[i].uniforms.uAlpha.value = beamAlphas[i] * env * intensity;
+      }
+
+      // Floating architectural rings
+      for (let i = 0; i < glState.rings.length; i += 1) {
+        const item = glState.rings[i];
+        item.mesh.rotation.x = item.cfg.rx + Math.sin(t * 0.42 + i) * 0.08;
+        item.mesh.rotation.y = item.cfg.ry + t * item.cfg.speed;
+        item.mesh.position.y = 0.15 + Math.sin(t * 0.6 + i * 1.3) * 0.14;
+        item.mesh.material.opacity = item.cfg.opacity * env * intensity;
+      }
+
+      // Horizon grid slow depth crawl
+      glState.gridGroup.position.z = (t * 0.65) % 0.95;
+      glState.gridMat.opacity = 0.22 * env * intensity;
+
+      // Deterministic dust motes
+      const attr = glState.moteGeo.getAttribute('position');
+      for (let i = 0; i < glState.moteBase.length; i += 1) {
+        const b = glState.moteBase[i];
+        attr.setXYZ(
+          i,
+          b.bx + Math.sin(t * 0.55 + b.phase) * 0.24,
+          b.by + ((t * b.drift) % 1.4) - 0.7,
+          b.bz
+        );
+      }
+      attr.needsUpdate = true;
+      glState.moteMat.opacity = 0.52 * env * intensity;
+
+      glState.renderer.render(glState.scene, glState.camera);
+    } else {
+      renderCanvas2DFallback(w, h, t, env * intensity, anchorX, anchorY, primaryHex, secondaryHex, seed);
+    }
+
+    // Crisp minimal DOM caption / accent label anchored cleanly inside safeRect
+    const accentText = (ov.accent && typeof ov.accent.text === 'string')
+      ? ov.accent.text
+      : (typeof props.accent === 'string' ? props.accent : 'OPTICAL STAGE · 01');
+    const captionText = (ov.caption && typeof ov.caption.text === 'string')
+      ? ov.caption.text
+      : (typeof props.caption === 'string' ? props.caption : '景深光束 · 空间视差');
+
+    accentEl.textContent = accentText;
+    captionEl.textContent = captionText;
+
+    const bandW = Math.round(safe.width * (isPortrait ? 0.94 : 0.62));
+    const accentPx = Math.max(11, Math.round((isPortrait ? w * 0.022 : h * 0.020)));
+    const captionPx = Math.max(14, Math.round((isPortrait ? w * 0.032 : h * 0.030)));
+    fitSingleLine(accentEl, bandW - 24, accentPx, 10);
+    fitSingleLine(captionEl, bandW - 24, captionPx, 12);
+
+    const bandLeft = Math.round(safe.x + (safe.width - bandW) * 0.5);
+    const captionBottom = Math.round(h - (safe.y + safe.height) + (isPortrait ? 24 : 18));
+    const accentBottom = Math.round(captionBottom + captionEl.offsetHeight + 4);
+    captionSlot.style.left = bandLeft + 'px';
+    captionSlot.style.bottom = captionBottom + 'px';
+    captionSlot.style.width = bandW + 'px';
+    accentSlot.style.left = bandLeft + 'px';
+    accentSlot.style.bottom = accentBottom + 'px';
+    accentSlot.style.width = bandW + 'px';
+
+    const textEnter = M.spring(Math.max(0, t - 0.18), { stiffness: 190, damping: 20, mass: 1.0, from: 0, to: 1 });
+    accentSlot.style.translate = '0px ' + M.lerp(14, 0, textEnter).toFixed(2) + 'px';
+    accentSlot.style.opacity = M.clamp(M.remap(t, 0.16, 0.36, 0, 1) * (1 - exit), 0, 1).toFixed(4);
+    captionSlot.style.translate = '0px ' + M.lerp(16, 0, textEnter).toFixed(2) + 'px';
+    captionSlot.style.opacity = M.clamp(M.remap(t, 0.24, 0.44, 0, 1) * (1 - exit), 0, 1).toFixed(4);
+  }
+
+  window.nleScene = {
+    durationSeconds: 4.5,
+    frame: frame
+  };
+})();
+</script>
+</body>
+</html>

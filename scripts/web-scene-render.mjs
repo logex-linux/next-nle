@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Adapted from OpenFilm (MIT License, Copyright (c) 2026 OpenFilm contributors); see THIRD_PARTY_NOTICES.md.
+// Sprint 2: deterministic sub-frame shutter motion blur and SwiftShader WebGL sandbox.
 /**
  * M4 Sprint 2A — offline Web Scene sandbox renderer.
  *
@@ -23,7 +24,11 @@
  *   timeline: { startMicros: string },
  *   subjects: Array<null|{anchorId,box,confidence,tracking?}>  // per frame, approved truth only
  *   samples: number[],             // sorted unique frame indices for shuffled admission
- *   outputPath: string             // absolute staging path for frames.rgba
+ *   outputPath: string,            // absolute staging path for frames.rgba
+ *   graphics?: "dom"|"canvas2d"|"webgl",       // default "dom"
+ *   motionBlur?: null|{ enabled, samples, shutterAngle },  // default null
+ *   vendorThreePath?: string|null, // only when graphics === "webgl"
+ *   budgetMs?: number              // clamped to [10000, 175000], default 110000
  * }
  *
  * Success stdout:
@@ -39,18 +44,21 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, openSync, closeSync, rmSync, writeSync } from 'node:fs';
+import { existsSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
 const CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+  "default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline'; " +
   "img-src data: blob:; font-src data:; connect-src 'none'; media-src 'none'; " +
   "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
-const HELPER_BUDGET_MS = 110_000;
+const DEFAULT_BUDGET_MS = 110_000;
+const MIN_BUDGET_MS = 10_000;
+const MAX_BUDGET_MS = 175_000;
+const VENDOR_THREE_PATH = '/__nle/vendor/three.js';
 const CHROME_START_MS = 20_000;
 const STEP_TIMEOUT_MS = 30_000;
 const activeChildren = { chrome: null, profileDir: null };
@@ -165,6 +173,58 @@ function microsOfFrame(index, fps) {
   const n = BigInt(fps.numerator);
   const d = BigInt(fps.denominator);
   return (BigInt(index) * 1_000_000n * d + n - 1n) / n;
+}
+
+function clampBigInt(value, lo, hi) {
+  return value < lo ? lo : value > hi ? hi : value;
+}
+
+function resolveBudgetMs(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_BUDGET_MS;
+  return Math.min(MAX_BUDGET_MS, Math.max(MIN_BUDGET_MS, value));
+}
+
+// 256-entry sRGB-to-linear LUT plus the exact inverse for deterministic blur.
+const SRGB_TO_LINEAR = new Float64Array(256);
+for (let i = 0; i < 256; i += 1) {
+  const c = i / 255;
+  SRGB_TO_LINEAR[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function linearToSrgbByte(value) {
+  const c = value < 0 ? 0 : value > 1 ? 1 : value;
+  const encoded = c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  const byte = Math.round(encoded * 255);
+  return byte < 0 ? 0 : byte > 255 ? 255 : byte;
+}
+
+function accumulateBlurFrames(frames) {
+  const count = frames.length;
+  const bytes = frames[0].rgba.length;
+  const pixels = bytes / 4;
+  const sums = new Float64Array(pixels * 4);
+  for (const frame of frames) {
+    const rgba = frame.rgba;
+    for (let p = 0, o = 0; p < pixels; p += 1, o += 4) {
+      const alpha = rgba[o + 3] / 255;
+      sums[o] += SRGB_TO_LINEAR[rgba[o]] * alpha;
+      sums[o + 1] += SRGB_TO_LINEAR[rgba[o + 1]] * alpha;
+      sums[o + 2] += SRGB_TO_LINEAR[rgba[o + 2]] * alpha;
+      sums[o + 3] += alpha;
+    }
+  }
+  const out = Buffer.alloc(bytes);
+  for (let p = 0, o = 0; p < pixels; p += 1, o += 4) {
+    const alphaSum = sums[o + 3];
+    if (alphaSum > 0) {
+      out[o] = linearToSrgbByte(sums[o] / alphaSum);
+      out[o + 1] = linearToSrgbByte(sums[o + 1] / alphaSum);
+      out[o + 2] = linearToSrgbByte(sums[o + 2] / alphaSum);
+    }
+    const alpha = alphaSum / count;
+    out[o + 3] = Math.round(Math.min(1, Math.max(0, alpha)) * 255);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -404,14 +464,222 @@ function buildHarness(data) {
     return deepFreeze(JSON.parse(JSON.stringify(value)), new Set());
   }
 
+  // Deterministic vendored Three.js clock/randomness.  Scene code still faces
+  // the banned Math.random/Date.now/performance.now globals above.
+  let vendorRandomState = 0;
+  let vendorNowMs = 0;
+  function vendorSeed(frameIndex, sampleIndex) {
+    let h = ((Number(DATA.seed) || 0) >>> 0) ^ 0x9e3779b9;
+    h = Math.imul(h ^ ((frameIndex + 1) | 0), 0x85ebca6b) >>> 0;
+    h = Math.imul(h ^ ((sampleIndex + 1) | 0), 0xc2b2ae35) >>> 0;
+    h ^= h >>> 16;
+    return h >>> 0;
+  }
+  function resetVendorRandom(frameIndex, sampleIndex) {
+    vendorRandomState = vendorSeed(frameIndex, sampleIndex);
+  }
+  function vendorRandomNext() {
+    vendorRandomState = (vendorRandomState + 0x6d2b79f5) | 0;
+    let t = vendorRandomState;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  Object.defineProperty(g, '__nleVendorRandom', {
+    value: function () {
+      return vendorRandomNext();
+    },
+    writable: false,
+    configurable: false,
+  });
+  Object.defineProperty(g, '__nleVendorNow', {
+    value: function () {
+      return vendorNowMs;
+    },
+    writable: false,
+    configurable: false,
+  });
+
+  function makePrng(seed) {
+    let state = Math.trunc(Number(seed) || 0) >>> 0;
+    return function () {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function motionClamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+  }
+  function motionLerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+  function motionRemap(v, inMin, inMax, outMin, outMax, clamped) {
+    if (inMax === inMin) return outMin;
+    let t = (v - inMin) / (inMax - inMin);
+    if (clamped !== false) t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return outMin + (outMax - outMin) * t;
+  }
+  function motionStagger(t, index, step) {
+    return t - index * step;
+  }
+  function motionSpring(t, opts) {
+    const o = opts || {};
+    const stiffness = o.stiffness === undefined ? 180 : o.stiffness;
+    const damping = o.damping === undefined ? 18 : o.damping;
+    const mass = o.mass === undefined ? 1 : o.mass;
+    const from = o.from === undefined ? 0 : o.from;
+    const to = o.to === undefined ? 1 : o.to;
+    const velocity = o.velocity === undefined ? 0 : o.velocity;
+    if (!(t > 0)) return from;
+    const w0 = Math.sqrt(stiffness / mass);
+    const zeta = damping / (2 * Math.sqrt(stiffness * mass));
+    const x0 = from - to;
+    const v0 = velocity;
+    let x;
+    if (Math.abs(zeta - 1) < 1e-9) {
+      x = (x0 + (v0 + w0 * x0) * t) * Math.exp(-w0 * t);
+    } else if (zeta < 1) {
+      const wd = w0 * Math.sqrt(1 - zeta * zeta);
+      x = Math.exp(-zeta * w0 * t) *
+        (x0 * Math.cos(wd * t) + ((v0 + zeta * w0 * x0) / wd) * Math.sin(wd * t));
+    } else {
+      const sq = Math.sqrt(zeta * zeta - 1);
+      const r1 = -w0 * (zeta - sq);
+      const r2 = -w0 * (zeta + sq);
+      const c1 = (v0 - r2 * x0) / (r1 - r2);
+      const c2 = (r1 * x0 - v0) / (r1 - r2);
+      x = c1 * Math.exp(r1 * t) + c2 * Math.exp(r2 * t);
+    }
+    return to + x;
+  }
+  const NLE_EASE = Object.freeze({
+    linear: function (t) {
+      return t;
+    },
+    inOutCubic: function (t) {
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    },
+    outCubic: function (t) {
+      return 1 - Math.pow(1 - t, 3);
+    },
+    outExpo: function (t) {
+      return t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
+    },
+    inOutExpo: function (t) {
+      if (t <= 0) return 0;
+      if (t >= 1) return 1;
+      return t < 0.5 ? Math.pow(2, 20 * t - 10) / 2 : (2 - Math.pow(2, -20 * t + 10)) / 2;
+    },
+    outBack: function (t) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    },
+    anticipate: function (t) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return c3 * t * t * t - c1 * t * t;
+    },
+  });
+  Object.defineProperty(g, 'NLEMotion', {
+    value: Object.freeze({
+      prng: makePrng,
+      spring: motionSpring,
+      ease: NLE_EASE,
+      clamp: motionClamp,
+      lerp: motionLerp,
+      remap: motionRemap,
+      stagger: motionStagger,
+    }),
+    writable: false,
+    configurable: false,
+  });
+
+  // WebGL / Canvas fail-closed determinism: lock getContext non-writable across
+  // all modes, block OffscreenCanvas, reject WebGL contexts unless graphics === 'webgl',
+  // and force preserved drawing buffer + SwiftShader verification in WebGL mode.
+  const glContexts = [];
+  let glRendererFailure = null;
+  const GL_RENDERER_RE = /swiftshader|llvmpipe|software/i;
+  if (typeof g.OffscreenCanvas !== 'undefined') {
+    define(g, 'OffscreenCanvas', {
+      value: undefined,
+      writable: false,
+      configurable: false,
+    });
+  }
+  if (typeof HTMLCanvasElement !== 'undefined' && HTMLCanvasElement.prototype) {
+    const realGetContext = HTMLCanvasElement.prototype.getContext;
+    const guardedGetContext = function (type, attrs) {
+      const isGl = type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl';
+      if (isGl && DATA.graphics !== 'webgl') {
+        glRendererFailure = 'WebGL context requires graphics="webgl" (current: ' + DATA.graphics + ')';
+        throw new Error('NLE_UNSUPPORTED_GL_RENDERER:' + DATA.graphics);
+      }
+      if (isGl) {
+        const options = Object.assign({}, attrs || {}, { preserveDrawingBuffer: true });
+        if (DATA.depthLayer === 'behind_subject') options.alpha = true;
+        const gl = realGetContext.call(this, type, options);
+        if (gl) {
+          let renderer = '';
+          try {
+            renderer = String(gl.getParameter(gl.RENDERER));
+          } catch {
+            renderer = '';
+          }
+          if (!GL_RENDERER_RE.test(renderer)) {
+            let unmasked = '';
+            try {
+              const info = typeof gl.getExtension === 'function' ? gl.getExtension('WEBGL_debug_renderer_info') : null;
+              if (info && info.UNMASKED_RENDERER_WEBGL) {
+                unmasked = String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
+              }
+            } catch {
+              unmasked = '';
+            }
+            if (!GL_RENDERER_RE.test(unmasked)) {
+              glRendererFailure = 'unsupported GL renderer: ' + (renderer || unmasked || 'unknown');
+              throw new Error('NLE_UNSUPPORTED_GL_RENDERER:' + (renderer || unmasked || 'unknown'));
+            }
+          }
+          if (glContexts.indexOf(gl) === -1) glContexts.push(gl);
+        }
+        return gl;
+      }
+      return realGetContext.call(this, type, attrs);
+    };
+    define(HTMLCanvasElement.prototype, 'getContext', {
+      value: guardedGetContext,
+      writable: false,
+      configurable: false,
+    });
+  }
+  function glFailure() {
+    if (!glRendererFailure) return null;
+    return failure('WEB_SCENE_UNSUPPORTED_CONTENT', glRendererFailure);
+  }
+  function finishGlContexts() {
+    if (DATA.graphics !== 'webgl') return;
+    for (const gl of glContexts) {
+      try {
+        gl.finish();
+      } catch {
+        /* a lost context cannot finish */
+      }
+    }
+  }
+
   function frameMicros(index) {
     const n = BigInt(DATA.fps.numerator);
     const d = BigInt(DATA.fps.denominator);
     return (BigInt(index) * 1000000n * d + n - 1n) / n;
   }
 
-  function makeCtx(index) {
-    const micros = frameMicros(index);
+  function makeCtx(index, microsValue) {
+    const micros = microsValue === undefined ? frameMicros(index) : microsValue;
     const sa = DATA.safeArea;
     const subject = DATA.subjects && DATA.subjects[index] ? freshClone(DATA.subjects[index]) : null;
     return freshClone({
@@ -612,7 +880,9 @@ function buildHarness(data) {
   }
 
   function checkContent() {
-    const bad = document.querySelectorAll('canvas,video,audio,iframe,object,embed');
+    const selector =
+      DATA.graphics === 'dom' ? 'canvas,video,audio,iframe,object,embed' : 'video,audio,iframe,object,embed';
+    const bad = document.querySelectorAll(selector);
     if (bad.length > 0) {
       const names = [];
       for (const el of bad) names.push(el.tagName.toLowerCase());
@@ -671,6 +941,8 @@ function buildHarness(data) {
 
   const nleBootstrap = async function () {
     const before = forbidden.length;
+    resetVendorRandom(0, 0);
+    vendorNowMs = 0;
     try {
       const scene = window.nleScene;
       if (!scene || typeof scene.frame !== 'function') {
@@ -682,6 +954,8 @@ function buildHarness(data) {
       }
       const f0 = forbiddenSince(before);
       if (f0) return f0;
+      const glErr = glFailure();
+      if (glErr) return glErr;
       if (document.fonts && document.fonts.ready) await document.fonts.ready;
       const content = checkContent();
       if (content) return content;
@@ -705,22 +979,33 @@ function buildHarness(data) {
       if (f1) return f1;
       return { ok: true, fontErrors: resources.fontErrors };
     } catch (error) {
+      const glErr = glFailure();
+      if (glErr) return glErr;
       const f = forbiddenSince(before);
       if (f) return f;
       return failure('WEB_SCENE_FAILED', 'bootstrap failed: ' + (error && error.message ? error.message : String(error)));
     }
   };
 
-  const nleFrame = async function (index) {
+  const nleFrame = async function (index, subMicrosStr, sample, samples) {
     const before = forbidden.length;
+    const sampleIndex = Number.isInteger(sample) && sample >= 0 ? sample : 0;
+    const sampleCount = Number.isInteger(samples) && samples > 0 ? samples : 1;
     try {
-      const micros = frameMicros(index);
+      const micros =
+        typeof subMicrosStr === 'string' && subMicrosStr.length > 0 ? BigInt(subMicrosStr) : frameMicros(index);
       const timeSeconds = Number(micros) / 1e6;
-      const ctx = makeCtx(index);
+      resetVendorRandom(index, sampleIndex);
+      vendorNowMs = timeSeconds * 1000;
+      const ctx = makeCtx(index, micros);
       const result = window.nleScene.frame(timeSeconds, ctx);
       if (result && typeof result.then === 'function') await result;
       const f0 = forbiddenSince(before);
       if (f0) return f0;
+      const glErr = glFailure();
+      if (glErr) return glErr;
+      const content = checkContent();
+      if (content) return content;
       if (document.getAnimations) {
         for (const animation of document.getAnimations()) {
           try {
@@ -736,25 +1021,30 @@ function buildHarness(data) {
       await Promise.resolve();
       const f1 = forbiddenSince(before);
       if (f1) return f1;
-      const overflows = detectOverflows('frame ' + index);
-      if (overflows.length > 0) {
-        return failure('WEB_SCENE_TEXT_OVERFLOW', overflows[0], overflows);
-      }
-      const resources = await checkResources();
-      if (resources.errors.length > 0) {
-        return failure('WEB_SCENE_RESOURCE_MISSING', resources.errors[0], {
-          resources: resources.errors,
-          fontErrors: resources.fontErrors,
-        });
-      }
-      if (resources.fontErrors.length > 0) {
-        return failure('WEB_SCENE_RESOURCE_MISSING', resources.fontErrors[0], { fontErrors: resources.fontErrors });
+      if (sampleIndex === 0) {
+        const overflows = detectOverflows('frame ' + index);
+        if (overflows.length > 0) {
+          return failure('WEB_SCENE_TEXT_OVERFLOW', overflows[0], overflows);
+        }
+        const resources = await checkResources();
+        if (resources.errors.length > 0) {
+          return failure('WEB_SCENE_RESOURCE_MISSING', resources.errors[0], {
+            resources: resources.errors,
+            fontErrors: resources.fontErrors,
+          });
+        }
+        if (resources.fontErrors.length > 0) {
+          return failure('WEB_SCENE_RESOURCE_MISSING', resources.fontErrors[0], { fontErrors: resources.fontErrors });
+        }
       }
       const f2 = forbiddenSince(before);
       if (f2) return f2;
+      finishGlContexts();
       await window.__nleSettlePaint();
       return { ok: true };
     } catch (error) {
+      const glErr = glFailure();
+      if (glErr) return glErr;
       const f = forbiddenSince(before);
       if (f) return f;
       return failure(
@@ -771,10 +1061,43 @@ function buildHarness(data) {
 // ---------------------------------------------------------------------------
 // Main driver.
 // ---------------------------------------------------------------------------
-async function main() {
-  const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
-  const request = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+async function main(request) {
+  const graphicsInput = request.graphics;
+  let graphics = 'dom';
+  if (graphicsInput !== undefined && graphicsInput !== null) {
+    if (graphicsInput !== 'dom' && graphicsInput !== 'canvas2d' && graphicsInput !== 'webgl') {
+      throw Object.assign(new Error('invalid graphics mode'), { code: 'WEB_SCENE_INVALID' });
+    }
+    graphics = graphicsInput;
+  }
+  let motionBlur = null;
+  if (request.motionBlur !== undefined && request.motionBlur !== null) {
+    const raw = request.motionBlur;
+    const invalidBlur = (why) =>
+      Object.assign(new Error('invalid motionBlur: ' + why), { code: 'WEB_SCENE_INVALID' });
+    if (typeof raw !== 'object' || Array.isArray(raw)) throw invalidBlur('object required');
+    if (typeof raw.enabled !== 'boolean') throw invalidBlur('enabled must be boolean');
+    if (!Number.isInteger(raw.samples) || raw.samples < 2 || raw.samples > 16) {
+      throw invalidBlur('samples must be an integer in [2,16]');
+    }
+    if (typeof raw.shutterAngle !== 'number' || !Number.isFinite(raw.shutterAngle) || raw.shutterAngle < 0 || raw.shutterAngle > 360) {
+      throw invalidBlur('shutterAngle must be a number in [0,360]');
+    }
+    motionBlur = raw.enabled
+      ? { enabled: true, samples: raw.samples, shutterAngle: raw.shutterAngle }
+      : null;
+  }
+  let vendorThreeBytes = null;
+  if (graphics === 'webgl' && typeof request.vendorThreePath === 'string' && request.vendorThreePath.length > 0) {
+    try {
+      vendorThreeBytes = readFileSync(request.vendorThreePath);
+    } catch (error) {
+      throw Object.assign(
+        new Error('vendor three bundle unreadable: ' + (error && error.message ? error.message : String(error))),
+        { code: 'WEB_SCENE_INVALID' },
+      );
+    }
+  }
   const data = {
     width: request.width,
     height: request.height,
@@ -789,6 +1112,8 @@ async function main() {
     safeArea: request.safeArea,
     scenePath: request.scenePath,
     timeline: request.timeline,
+    graphics,
+    motionBlur,
     subjects: request.subjects ?? [],
   };
   const html = Buffer.from(request.htmlBase64, 'base64');
@@ -865,6 +1190,15 @@ async function main() {
         res.end(html);
         return;
       }
+      if (req.method === 'GET' && vendorThreeBytes !== null && url === VENDOR_THREE_PATH) {
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Content-Length': String(vendorThreeBytes.length),
+        });
+        res.end(vendorThreeBytes);
+        return;
+      }
       if (state.pathViolations.length < 64) state.pathViolations.push(`${req.method} ${url}`);
       res.writeHead(404, {
         'Content-Type': 'text/plain; charset=utf-8',
@@ -878,13 +1212,25 @@ async function main() {
     });
     const port = server.address().port;
     const allowedUrl = `http://127.0.0.1:${port}/scene.html`;
+    const allowedVendorUrl =
+      graphics === 'webgl' ? `http://127.0.0.1:${port}${VENDOR_THREE_PATH}` : null;
 
     // Chrome in its own process group with a private profile and a clean env.
     profileDir = mkdtempSync(path.join(tmpdir(), 'next-nle-webscene-'));
     activeChildren.profileDir = profileDir;
+    const graphicsFlags =
+      graphics === 'webgl'
+        ? [
+            '--use-gl=angle',
+            '--use-angle=swiftshader',
+            '--enable-unsafe-swiftshader',
+            '--ignore-gpu-blocklist',
+            '--enable-webgl',
+          ]
+        : ['--disable-gpu'];
     const chromeArgs = [
       '--headless=new',
-      '--disable-gpu',
+      ...graphicsFlags,
       '--hide-scrollbars',
       '--mute-audio',
       '--no-first-run',
@@ -957,7 +1303,7 @@ async function main() {
       const boundSession = eventSession ?? session;
       const requestId = params.requestId;
       const url = params.request?.url ?? '';
-      if (url === allowedUrl) {
+      if (url === allowedUrl || (allowedVendorUrl !== null && url === allowedVendorUrl)) {
         cdp.send('Fetch.continueRequest', { requestId }, boundSession).catch(() => {});
       } else {
         recordBlocked(url);
@@ -972,8 +1318,10 @@ async function main() {
     cdp.on('Network.loadingFailed', (params) => {
       if (params.type === 'Document' || params.requestId) {
         const url = seenRequests.get(params.requestId) ?? '';
-        if (url === allowedUrl) {
-          if (params.type === 'Document') state.mainDocumentFailed = params.errorText ?? 'document load failed';
+        if (url === allowedUrl || (allowedVendorUrl !== null && url === allowedVendorUrl)) {
+          if (url === allowedUrl && params.type === 'Document') {
+            state.mainDocumentFailed = params.errorText ?? 'document load failed';
+          }
         } else if (url) {
           recordBlocked(url);
         }
@@ -1111,8 +1459,8 @@ async function main() {
       });
     }
 
-    const captureFrame = async (index) => {
-      const outcome = await evaluate(`window.__nleFrame(${index})`, true);
+    const checkFrameOutcome = async (index, expression) => {
+      const outcome = await evaluate(expression, true);
       if (state.blockedRequests.length > 0) {
         throw Object.assign(new Error(`blocked requests: ${state.blockedRequests.join(', ')}`), {
           code: 'WEB_SCENE_NETWORK_BLOCKED',
@@ -1131,6 +1479,8 @@ async function main() {
           code: 'WEB_SCENE_CONSOLE_ERROR',
         });
       }
+    };
+    const captureScreenshot = async () => {
       const shot = await cdp.send(
         'Page.captureScreenshot',
         { format: 'png', fromSurface: true, captureBeyondViewport: false },
@@ -1153,7 +1503,35 @@ async function main() {
           { code: 'WEB_SCENE_FAILED' },
         );
       }
-      return { rgba: decoded.rgba, hash: sha256(decoded.rgba) };
+      return decoded.rgba;
+    };
+    const captureSample = async (index, expression) => {
+      await checkFrameOutcome(index, expression);
+      return captureScreenshot();
+    };
+    const frameDurationMicros =
+      (1_000_000n * BigInt(data.fps.denominator)) / BigInt(data.fps.numerator);
+    const captureFrame = async (index) => {
+      if (motionBlur === null) {
+        // Single-sample path: unchanged behaviour for legacy scenes.
+        const rgba = await captureSample(index, `window.__nleFrame(${index})`);
+        return { rgba, hash: sha256(rgba) };
+      }
+      const samplesCount = motionBlur.samples;
+      const shutterScaled = BigInt(Math.round(motionBlur.shutterAngle * 1000));
+      const denominator = BigInt(2 * samplesCount) * 360000n;
+      const baseMicros = microsOfFrame(index, data.fps);
+      const durationCap = BigInt(data.durationMicros);
+      const frames = [];
+      for (let sample = 0; sample < samplesCount; sample += 1) {
+        const offsetMicros =
+          (BigInt(2 * sample + 1 - samplesCount) * shutterScaled * frameDurationMicros) / denominator;
+        const subMicros = clampBigInt(baseMicros + offsetMicros, 0n, durationCap);
+        const expression = `window.__nleFrame(${index}, ${JSON.stringify(subMicros.toString())}, ${sample}, ${samplesCount})`;
+        frames.push(await captureSample(index, expression));
+      }
+      const rgba = accumulateBlurFrames(frames.map((bytes) => ({ rgba: bytes })));
+      return { rgba, hash: sha256(rgba) };
     };
 
     // Warm-up render: the first headless screenshot can capture a pre-paint frame.
@@ -1278,28 +1656,41 @@ async function main() {
 
 const startedAt = Date.now();
 let watchdog = null;
-const result = await Promise.race([
-  main().catch((error) => ({
-    ok: false,
-    code: typeof error?.code === 'string' ? error.code : 'WEB_SCENE_FAILED',
-    message: error?.message ? String(error.message) : String(error),
-    detail: null,
-  })),
-  new Promise((resolve) => {
-    watchdog = setTimeout(() => {
-      // The helper budget expired while Chrome may still be running: tear the
-      // detached process group down before reporting the timeout.
-      killGroup(activeChildren.chrome);
-      if (activeChildren.profileDir) rmSync(activeChildren.profileDir, { recursive: true, force: true });
-      resolve({
-        ok: false,
-        code: 'WEB_SCENE_TIMEOUT',
-        message: `web scene renderer exceeded ${HELPER_BUDGET_MS}ms budget`,
-        detail: { elapsedMs: Date.now() - startedAt },
-      });
-    }, HELPER_BUDGET_MS);
-  }),
-]);
+let request = null;
+let inputError = null;
+try {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  request = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+} catch (error) {
+  inputError = error;
+}
+const budgetMs = resolveBudgetMs(request ? request.budgetMs : undefined);
+const failureResult = (error) => ({
+  ok: false,
+  code: typeof error?.code === 'string' ? error.code : 'WEB_SCENE_FAILED',
+  message: error?.message ? String(error.message) : String(error),
+  detail: null,
+});
+const result = inputError
+  ? failureResult(inputError)
+  : await Promise.race([
+      main(request).catch(failureResult),
+      new Promise((resolve) => {
+        watchdog = setTimeout(() => {
+          // The helper budget expired while Chrome may still be running: tear the
+          // detached process group down before reporting the timeout.
+          killGroup(activeChildren.chrome);
+          if (activeChildren.profileDir) rmSync(activeChildren.profileDir, { recursive: true, force: true });
+          resolve({
+            ok: false,
+            code: 'WEB_SCENE_TIMEOUT',
+            message: `web scene renderer exceeded ${budgetMs}ms budget`,
+            detail: { elapsedMs: Date.now() - startedAt },
+          });
+        }, budgetMs);
+      }),
+    ]);
 if (watchdog !== null) clearTimeout(watchdog);
 process.stdout.write(`${JSON.stringify(result)}\n`);
 process.exit(result.ok === true ? 0 : 1);

@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Terminal Code Callout</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    color: #F4F1EA;
+    font-family: "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    pointer-events: none;
+  }
+  #codeCanvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .override-node {
+    display: none;
+  }
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <canvas id="codeCanvas"></canvas>
+  <span class="override-node" id="ovFilename" data-nle-id="filename">motion-gate.ts</span>
+  <pre class="override-node" id="ovCode" data-nle-id="code"></pre>
+  <span class="override-node" id="ovCallout" data-nle-id="callout">确定性帧哈希校验通过</span>
+</div>
+<script>
+(function () {
+  'use strict';
+
+  const FALLBACK_EASE = {
+    linear: function (t) { return t; },
+    inOutCubic: function (t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; },
+    outCubic: function (t) { return 1 - Math.pow(1 - t, 3); },
+    outExpo: function (t) { return t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.pow(2, -10 * t); },
+    inOutExpo: function (t) {
+      if (t <= 0) return 0;
+      if (t >= 1) return 1;
+      return t < 0.5 ? Math.pow(2, 20 * t - 10) / 2 : (2 - Math.pow(2, -20 * t + 10)) / 2;
+    },
+    outBack: function (t) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    },
+    anticipate: function (t) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return c3 * t * t * t - c1 * t * t;
+    }
+  };
+  const FALLBACK_MOTION = {
+    clamp: function (v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; },
+    lerp: function (a, b, t) { return a + (b - a) * t; },
+    remap: function (v, inMin, inMax, outMin, outMax, clamped) {
+      if (inMax === inMin) return outMin;
+      let u = (v - inMin) / (inMax - inMin);
+      if (clamped !== false) u = u < 0 ? 0 : u > 1 ? 1 : u;
+      return outMin + (outMax - outMin) * u;
+    },
+    stagger: function (t, index, step) { return t - index * step; },
+    ease: FALLBACK_EASE,
+    spring: function (t, opts) {
+      const o = opts || {};
+      const stiffness = o.stiffness === undefined ? 180 : o.stiffness;
+      const damping = o.damping === undefined ? 18 : o.damping;
+      const mass = o.mass === undefined ? 1 : o.mass;
+      const from = o.from === undefined ? 0 : o.from;
+      const to = o.to === undefined ? 1 : o.to;
+      if (!(t > 0)) return from;
+      const w0 = Math.sqrt(stiffness / mass);
+      const zeta = damping / (2 * Math.sqrt(stiffness * mass));
+      const x0 = from - to;
+      if (Math.abs(zeta - 1) < 1e-9) return to + (x0 + w0 * x0 * t) * Math.exp(-w0 * t);
+      if (zeta < 1) {
+        const wd = w0 * Math.sqrt(1 - zeta * zeta);
+        return to + Math.exp(-zeta * w0 * t) * (x0 * Math.cos(wd * t) + ((zeta * w0 * x0) / wd) * Math.sin(wd * t));
+      }
+      const sq = Math.sqrt(zeta * zeta - 1);
+      const r1 = -w0 * (zeta - sq);
+      const r2 = -w0 * (zeta + sq);
+      return to + ((-r2 * x0) / (r1 - r2)) * Math.exp(r1 * t) + ((r1 * x0) / (r1 - r2)) * Math.exp(r2 * t);
+    }
+  };
+  const M = window.NLEMotion || FALLBACK_MOTION;
+
+  const DEFAULT_CODE = [
+    '// pure frame renderer (zero drift)',
+    'export function render(t: number, ctx: Ctx) {',
+    '  const pose = NLEMotion.spring(t, {',
+    '    stiffness: 240, damping: 20',
+    '  });',
+    '  return { pose, seed: ctx.seed };',
+    '}'
+  ].join('\n');
+
+  const canvas = document.getElementById('codeCanvas');
+  const g = canvas.getContext('2d');
+  const ovFilenameEl = document.getElementById('ovFilename');
+  const ovCodeEl = document.getElementById('ovCode');
+  const ovCalloutEl = document.getElementById('ovCallout');
+
+  const KEYWORD_RE = /^(export|import|from|function|const|let|var|return|if|else|for|while|type|interface|true|false|null|new|async|await|def|fn|pub|struct)$/;
+  const TOKEN_COLORS = {
+    keyword: '#F5A623',
+    string: '#7BE0C3',
+    comment: '#6E7C91',
+    number: '#4FC3F7',
+    ident: '#F4F1EA',
+    punct: '#9AA6B8'
+  };
+
+  function parseOverrides(ctx) {
+    const map = {};
+    const list = (ctx && Array.isArray(ctx.overrides)) ? ctx.overrides : [];
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      if (!item || item.target !== 'scene') continue;
+      if (!map[item.key]) map[item.key] = {};
+      map[item.key][item.property] = item.value;
+    }
+    return map;
+  }
+
+  function safeDuration(ctx) {
+    const raw = ctx && ctx.durationMicros !== undefined ? Number(ctx.durationMicros) : 4500000;
+    return raw > 0 && Number.isFinite(raw) ? raw / 1e6 : 4.5;
+  }
+
+  function getSubjectBox(ctx) {
+    const s = ctx && ctx.subject;
+    if (!s) return null;
+    if (s.tracking && s.tracking.box) return s.tracking.box;
+    if (s.box) return s.box;
+    return null;
+  }
+
+  function roundRectPath(c, x, y, w, h, r) {
+    const rr = Math.min(r, w * 0.5, h * 0.5);
+    c.beginPath();
+    c.moveTo(x + rr, y);
+    c.arcTo(x + w, y, x + w, y + h, rr);
+    c.arcTo(x + w, y + h, x, y + h, rr);
+    c.arcTo(x, y + h, x, y, rr);
+    c.arcTo(x, y, x + w, y, rr);
+    c.closePath();
+  }
+
+  function tokenizeLine(line) {
+    const tokens = [];
+    let i = 0;
+    while (i < line.length) {
+      const rest = line.slice(i);
+      if (rest.startsWith('//') || rest.startsWith('#')) {
+        tokens.push({ kind: 'comment', text: rest });
+        break;
+      }
+      const strMatch = rest.match(/^(['"`])(?:\\.|(?!\1).)*\1?/);
+      if (strMatch) {
+        tokens.push({ kind: 'string', text: strMatch[0] });
+        i += strMatch[0].length;
+        continue;
+      }
+      const numMatch = rest.match(/^\b\d+(?:\.\d+)?\b/);
+      if (numMatch) {
+        tokens.push({ kind: 'number', text: numMatch[0] });
+        i += numMatch[0].length;
+        continue;
+      }
+      const idMatch = rest.match(/^[A-Za-z_][A-Za-z0-9_]*/);
+      if (idMatch) {
+        const word = idMatch[0];
+        tokens.push({ kind: KEYWORD_RE.test(word) ? 'keyword' : 'ident', text: word });
+        i += word.length;
+        continue;
+      }
+      const wsMatch = rest.match(/^\s+/);
+      if (wsMatch) {
+        tokens.push({ kind: 'ident', text: wsMatch[0] });
+        i += wsMatch[0].length;
+        continue;
+      }
+      tokens.push({ kind: 'punct', text: line[i] });
+      i += 1;
+    }
+    return tokens;
+  }
+
+  function drawClippedText(c, text, x, y, maxW) {
+    if (maxW <= 4) return;
+    let out = text;
+    if (c.measureText(out).width > maxW) {
+      while (out.length > 1 && c.measureText(out + '…').width > maxW) {
+        out = out.slice(0, -1);
+      }
+      out = out + '…';
+    }
+    c.fillText(out, x, y);
+  }
+
+  function frame(t, ctx) {
+    const w = ctx.width || 1920;
+    const h = ctx.height || 1080;
+    const dpr = M.clamp(window.devicePixelRatio || 1, 1, 2);
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+
+    const orientation = ctx.orientation || (w > h ? '16:9' : h > w ? '9:16' : '1:1');
+    const isPortrait = orientation === '9:16';
+    const isSquare = orientation === '1:1';
+    const safe = ctx.safeRect || { x: w * 0.06, y: h * 0.08, width: w * 0.88, height: h * 0.84 };
+    const props = ctx.props || {};
+    const ov = parseOverrides(ctx);
+    const dur = safeDuration(ctx);
+
+    const filenameOv = ov.filename || {};
+    const codeOv = ov.code || {};
+    const calloutOv = ov.callout || {};
+
+    const filename = typeof filenameOv.text === 'string'
+      ? filenameOv.text
+      : (typeof props.filename === 'string' ? props.filename : 'motion-gate.ts');
+    const fullCode = typeof codeOv.text === 'string'
+      ? codeOv.text
+      : (typeof props.code === 'string' ? props.code : DEFAULT_CODE);
+    const calloutText = typeof calloutOv.text === 'string'
+      ? calloutOv.text
+      : (typeof props.callout === 'string' ? props.callout : '确定性物理弹簧 · 零时钟漂移');
+    const accentColor = (typeof props.accentColor === 'string' && props.accentColor) ? props.accentColor : '#F5A623';
+
+    ovFilenameEl.textContent = filename;
+    ovCodeEl.textContent = fullCode;
+    ovCalloutEl.textContent = calloutText;
+
+    const lines = fullCode.split('\n').slice(0, isPortrait ? 7 : isSquare ? 7 : 9);
+    const totalChars = lines.reduce(function (acc, line) { return acc + line.length + 1; }, 0);
+
+    // Smart non-occluding card rect inside ctx.safeRect
+    const subBox = getSubjectBox(ctx);
+    const subCenterX = subBox ? (subBox.x + subBox.width * 0.5) * w : w * 0.30;
+    const cardW = Math.round(isPortrait ? safe.width : isSquare ? Math.min(safe.width, w * 0.82) : Math.min(safe.width * 0.52, 820));
+    const headerH = isPortrait ? 52 : Math.round(M.clamp(h * 0.068, 38, 48));
+    const footerH = isPortrait ? 58 : Math.round(M.clamp(h * 0.072, 40, 52));
+    const bodyPadY = Math.round(M.clamp(h * 0.025, 14, 22));
+    const maxCardH = Math.round(safe.height * (isPortrait ? 0.36 : isSquare ? 0.48 : 0.72));
+    const availLinesH = Math.max(84, maxCardH - headerH - footerH - bodyPadY * 2);
+    const maxLineH = availLinesH / Math.max(1, lines.length);
+    const targetCodePx = typeof codeOv.fontSize === 'number'
+      ? M.clamp(codeOv.fontSize, 12, 34)
+      : (isPortrait ? Math.min(24, Math.max(16, Math.round(cardW * 0.029))) : isSquare ? Math.min(22, Math.max(15, Math.round(cardW * 0.028))) : Math.min(23, Math.max(15, Math.round(cardW * 0.027))));
+    const baseCodePx = Math.max(12, Math.min(targetCodePx, Math.floor(maxLineH / 1.52)));
+    const lineH = Math.max(Math.round(baseCodePx * 1.52), Math.floor(Math.min(baseCodePx * 1.66, maxLineH)));
+    const cardH = Math.min(maxCardH, headerH + footerH + bodyPadY * 2 + lines.length * lineH);
+
+    const cardOnLeft = !isPortrait && !isSquare && subCenterX > safe.x + safe.width * 0.50;
+    const cardX = isPortrait
+      ? Math.round(safe.x)
+      : isSquare
+        ? Math.round(safe.x + (safe.width - cardW) * 0.5)
+        : (cardOnLeft ? Math.round(safe.x) : Math.round(safe.x + safe.width - cardW));
+    const cardY = isPortrait
+      ? Math.round(safe.y + safe.height - cardH - 10)
+      : isSquare
+        ? Math.round(safe.y + safe.height - cardH - 8)
+        : Math.round(safe.y + (safe.height - cardH) * 0.50);
+
+    // Envelopes
+    const enter = M.spring(Math.max(0, t - 0.04), { stiffness: 210, damping: 21, mass: 1.08, from: 0, to: 1 });
+    const exit = M.ease.inOutCubic(M.remap(t, Math.max(0.7, dur - 0.38), Math.max(0.8, dur - 0.04), 0, 1));
+    const alpha = M.clamp(M.remap(t, 0.0, 0.22, 0, 1) * (1 - exit), 0, 1);
+
+    const slideX = isPortrait || isSquare ? 0 : (cardOnLeft ? -38 : 38) * (1 - enter + exit * 0.75);
+    const slideY = isPortrait || isSquare ? 38 * (1 - enter + exit * 0.75) : 0;
+
+    // Deterministic typewriter reveal
+    const typeEnd = Math.min(dur * 0.62, Math.max(1.2, totalChars * 0.016));
+    const typeFrac = M.ease.linear(M.remap(t, 0.22, typeEnd, 0, 1));
+    const shownChars = Math.floor(typeFrac * totalChars);
+
+    // Determine currently active line
+    const preferredActive = typeof props.activeLine === 'number' ? Math.max(0, Math.min(lines.length - 1, Math.round(props.activeLine))) : Math.min(lines.length - 1, 2);
+    let cursorLine = 0;
+    let remaining = shownChars;
+    for (let i = 0; i < lines.length; i += 1) {
+      if (remaining <= lines[i].length) {
+        cursorLine = i;
+        break;
+      }
+      remaining -= lines[i].length + 1;
+      cursorLine = i;
+    }
+    const focusLineTarget = typeFrac >= 1 ? preferredActive : cursorLine;
+    const focusSpring = M.spring(Math.max(0, t - typeEnd), { stiffness: 220, damping: 22, mass: 1.0, from: cursorLine, to: focusLineTarget });
+    const focusLineIndex = typeFrac >= 1 ? M.clamp(focusSpring, 0, Math.max(0, lines.length - 1)) : cursorLine;
+
+    g.save();
+    g.scale(dpr, dpr);
+    g.clearRect(0, 0, w, h);
+
+    if (alpha > 0.002) {
+      const px = cardX + slideX;
+      const py = cardY + slideY;
+
+      // Leader line pointing toward ctx.subject.box / ctx.subject.tracking.box
+      if (subBox) {
+        const leaderP = M.ease.outExpo(M.remap(t, 0.16, 0.56, 0, 1)) * (1 - exit);
+        if (leaderP > 0.02) {
+          const sx = M.clamp((subBox.x + subBox.width * (isPortrait || isSquare ? 0.5 : (cardOnLeft ? 0.18 : 0.82))) * w, safe.x + 12, safe.x + safe.width - 12);
+          const sy = M.clamp((subBox.y + subBox.height * (isPortrait || isSquare ? 0.82 : 0.44)) * h, safe.y + 12, safe.y + safe.height - 12);
+          const ax = isPortrait || isSquare ? px + cardW * 0.5 : (cardOnLeft ? px + cardW : px);
+          const ay = isPortrait || isSquare ? py : py + headerH + Math.round(bodyPadY + focusLineIndex * lineH + lineH * 0.5);
+          const mx = isPortrait || isSquare ? sx : M.lerp(ax, sx, 0.48);
+          const my = isPortrait || isSquare ? M.lerp(ay, sy, 0.48) : ay;
+
+          g.save();
+          g.globalAlpha = alpha * leaderP * 0.92;
+          g.strokeStyle = accentColor;
+          g.lineWidth = 2;
+          g.beginPath();
+          g.moveTo(ax, ay);
+          if (isPortrait || isSquare) {
+            g.lineTo(ax, my);
+            g.lineTo(M.lerp(ax, sx, leaderP), my);
+            if (leaderP > 0.7) g.lineTo(sx, M.lerp(my, sy, (leaderP - 0.7) / 0.3));
+          } else {
+            g.lineTo(M.lerp(ax, mx, M.clamp(leaderP * 1.4, 0, 1)), ay);
+            if (leaderP > 0.42) {
+              const p2 = M.clamp((leaderP - 0.42) / 0.58, 0, 1);
+              g.lineTo(mx, M.lerp(ay, sy, p2));
+              g.lineTo(M.lerp(mx, sx, p2), sy);
+            }
+          }
+          g.stroke();
+
+          // Anchor pulse reticle on the subject target
+          if (leaderP > 0.78) {
+            const pulse = 0.5 + 0.5 * Math.sin(t * 5.2);
+            g.fillStyle = accentColor;
+            g.beginPath();
+            g.arc(sx, sy, 4.5, 0, Math.PI * 2);
+            g.fill();
+            g.strokeStyle = 'rgba(245, 166, 35, ' + (0.45 * (1 - pulse * 0.4)).toFixed(3) + ')';
+            g.lineWidth = 1.6;
+            g.beginPath();
+            g.arc(sx, sy, 9 + pulse * 6, 0, Math.PI * 2);
+            g.stroke();
+          }
+          g.restore();
+        }
+      }
+
+      // Soft drop shadow
+      g.save();
+      g.globalAlpha = alpha;
+      roundRectPath(g, px, py + 12, cardW, cardH, 16);
+      g.fillStyle = 'rgba(0, 0, 0, 0.40)';
+      g.fill();
+      g.restore();
+
+      // Main frosted dark editorial terminal body
+      g.save();
+      g.globalAlpha = alpha;
+      roundRectPath(g, px, py, cardW, cardH, 16);
+      g.fillStyle = 'rgba(11, 15, 22, 0.86)';
+      g.fill();
+
+      // Header band
+      g.save();
+      g.beginPath();
+      roundRectPath(g, px, py, cardW, cardH, 16);
+      g.clip();
+      g.fillStyle = 'rgba(244, 241, 234, 0.045)';
+      g.fillRect(px, py, cardW, headerH);
+      g.fillStyle = 'rgba(244, 241, 234, 0.08)';
+      g.fillRect(px, py + headerH - 1, cardW, 1);
+
+      // Window status dots (restrained cinema palette)
+      const dotColors = ['rgba(245, 166, 35, 0.85)', 'rgba(244, 241, 234, 0.32)', 'rgba(79, 195, 247, 0.72)'];
+      for (let d = 0; d < 3; d += 1) {
+        g.fillStyle = dotColors[d];
+        g.beginPath();
+        g.arc(px + 22 + d * 18, py + headerH * 0.5, 5, 0, Math.PI * 2);
+        g.fill();
+      }
+
+      // Filename label (honors overrides)
+      if (filenameOv.visible !== false) {
+        const fnAlpha = typeof filenameOv.opacity === 'number' ? filenameOv.opacity : 1;
+        const fnScale = typeof filenameOv.scale === 'number' ? filenameOv.scale : 1;
+        const fnPx = typeof filenameOv.fontSize === 'number' ? filenameOv.fontSize : Math.max(13, Math.round(headerH * 0.31));
+        const fnX = typeof filenameOv.x === 'number' ? px + filenameOv.x : px + 84;
+        const fnY = typeof filenameOv.y === 'number' ? py + filenameOv.y : py + headerH * 0.5;
+        g.save();
+        g.globalAlpha = alpha * fnAlpha;
+        g.translate(fnX, fnY);
+        g.scale(fnScale, fnScale);
+        g.font = '600 ' + fnPx + 'px "SF Mono", "Menlo", "PingFang SC", monospace';
+        g.fillStyle = typeof filenameOv.color === 'string' ? filenameOv.color : '#9AA6B8';
+        g.textBaseline = 'middle';
+        drawClippedText(g, filename, 0, 0, cardW - 180);
+        g.restore();
+      }
+
+      // Top-right deterministic playback chip
+      const inferredLang = filename.endsWith('.rs') ? 'RUST' : filename.endsWith('.js') || filename.endsWith('.mjs') ? 'JS' : filename.endsWith('.json') ? 'JSON' : 'TS';
+      const langBadge = (typeof props.language === 'string' && props.language ? props.language : inferredLang).toUpperCase();
+      g.font = '700 11px "SF Mono", "Menlo", monospace';
+      g.fillStyle = 'rgba(79, 195, 247, 0.85)';
+      g.textAlign = 'right';
+      g.textBaseline = 'middle';
+      g.fillText(langBadge, px + cardW - 22, py + headerH * 0.5);
+      g.textAlign = 'left';
+
+      // Code body area (honors overrides)
+      const bodyTop = py + headerH + bodyPadY;
+      const gutterW = 46;
+      const codeX = px + gutterW + 14;
+      const codeMaxW = cardW - gutterW - 36;
+
+      if (codeOv.visible !== false) {
+        const cAlpha = typeof codeOv.opacity === 'number' ? codeOv.opacity : 1;
+        const cScale = typeof codeOv.scale === 'number' ? codeOv.scale : 1;
+        const cx = typeof codeOv.x === 'number' ? codeX + codeOv.x : codeX;
+        const cy = typeof codeOv.y === 'number' ? bodyTop + codeOv.y : bodyTop;
+        const codeColorOverride = typeof codeOv.color === 'string' ? codeOv.color : null;
+
+        // Animated active-line focus bar
+        const activeY = cy + focusLineIndex * lineH;
+        const barGrad = g.createLinearGradient(px, activeY, px + cardW, activeY);
+        barGrad.addColorStop(0, 'rgba(245, 166, 35, 0.16)');
+        barGrad.addColorStop(0.55, 'rgba(79, 195, 247, 0.08)');
+        barGrad.addColorStop(1, 'rgba(79, 195, 247, 0)');
+        g.fillStyle = barGrad;
+        g.fillRect(px, activeY - 2, cardW, lineH + 2);
+        g.fillStyle = accentColor;
+        g.fillRect(px, activeY - 2, 3.5, lineH + 2);
+
+        g.save();
+        g.globalAlpha = alpha * cAlpha;
+        g.translate(cx, cy);
+        g.scale(cScale, cScale);
+        g.font = '500 ' + baseCodePx + 'px "SF Mono", "Menlo", "PingFang SC", monospace';
+        g.textBaseline = 'middle';
+
+        let charsLeft = shownChars;
+        let cursorDrawX = 0;
+        let cursorDrawY = lineH * 0.5;
+        let cursorVisible = false;
+
+        for (let i = 0; i < lines.length; i += 1) {
+          const line = lines[i];
+          const ly = i * lineH + lineH * 0.5;
+          const isFocus = Math.abs(i - focusLineIndex) < 0.45;
+
+          // Line number in gutter
+          g.fillStyle = isFocus ? accentColor : 'rgba(154, 166, 184, 0.42)';
+          g.textAlign = 'right';
+          g.fillText(String(i + 1).padStart(2, '0'), -16, ly);
+          g.textAlign = 'left';
+
+          if (charsLeft <= 0) continue;
+          const visibleSlice = line.slice(0, charsLeft);
+          const tokens = tokenizeLine(visibleSlice);
+          let dx = 0;
+          for (let k = 0; k < tokens.length; k += 1) {
+            const tok = tokens[k];
+            const tw = g.measureText(tok.text).width;
+            if (dx >= codeMaxW) break;
+            g.fillStyle = codeColorOverride || TOKEN_COLORS[tok.kind] || TOKEN_COLORS.ident;
+            const avail = codeMaxW - dx;
+            if (tw <= avail) {
+              g.fillText(tok.text, dx, ly);
+              dx += tw;
+            } else {
+              drawClippedText(g, tok.text, dx, ly, avail);
+              dx = codeMaxW;
+              break;
+            }
+          }
+
+          if (charsLeft <= line.length && typeFrac < 1) {
+            cursorDrawX = dx + 2;
+            cursorDrawY = ly;
+            cursorVisible = true;
+          } else if (typeFrac >= 1 && isFocus) {
+            cursorDrawX = Math.min(dx + 4, codeMaxW + 4);
+            cursorDrawY = ly;
+            cursorVisible = true;
+          }
+          charsLeft -= line.length + 1;
+        }
+
+        // Deterministic blinking caret (period = 0.9s)
+        const blinkOn = (Math.floor(t / 0.45) % 2) === 0 || typeFrac < 1;
+        if (cursorVisible && blinkOn) {
+          g.fillStyle = accentColor;
+          g.fillRect(cursorDrawX, cursorDrawY - baseCodePx * 0.52, 2.5, baseCodePx * 1.06);
+        }
+        g.restore();
+      }
+
+      // Footer callout strip (honors overrides)
+      const footY = py + cardH - footerH;
+      g.fillStyle = 'rgba(244, 241, 234, 0.035)';
+      g.fillRect(px, footY, cardW, footerH);
+      g.fillStyle = 'rgba(244, 241, 234, 0.09)';
+      g.fillRect(px, footY, cardW, 1);
+
+      // Typewriter progress hairline along top edge of footer
+      g.fillStyle = '#4FC3F7';
+      g.fillRect(px, footY, cardW * typeFrac, 2);
+
+      if (calloutOv.visible !== false) {
+        const coAlpha = typeof calloutOv.opacity === 'number' ? calloutOv.opacity : 1;
+        const coScale = typeof calloutOv.scale === 'number' ? calloutOv.scale : 1;
+        const coPx = typeof calloutOv.fontSize === 'number' ? calloutOv.fontSize : Math.max(13, Math.round(footerH * 0.30));
+        const coReveal = M.ease.outCubic(M.remap(t, 0.28, 0.62, 0, 1));
+        const coX = typeof calloutOv.x === 'number' ? px + calloutOv.x : px + 36;
+        const coY = typeof calloutOv.y === 'number' ? py + calloutOv.y : footY + footerH * 0.5;
+        g.save();
+        g.globalAlpha = alpha * coAlpha * coReveal;
+        g.fillStyle = accentColor;
+        g.beginPath();
+        g.arc(px + 20, footY + footerH * 0.5, 4, 0, Math.PI * 2);
+        g.fill();
+        g.translate(coX, coY);
+        g.scale(coScale, coScale);
+        g.font = '600 ' + coPx + 'px "SF Pro Display", "PingFang SC", "Helvetica Neue", Arial, sans-serif';
+        g.fillStyle = typeof calloutOv.color === 'string' ? calloutOv.color : '#F4F1EA';
+        g.textBaseline = 'middle';
+        drawClippedText(g, calloutText, 0, 0, cardW - 58);
+        g.restore();
+      }
+      g.restore(); // end clip
+
+      // Outer luminous border + top rim
+      roundRectPath(g, px, py, cardW, cardH, 16);
+      g.strokeStyle = 'rgba(244, 241, 234, 0.17)';
+      g.lineWidth = 1.25;
+      g.stroke();
+
+      const rim = g.createLinearGradient(px + 20, py, px + cardW - 20, py);
+      rim.addColorStop(0, 'rgba(244, 241, 234, 0)');
+      rim.addColorStop(0.4, 'rgba(79, 195, 247, 0.55)');
+      rim.addColorStop(0.8, 'rgba(245, 166, 35, 0.58)');
+      rim.addColorStop(1, 'rgba(244, 241, 234, 0)');
+      g.beginPath();
+      g.moveTo(px + 20, py + 0.75);
+      g.lineTo(px + cardW - 20, py + 0.75);
+      g.strokeStyle = rim;
+      g.lineWidth = 1.5;
+      g.stroke();
+      g.restore();
+    }
+
+    g.restore();
+  }
+
+  window.nleScene = {
+    durationSeconds: 4.5,
+    frame: frame
+  };
+})();
+</script>
+</body>
+</html>

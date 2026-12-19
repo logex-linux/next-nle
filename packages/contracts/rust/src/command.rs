@@ -3,7 +3,7 @@ use crate::perception::{
     AnchorReviewDecision, CueSfxSuggestion, PerceptionRect, PerceptionRun, RunHandle,
 };
 use crate::project::{
-    AnchorRef, Checkpoint, CueToSfx, NormalizedRect, SemanticAnchor, VariantOverlay,
+    AnchorRef, Checkpoint, ColorGradeSpec, CueToSfx, NormalizedRect, SemanticAnchor, VariantOverlay,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -101,6 +101,11 @@ pub enum CommandBody {
     },
     #[serde(rename = "variants.rebase")]
     VariantsRebase { variant_ids: Vec<Uuid> },
+    #[serde(rename = "timeline.set_color_grade")]
+    TimelineSetColorGrade {
+        #[serde(rename = "colorGrade")]
+        color_grade: Option<ColorGradeSpec>,
+    },
 }
 
 /// Typed anchor override patch. Only `label`, `startMicros`, `endMicros` and `bbox` are

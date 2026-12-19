@@ -116,6 +116,32 @@ Three shots carry the v1.3 depth/tracking surface — `hero-kinetic-title`,
 and `tracking`. Their old default props (no new fields) must keep their exact RGBA,
 determinant and MgKey bytes.
 
+## Web Scene v2 recipes (`packages/shot-library/web-scenes/`)
+
+Four clean-room standalone Web Scene recipes complement the 13 template shots for hybrid
+live-action (`虚实`) fusion. Metadata and defaults are exported from
+`packages/shot-library/src/web-scene-recipes.ts` (`WEB_SCENE_RECIPES_V2`).
+
+| Recipe ID | `graphics` | Default `depthLayer` | Recommended `motionBlur` | Use it for |
+| --- | --- | --- | --- | --- |
+| `kinetic-spring-depth` | `dom` | `behind_subject` | `{ enabled: true, samples: 8, shutterAngle: 180 }` | Oversized spring-driven editorial headline passing behind the speaker's head/shoulders. |
+| `precision-ruler-metric` | `canvas2d` | `above_subject` | optional (`samples: 4, shutterAngle: 120`) | Frosted HUD vernier ruler, odometer metric readout, and live progress bar avoiding the speaker. |
+| `spotlight-parallax-stage` | `webgl` | `behind_subject` | optional on export (`samples: 4, shutterAngle: 150`) | Volumetric Three.js spotlight cones, parallax rings, and horizon grid orbiting behind the speaker. |
+| `terminal-code-callout` | `canvas2d` | `above_subject` | `null` (keep sharp for mono text) | High-contrast code terminal card with deterministic typewriter, syntax highlight, and leader line. |
+
+## Film `colorGrade` presets (`project.colorGrade`)
+
+Fuse live-action plates and motion graphics under one non-destructive straight-RGBA grade
+(`clean_editorial`, `cine_warm`, `teal_orange`, `kodak_2383`, `noir_mono`, or `custom`):
+
+- `clean_editorial` — neutral contrast lift (`+5`) and gentle desaturation (`-5`) for crisp HUDs and code explainers.
+- `cine_warm` — warm tungsten balance (`+15` temp, `-10` highlights, `+10` grain) for creator A-roll and behind-subject headlines.
+- `teal_orange` — cool/warm separation (`-10` temp, `+15` contrast, `+15` saturation, `20` vignette) for tech hooks and WebGL spotlight stages.
+- `kodak_2383` — balanced film print warmth (`+8` temp, `+12` contrast, `6` fade, `18` grain) for flagship essays.
+- `noir_mono` — monochrome high contrast (`-100` saturation, `+20` contrast, `25` vignette, `20` grain) for thesis statements.
+
+See [pacing-continuity.md](pacing-continuity.md) for exact slider defaults and shutter blur pairings.
+
 ## Director aesthetics and rhythm
 
 These are executable rules, not taste notes. They were adapted from the upstream skill set
@@ -263,12 +289,16 @@ follow the subject.
 
 ### Content and sandbox rules
 
-- **DOM and SVG only.** A scene may not contain `canvas`, `video`, `audio`, `iframe`,
-  `object`, `embed`, or a WebGL context. A DOM scan finds them and fails the render with
-  `WEB_SCENE_UNSUPPORTED_CONTENT`.
-- **No external references.** No remote script, stylesheet, font, image or `@import`. Images
-  and fonts are inline `data:` URIs (or `blob:` for images generated in-document). A scene
-  is one file; if it needs a second file it is not a Web Scene.
+- **Graphics modes (`webScene.graphics`).** Default `"dom"` permits DOM and SVG only and
+  rejects `canvas`, `video`, `audio`, `iframe`, `object`, `embed` with
+  `WEB_SCENE_UNSUPPORTED_CONTENT`. `"canvas2d"` permits 2D `<canvas>`. `"webgl"` permits
+  software-rasterized WebGL (SwiftShader/llvmpipe) and serves the vendored offline Three.js
+  r170 bundle at `/__nle/vendor/three.js`. Deterministic sub-frame shutter blur is enabled
+  per clip via `webScene.motionBlur` (`samples: 2..16`, `shutterAngle: 0..360`).
+- **No external references.** No remote script, stylesheet, font, image or `@import` (the
+  sole allowed non-inline script is `/__nle/vendor/three.js` when `graphics: "webgl"`).
+  Images and fonts are inline `data:` URIs (or `blob:` for images generated in-document).
+  A scene is one file; if it needs a second file it is not a Web Scene.
 - **No generated text.** `::before` / `::after` may draw shapes, never text.
 - **Serving**: the renderer reads the file through the confined project-relative `.html`
   path, hands the bytes to the helper over stdin, and the helper serves exactly that one
@@ -589,4 +619,5 @@ How an agent starts:
    from the project credited in `THIRD_PARTY_NOTICES.md`; the full MIT notice ships with the
    macOS application resources and must stay with any redistribution of the adapted parts.
 
-See [qc-checklist.md](qc-checklist.md).
+See [qc-checklist.md](qc-checklist.md), [principles-disney12.md](principles-disney12.md),
+[pacing-continuity.md](pacing-continuity.md), and [recipes-v2.md](recipes-v2.md).

@@ -84,3 +84,6 @@ apps/desktop/src-tauri/gen/
 *.exr
 *.psd
 *.ai
+
+# AI Director chat & preview artifacts
+.nle-chat/

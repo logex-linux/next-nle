@@ -10,6 +10,7 @@ pub mod audio;
 mod audio_export;
 pub mod cache;
 pub mod capture;
+pub mod color_grade;
 pub mod consistency;
 pub mod export;
 mod export_limits;

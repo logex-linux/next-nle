@@ -1295,3 +1295,133 @@ Security verdict at review: **PASS with conditions**, 16 PASS / 1 DEGRADED / 3 U
 Additional recorded residuals carried into the seal (not re-rated here): the 3 per-profile `--ignored` real-media test lanes; aggregate child-process RSS `NOT MEASURED`; long-hour soak, FD sampling, Whisper/semantic models `NOT RUN`; CoreML `unavailable` (deterministic `rgba-edge-saliency-v1` fallback); Sprint 2A’s non-blocking residuals (legacy-surface gating by field/pointer rather than version-scoped schema copies, per-canvas vertical anchor layout, container-level concurrency budget) remain as recorded in `SYNC-M4-C03`; UI accessibility residuals recorded in `target/m4-sprint2b/ui/SUMMARY.md` §3.4.
 
 No lint suppression was added anywhere in Sprint 2B; `sky` remains forbidden and unused; no dependency was added; `docs/BOARD.md` M4 status moves to `done` via the exit record already in the working tree, and the lockfiles are unchanged.
+
+---
+
+## SYNC-M5-C01 — M5 Sprint 1 (Route B) Architecture, Security & Contract Freeze (2026-12-18)
+
+**Branch:** `feat/m5-director-workbench` (from `main @ 3e6841b`)
+**Status:** Frozen for Sprint 1 implementation after independent design blind review (`2f4d6cb6-766f-4dce-88df-f840cba48edc`).
+
+### 1. Contract & Persistence Boundary
+- `project.json` remains `schemaVersion: "1.3.0"` (`v1.0–v1.3` frozen schemas and fixtures untouched).
+- Chat sessions, turn logs, Stage 1 preview PNGs, and `TurnUndo` metadata live in `<projectRoot>/.nle-chat/` (`.gitignore`d, never hashed into `project.json`).
+
+### 2. Dockable AI Director Sidebar & `@` Pill System
+- Right-docked collapsible/resizable panel (`280px–480px`, default `340px`, `⌘⇧D`, 1000ms double-Esc guard adapted from OpenFilm MIT `esc-stop.ts`).
+- `@` mention pills (`@clip`, `@time`, `@anchor`, `@canvas`) serialized as `\u2063kind:id\u2063` tokens and resolved into read-only `DirectorContextSnapshot` JSON on submit. Unapproved `@anchor` pills are explicitly flagged non-choreographable.
+
+### 3. Two-Stage Physical Gate (`DirectorToolRouter`)
+- **Stage 1 (`PlanAndPreview`)**: Physically exposes ONLY:
+  - `director.project.inspect`
+  - `director.audio.analyze_pauses` (calls `engine.analyze_audio` with explicit error propagation, never silent `None`)
+  - `director.plan.propose` (stages Beat Sheet + `EditorCommand[]` without executing)
+  - `director.preview.render_keyframes` (validates `turnId` `^[A-Za-z0-9_-]{1,64}$`, clones project into ephemeral in-memory `Editor`, applies staged commands in memory, renders 2–4 PNGs to `.nle-chat/previews/<turnId>/` using content-addressed `.analysis/` cache reads/masks only; zero `Service::editor` or `project.json` mutation).
+  - Any mutating tool/command is rejected fail-closed with `DIRECTOR_STAGE1_WRITE_FORBIDDEN`.
+- **Stage 2 (`ApprovedExecute`)**: Triggered only by explicit user approval (`director_turn_approve(turnId, proposalHash, expectedRevision)`):
+  - Enforces `proposalHash == sha256(canonical_commands)` and `currentRevision == expectedRevision`.
+  - Enforces Stage 2 command-body allowlist (`timeline.*`, `cue.accept_suggestion`, `variants.*`; `perception.*`, `anchors.*`, `history.*` forbidden).
+  - Preserves existing user `overrides` on re-choreographed clips and executes via **exactly one** atomic `transaction.apply` through `Service::handle`.
+  - Records `turnStartRevision` and `turnEndRevision`.
+
+### 4. Atomic `TurnUndo` Semantics
+- Active-session only: `director_turn_undo(turnId)` validates `turnId`, checks `!undone`, enforces `currentRevision == turnEndRevision` (else `DIRECTOR_TURN_UNDO_CONFLICT`), and executes `history.undo` via `Service::handle` (advancing `revision` to `turnEndRevision + 1` while restoring exact `turnStartRevision` timeline/MG state and never altering perception truth).
+- Across app restarts (`core.project.open`), persisted turn records have `undoable` invalidated (`sessionExpired: true`) so `TurnUndo` never fails silently or misleads.
+
+### 5. Dual-Channel `DirectorTransport` (Rust/Tauri-only)
+- **Channel 1 (`OpenAiCompatibleTransport`)**:
+  - Rejects `\r`, `\n`, `\0`, `"`, `\`, and ASCII control chars in `apiKey`/`baseUrl`; enforces `https://` or loopback-only `http://` (`127.0.0.1`, `localhost`, `[::1]`).
+  - Stores `apiKey` in macOS Keychain via `/usr/bin/security -i` (stdin mode, zero `argv` exposure) with `0o600` atomic file fallback when Keychain is unavailable; `redact_secret()` scrubs errors/logs.
+  - Streams SSE via `/usr/bin/curl -sS -N -X POST -K -` (stdin config, zero new TLS crates) in its own process group (`setpgid`/`killpg` + `wait` reaping on Esc-stop).
+- **Channel 2 (`LocalCliTransport`)**:
+  - Allowlisted binaries (`pi`, `codex`, `claude`; mock CLI env gated behind `#[cfg(test)]`), zero shell, `env_clear()` + minimal `PATH`/`HOME`/`LANG`/`TERM`, `setpgid`/`killpg` + `wait` reaping, structured JSON line protocol routed through Stage 1/Stage 2 gate.
+
+### 6. Bundle & MIT Attribution
+- `apps/desktop/src-tauri/tauri.conf.json` uses Tauri v2 map `bundle.resources` so `THIRD_PARTY_NOTICES.md` lands at `Contents/Resources/THIRD_PARTY_NOTICES.md`.
+
+### SYNC-M5-S1-CHECKPOINT — M5 Sprint 1 Implementation & Gate Status (2026-12-18)
+- **Branch:** `feat/m5-director-workbench` (M5 remains `in_progress`, not merged to `main`).
+- **Delivered:**
+  - Rust/Tauri backend: `crates/nle-bridge/src/director_{store,preview}.rs`, `director.rs`, `apps/desktop/src-tauri/src/director_{secrets,openai,cli,commands}.rs`, `main.rs`, `tauri.conf.json` (`Contents/Resources/THIRD_PARTY_NOTICES.md`), `service.rs` (`invalidate_open_session_turns` on `core.project.open`).
+  - Frontend workbench: `apps/desktop/src/director/*`, `App.tsx`, `app.css`.
+  - Tests: `m5_director_gate_tests.rs` (2/2), `director_transport_tests.rs` (6/6), `director-pills.test.ts` (21/21), `director-workbench.test.ts` (4/4).
+- **Blind Reviews:** Design review (`2f4d6cb6`, 3 P0 / 4 P1 / 1 P2) and Sprint 1 code review (`e1475124`, 4 P0 / 3 P1 / 2 P2) all resolved and re-verified.
+- **Pending:** Packaged `next-nle.app` (`17.46 MiB`) built; live WKWebView GUI click-through blocked because host screen is locked (`CGSSessionScreenIsLocked == true`).
+
+---
+
+## SYNC-M5-C02 — M5 Sprint 2 Architecture & Contract Freeze (Route A: Motion Engine Upgrade & Visual Weapon Library) (2026-12-18)
+
+- **Owner:** Agent C (Architecture, Contracts, CI & Final Arbitration)
+- **Branch:** `feat/m5-director-workbench` (M5 remains `in_progress`, not merged to `main`)
+- **Design Blind Review:** `47c731b3-84c4-45bf-86cb-1bce829a13d7` (4 P0, 5 P1, 4 P2 — all resolved and frozen below)
+- **Contract version:** `1.3.0` (strictly additive optional properties; `v1.0–v1.3` frozen fixtures, golden frames, and historical receipts remain 100% byte-identical when absent/disabled).
+
+### 1. Contract Delta (All 3 Schemas + Rust + Generated TS + v1.3 Guards)
+- Updated together across `project.schema.json`, `command.schema.json`, `rpc-mcp.schema.json`, `packages/contracts/rust/src/`, and regenerated TS:
+  - `WebSceneRef`: additive optional `graphics?: "dom" | "canvas2d" | "webgl"` (default `"dom"`) and `motionBlur?: { enabled: boolean, samples: integer (2..=16), shutterAngle: number (0..=360) }` (default disabled).
+  - `Project`: additive optional `colorGrade?: ColorGradeSpec` (`enabled: boolean`, `preset: "clean_editorial" | "cine_warm" | "teal_orange" | "kodak_2383" | "noir_mono" | "custom"`, optional numeric overrides `temperature`, `tint`, `exposure`, `contrast`, `saturation`, `highlights`, `shadows`, `fade`, `vignette`, `grain` — omitted fields inherit preset defaults so `0` can explicitly zero out a preset slider).
+  - `EditorCommand`: additive `timeline.set_color_grade` (`{ type: "timeline.set_color_grade", colorGrade: ColorGradeSpec | null }`), supporting revision checks, `transaction.apply` atomicity, `history.undo`/`redo`, and AI Director Stage 2 allowlist (`timeline.*`).
+  - `nle-bridge` v1.3 version-gating (`service.rs::v13_document_member`, `first_v13_command`, `catalog::V13_BODIES`): fail-closed on `< 1.3.0` surfaces for `colorGrade`, `timeline.set_color_grade`, `/colorGrade` patches, and `WebSceneRef.{graphics,motionBlur}`.
+
+### 2. `nleScene` v2 Offline Graphics Sandbox & Deterministic Motion Blur
+- **Single-file vendored Three.js (`scripts/vendor/three.min.js`, `three@0.170.0`, MIT):** Classic IIFE (~680 KB, zero relative imports, `Math.random`/`performance.now`/`Date.now` routed to deterministic `globalThis.__nleVendorRandom`/`__nleVendorNow` so scene code keeps all forbidden APIs strictly banned with `forbiddenApis: []`). Embedded in `crates/nle-media/src/web_scene.rs` via `include_bytes!` and written to a `0o600` temp file (`vendorThreePath`) cleaned up on Drop only when `graphics == "webgl"`.
+- **Loopback allowlist & CSP:** Serves ONLY `/scene.html` and (when `graphics == "webgl"`) `/__nle/vendor/three.js`; CSP `script-src 'unsafe-inline' 'self'`; CDP `Fetch.requestPaused` allowlists only those exact loopback URLs; `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1` + `--proxy-server=http://127.0.0.1:9`.
+- **Fail-closed WebGL determinism:** `dom`/`canvas2d` keep `--disable-gpu`; `webgl` uses `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist --enable-webgl`. `checkContent()` gates `<canvas>` on `DATA.graphics` in both `nleBootstrap()` and `nleFrame()`. In `webgl` mode, `HTMLCanvasElement.prototype.getContext` wrapper enforces `preserveDrawingBuffer: true` (and `alpha: true` for `behind_subject`), verifies `gl.getParameter(gl.RENDERER)` contains `SwiftShader` on the actual created context (else `WEB_SCENE_UNSUPPORTED_CONTENT`), and calls `gl.finish()` before screenshot capture.
+- **Injected `window.NLEMotion`:** Pure deterministic Mulberry32 `prng(seed)`, closed-form damped harmonic oscillator `spring(t, opts)`, easing curves (`ease`), `clamp`/`lerp`/`remap`/`stagger`.
+- **Deterministic Multi-Sample Motion Blur:** Sub-frame times computed in `BigInt` integer microseconds clamped to `[0n, BigInt(durationMicros)]`; linearized premultiplied RGBA accumulation over `s = 0..N-1`; `detectOverflows()`/`checkResources()` run on sample 0; `ctx.subject` uses `DATA.subjects[index]`.
+- **Cache identity & budgets:** Shared `web_scene_context_hash(...)` used by both `expected_web_scene_identity` and `render_web_scene` includes `graphics` (`!= "dom"`), `motionBlur` (`enabled == true`), and `vendorThreeSha256` (`graphics == "webgl"`), leaving legacy scene hashes untouched. Total sub-frame budget `(frameCount + 1 + 2 * samples.length) * effectiveSamples <= 2600` fails closed with `RESOURCE_LIMIT`; `budgetMs` passed in stdin JSON (`110_000` default / `170_000` for `180s` WebGL/blur jobs).
+
+### 3. Non-Destructive Film Color Grading (`RenderEngine` Single Path)
+- `crates/nle-media/src/color_grade.rs`: pure straight-RGBA8 deterministic grading hooked **exclusively** in `RenderEngine::render_frame` right after `render_layers(snapshot, time_us, false)?` (cloning `rgba` only when `colorGrade.enabled == true`), with `frame_seed = time_us as u64`. Preview, capture, Director QC, and FFV1/H.264 export share this exact single path. `plate_frame()` and `render_foreground_frame()` are untouched so Vision segmentation & plate anchors stay invariant.
+
+### 4. Clean-Room Motion Skills & 4 Killer Fusion Recipes
+- `skills/vibe-motion-director/`: `SKILL.md` (preserving all required keywords & MIT attribution) + 100% Clean-room `principles-disney12.md`, `pacing-continuity.md`, `recipes-v2.md` (zero OpenFilm mentions, zero copied external code/assets).
+- 4 Clean-room `window.nleScene` recipes under `packages/shot-library/web-scenes/` (supporting `16:9`, `9:16`, `1:1`, `overrides`, `subject`/`tracking`, `depthLayer`):
+  1. `kinetic-spring-depth.html` (`behind_subject`, `NLEMotion.spring`, motion blur)
+  2. `precision-ruler-metric.html` (`above_subject`, Canvas 2D precision vernier & odometer)
+  3. `spotlight-parallax-stage.html` (`behind_subject`, `graphics: "webgl"`, vendored Three.js volumetric spotlight & parallax stage)
+  4. `terminal-code-callout.html` (`above_subject`, typewriter code callout & anchor leader)
+- `THIRD_PARTY_NOTICES.md` updated with Sprint 2 OpenFilm attributions + Three.js r170 MIT notice and verified in `apps/desktop/tests/m5-sprint2-compliance.test.ts`.
+
+### SYNC-M5-S2-CHECKPOINT — M5 Sprint 2 Implementation, Blind Reviews & Full Offline Gate Receipt (2026-12-19)
+- **Branch:** `feat/m5-director-workbench` (M5 remains `in_progress`, not merged to `main`).
+- **Delivered:**
+  - **Contracts (additive `1.3.0`):** `project.schema.json`, `command.schema.json`, `rpc-mcp.schema.json`, Rust types (`packages/contracts/rust/src/`), generated TS, fixtures (`30 valid / 36 invalid / 5 schemas`).
+  - **`nleScene` v2 Sandbox & Motion Blur:** `scripts/web-scene-render.mjs`, `scripts/vendor/three.min.js` (pinned `three@0.170.0` MIT IIFE, 665.1 KB, 0 `Math.random`/clock), `crates/nle-media/src/web_scene.rs` (SwiftShader WebGL fail-closed verification, locked `HTMLCanvasElement.prototype.getContext` across all modes, `OffscreenCanvas` banned, `window.NLEMotion` spring/PRNG, BigInt microsecond sub-frame motion blur, `<= 2600` sub-frame budget, shared `web_scene_context_hash`).
+  - **Non-Destructive Film Color Grading:** `crates/nle-media/src/color_grade.rs` (5 presets + `custom`, explicit `0` overrides, SplitMix64 `time_us`-seeded grain), hooked exclusively in `RenderEngine::render_frame` (`plate_frame` invariant), `timeline.set_color_grade` in `nle-core` (Undo/Redo) + `nle-bridge` v1.3 guards + `mock-bridge.ts`.
+  - **Clean-Room Skills & 4 Fusion Recipes:** `skills/vibe-motion-director/{SKILL.md,principles-disney12.md,pacing-continuity.md,recipes-v2.md}`, `packages/shot-library/web-scenes/{kinetic-spring-depth,precision-ruler-metric,spotlight-parallax-stage,terminal-code-callout}.html`, `packages/shot-library/src/web-scene-recipes.ts`, Desktop `ColorGradePanel.tsx` + Director/WebScene v2 picker, compliance & Rust tests (`m5-sprint2-compliance.test.ts` 10/10, `m5_sprint2_tests.rs` 5/5).
+- **Blind Reviews:**
+  - Design review (`47c731b3-84c4-45bf-86cb-1bce829a13d7`): 4 P0 / 5 P1 / 4 P2 — all resolved in `SYNC-M5-C02`.
+  - Code review (`56121ac2-7a8e-47e0-a57c-28cbd6b38a4f`): `CONDITIONAL_PASS` (0 P0 / 2 P1 / 2 P2) — both P1s (`terminal-code-callout` `graphics: "canvas2d"` in `model.ts`/`director_commands.rs`; locked `getContext` + `OffscreenCanvas` ban in `web-scene-render.mjs`) and P2-1 (pre-spawn validation in `web_scene.rs`) fixed and re-verified.
+- **Full Offline Gates (macOS arm64, `CARGO_HOME=/tmp/next-nle-cargo-home`, `CARGO_NET_OFFLINE=true`):**
+  - `git diff --check`: PASS; `contracts:check`: 5/5 up-to-date; `contracts:validate`: 30 valid / 36 invalid / 5 schemas.
+  - `npm run check`: **515/515 PASS** (`contracts` 27 + `motion-engine` 68 + `shot-library` 39 + `desktop` 381; UTF-8 672 files; large-files 521 files; determinism 138 files).
+  - `desktop build`: PASS (`838ms`); `validate:shots`: 13 shots / 159 configs / 0 errors; `evidence:shots`: **78/78 PASS** + 3 continuity chains.
+  - `cargo fmt --check`: PASS; default & external-tools `clippy -D warnings`: 0 warnings, 0 errors.
+  - `cargo test --workspace --locked`: default **320 passed, 0 failed, 3 ignored** (59 suites); external-tools **368 passed, 0 failed, 3 ignored** (59 suites); post-P1 rerun `web_scene_tests` 15/15, `m5_sprint2_tests` 5/5, `director_transport_tests` 6/6, `m5_director_gate_tests` 2/2.
+  - `tauri build --bundles app --ci --no-sign -- --locked`: `next-nle.app` **18.21 MiB**, executable SHA-256 `ae130d008bd335c7d0f8848f5162e04b06bee2c92787812f7c3c0c564fa8c303`, bundled `Contents/Resources/THIRD_PARTY_NOTICES.md` (`7473 B`).
+
+---
+
+## SYNC-M5-C03 — M5 Final Seal & Open-Source Release (`v0.6.0-m5-complete`) (2026-12-20)
+
+- **Owner:** Agent C (Architecture, Contracts, CI & Final Arbitration)
+- **Status:** `done` (merged `feat/m5-director-workbench` into `main`, hosted macOS CI verified `success`, annotated tag `v0.6.0-m5-complete`)
+- **Final Seal Blind Review:** `9035dfd3-3d2e-4f92-b0aa-f0d10c0e87ac` (`CONDITIONAL_PASS`: 0 P0 / 1 P1 / 2 P2) — resolved sole P1 by syncing root `THIRD_PARTY_NOTICES.md` into `.agents/plugins/`, `.claude-plugin/`, and `.codex-plugin/` (20/20 compliance tests PASS), and sealed `BOARD.md` / `SYNC.md`.
+- **3D Architectural Flagship Export (`flagship-architectural-studio.html`, 13.5s, 405f @ 30fps, clean silent):**
+  - Art-polished across 4 visual rounds (top gradient scrim, 0.88–0.90 frosted cards, Act 3 portal clearance, Act 4 elevated/dimmed industrial dark-metal hexagonal prism core above tracked `next-nle` lockup, fine micro-dust motes, matte obsidian floor grid).
+  - `16:9` (`1280×720`): `405/405` FFV1 RGBA parity PASS, 3/3 segments triple-order `equal: true`, MP4 `sha256:f668a9c128b7bab8a9b5371279fde23e552c89f112f44a9c6fb7f37c1099b31c`.
+  - `9:16` (`720×1280`): `405/405` FFV1 RGBA parity PASS, 3/3 segments triple-order `equal: true`, MP4 `sha256:55a1c7607bc5a064ae7a8a00f44e3e9e6e218e488f259ba9162bfde3d8072cde`.
+  - Sandbox refinement: `OffscreenCanvas` locked to `undefined` (non-writable/non-configurable) in `scripts/web-scene-render.mjs` so Three.js r170 `CanvasTexture` cleanly falls back to guarded `<canvas>` without false-positive `forbiddenApis` while blocking `new OffscreenCanvas()`.
+- **Open-Source Hygiene:** Public `README.md` rewritten with `docs/assets/flagship-hero.png` (`2.7 MiB` < `10 MiB`), scratch drafts (`docs/M4-SPRINT-2A-CONTEXT.md`, `docs/工作Prompt.md`) and `.DS_Store` removed.
+- **Full Offline Gates & RC Bundle (`CARGO_HOME=/tmp/next-nle-cargo-home`, `CARGO_NET_OFFLINE=true`):**
+  - `npm run check`: `515/515` PASS (`contracts` 27 / `motion-engine` 68 / `shot-library` 39 / `desktop` 381); `contracts:validate` `30 valid / 36 invalid / 5 schemas`.
+  - `validate:shots`: 13 shots / 159 configs / 0 errors; `evidence:shots`: `78/78` PASS + 3 continuity chains.
+  - `cargo fmt --check` & both `clippy -D warnings`: 0 warnings, 0 errors.
+  - `cargo test --workspace --locked`: default `320 passed, 0 failed, 3 ignored` (59 suites); external-tools `368 passed, 0 failed, 3 ignored` (59 suites).
+  - `tauri build --bundles app,dmg --ci --no-sign -- --locked`:
+    - `next-nle.app` (`18.21 MiB`), binary SHA-256 `c4f93f091dc535a76a6a7256132f525b5bfff867789c9fc15147c5359ae043a9`
+    - `next-nle_0.1.0_aarch64.dmg` (`9.51 MiB`), SHA-256 `30ed77afc6513d40c429fefba665a2104b8a47df7d454e31da75b7e037a5b60c`
+    - Mounted `.dmg` verified via `hdiutil attach` (binary SHA-256 match + `Contents/Resources/THIRD_PARTY_NOTICES.md` `7473 B` present).
+- **Evidence Archive:** Archived flagship MP4s, art-polished keyframes, contact sheets, receipts, `.dmg`, and `SHA256SUMS.txt` to `../next-nle-m5-evidence/`.

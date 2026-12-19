@@ -1,7 +1,13 @@
 /** Workbench composition, boot, theme and the ⌘-first shortcut map (macOS). */
-import { useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
+import type { Project } from '@next-nle/contracts';
+import { DirectorSidebar } from './director/DirectorSidebar';
+import { MockDirectorClient, TauriDirectorClient } from './director/director-client';
+import type { DirectorClient } from './director/types';
+import { ColorGradePanel } from './inspector/ColorGradePanel';
 import { InspectorPanel } from './inspector/InspectorPanel';
+import './app.css';
 import { PreviewPanel, stepFrames, togglePlay } from './preview/PreviewPanel';
 import { app, playhead, useStore } from './state/store';
 import { ensureSession, redo, saveProject, tickJobs, undo, openDemoMock } from './state/session';
@@ -23,6 +29,32 @@ function isTyping(target: EventTarget | null): boolean {
   return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable;
 }
 
+interface DirectorDockProps {
+  client: DirectorClient;
+  project: Project;
+  collapsed: boolean;
+  onCollapsedChange: (collapsed: boolean) => void;
+}
+
+/**
+ * The director sidebar reads the playhead itself so 60fps playback only
+ * re-renders the dock, never the rest of the workbench.
+ */
+function DirectorDock({ client, project, collapsed, onCollapsedChange }: DirectorDockProps) {
+  const playheadMicros = useStore(playhead, (s) => s.micros);
+  return (
+    <div className="director-dock">
+      <DirectorSidebar
+        client={client}
+        project={project}
+        playheadMicros={playheadMicros}
+        collapsed={collapsed}
+        onCollapsedChange={onCollapsedChange}
+      />
+    </div>
+  );
+}
+
 export default function App() {
   const project = useStore(app, (s) => s.project);
   const booting = useStore(app, (s) => s.booting);
@@ -30,6 +62,14 @@ export default function App() {
   const theme = useStore(app, (s) => s.theme);
   const bootIssue = useStore(app, (s) => s.bootIssue);
   const native = useStore(app, (s) => s.native);
+  const [directorCollapsed, setDirectorCollapsed] = useState(false);
+
+  // Same signal the session uses to pick TauriNativeBridge vs MockBridge
+  // (`__TAURI_INTERNALS__`, minus an explicit `?bridge=mock` override).
+  const directorClient = useMemo<DirectorClient>(
+    () => (native ? new TauriDirectorClient() : new MockDirectorClient()),
+    [native],
+  );
 
   useEffect(() => {
     void ensureSession();
@@ -89,6 +129,9 @@ export default function App() {
         } else if (key === '1' || key === '2' || key === '3') {
           e.preventDefault();
           app.set((s) => ({ ...s, aspect: key === '1' ? '16:9' : key === '2' ? '9:16' : '1:1' }));
+        } else if (key === 'd' && e.shiftKey) {
+          e.preventDefault();
+          setDirectorCollapsed((collapsed) => !collapsed);
         }
         return;
       }
@@ -176,7 +219,16 @@ export default function App() {
       <PreviewPanel />
       <SyncBanner />
       <Splitter axis="x" side="right" />
-      <InspectorPanel />
+      <div className="inspector-column">
+        <InspectorPanel />
+        <ColorGradePanel project={project} />
+      </div>
+      <DirectorDock
+        client={directorClient}
+        project={project}
+        collapsed={directorCollapsed}
+        onCollapsedChange={setDirectorCollapsed}
+      />
       <Splitter axis="y" />
       <TimelinePanel />
       <StatusBar />
