@@ -1,0 +1,76 @@
+name: Swift Studio CI
+
+on:
+  push:
+    branches: [main, feat/swift-fusion-app]
+  pull_request:
+    branches: [main, feat/swift-fusion-app]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swift-studio-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+
+jobs:
+  swift-studio:
+    name: macOS / swift-studio build + compliance + package
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify Swift toolchain
+        run: swift --version
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Swift build (warnings as errors)
+        working-directory: apps/swift-studio
+        run: swift build -Xswiftc -warnings-as-errors
+
+      - name: Swift tests (unit + clean-room compliance)
+        working-directory: apps/swift-studio
+        run: swift test -Xswiftc -warnings-as-errors
+
+      - name: Rust core / bridge test build
+        run: cargo test -p nle-core -p nle-bridge --no-run --locked
+
+      - name: Rust nle-core regression
+        run: cargo test -p nle-core --locked
+
+      - name: Package NextNLEStudio.app
+        run: bash scripts/package-swift-studio.sh --output-dir dist
+
+      - name: Verify bundle structure and signature
+        run: |
+          set -euo pipefail
+          APP="dist/NextNLEStudio.app"
+          test -d "$APP"
+          test -x "$APP/Contents/MacOS/NextNLEStudio"
+          test -x "$APP/Contents/Resources/nle-daemon"
+          test -f "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
+          test -f "$APP/Contents/Info.plist"
+          grep -q "OpenFilm" "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
+          grep -q "MIT License" "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
+          /usr/bin/plutil -lint "$APP/Contents/Info.plist"
+          /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Run packaged app smoke test (with live nle-daemon)
+        run: |
+          dist/NextNLEStudio.app/Contents/MacOS/NextNLEStudio \
+            --smoke-test \
+            --daemon-bin dist/NextNLEStudio.app/Contents/Resources/nle-daemon

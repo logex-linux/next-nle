@@ -69,6 +69,13 @@ strategies from OpenFilm.
 | `scripts/web-scene-render.mjs`, `crates/nle-media/src/web_scene.rs` | Deterministic sub-frame shutter motion blur accumulation (`samples`, `shutterAngle`) inspired by OpenFilm's `render --blur` sub-frame sampling concept; extended with BigInt microsecond shutter math, linearized premultiplied RGBA accumulation, and fail-closed SwiftShader WebGL verification. |
 | `crates/nle-media/src/color_grade.rs` | Non-destructive single-path film color grading node (`temperature`, `tint`, `exposure`, `contrast`, `saturation`, `highlights`, `shadows`, `fade`, `vignette`, deterministic `grain`) inspired by OpenFilm's `adjust.mjs` / `page-grade-film` concepts, independently implemented in Rust straight-RGBA8 math shared by preview, capture, QC, and export. |
 
+### Adapted / derived files in next-nle (Swift Fusion App — `apps/swift-studio/`)
+
+| File | Adaptation |
+|---|---|
+| `apps/swift-studio/Sources/DirectorKit/` | Swift 6 implementation of OpenFilm-inspired Stage 1 zero-write Beat Sheet & preview gate, Stage 2 authorized execution, `\u2063kind:id\u2063` context capsules (`@clip`/`@time`/`@anchor`/`@canvas`), 1000ms double-Esc interruption guard, dual-channel BYOK + local `pi` CLI transport, Keychain/0o600 secret isolation, `nleScene` v2 override catalog, and `TurnUndo` revision guard. |
+| `apps/swift-studio/Sources/StudioApp/` | Native SwiftUI AI Director sidebar, Beat Sheet proposal card, and film color-grading inspector controls adapted conceptually from OpenFilm's studio UX for macOS 14+. |
+
 ## Three.js
 
 - Project: three.js (`three@0.170.0`, vendored single-file offline bundle at `scripts/vendor/three.min.js`)
